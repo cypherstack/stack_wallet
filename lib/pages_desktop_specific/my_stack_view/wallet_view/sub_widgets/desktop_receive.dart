@@ -49,6 +49,7 @@ import '../../../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/spark_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/view_only_option_interface.dart';
+import '../../../../widgets/address_label_editor.dart';
 import '../../../../widgets/conditional_parent.dart';
 import '../../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../../widgets/custom_loading_overlay.dart';
@@ -624,6 +625,29 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
               style: STextStyles.desktopTextExtraExtraSmall(context),
             ),
           ],
+
+          const SizedBox(height: 12),
+          Container(
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: Theme.of(context)
+                    .extension<StackColors>()!
+                    .backgroundAppBar,
+                width: 1,
+              ),
+              borderRadius: BorderRadius.circular(
+                Constants.size.circularBorderRadius,
+              ),
+            ),
+            child: RoundedWhiteContainer(
+              child: AddressLabelEditor(
+                walletId: walletId,
+                address: address,
+                isDesktop: true,
+              ),
+            ),
+          ),
+
           if (_slatepackWallet?.supportsInvoices ?? false) ...[
             const SizedBox(height: 20),
             SecondaryButton(
