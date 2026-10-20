@@ -71,9 +71,6 @@ class _MyTokenSelectItemState extends ConsumerState<MyTokenSelectItem> {
             label: "OK",
             onPressed: () {
               Navigator.of(context).pop();
-              if (!isDesktop) {
-                Navigator.of(context).pop();
-              }
             },
           ),
         ),

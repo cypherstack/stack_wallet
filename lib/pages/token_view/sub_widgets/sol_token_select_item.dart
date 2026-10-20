@@ -64,9 +64,6 @@ class _SolTokenSelectItemState extends ConsumerState<SolTokenSelectItem> {
             label: "OK",
             onPressed: () {
               Navigator.of(context).pop();
-              if (!isDesktop) {
-                Navigator.of(context).pop();
-              }
             },
           ),
         ),

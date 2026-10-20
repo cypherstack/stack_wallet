@@ -87,10 +87,6 @@ class SimpleWalletCard extends ConsumerWidget {
             label: "OK",
             onPressed: () {
               Navigator.of(context).pop();
-              Navigator.of(context).pop();
-              if (desktopNavigatorState == null) {
-                Navigator.of(context).pop();
-              }
             },
           ),
         ),
@@ -130,10 +126,6 @@ class SimpleWalletCard extends ConsumerWidget {
             label: "OK",
             onPressed: () {
               Navigator.of(context).pop();
-              Navigator.of(context).pop();
-              if (desktopNavigatorState == null) {
-                Navigator.of(context).pop();
-              }
             },
           ),
         ),
