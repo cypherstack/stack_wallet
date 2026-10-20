@@ -179,13 +179,12 @@ class _MyTokenSelectItemState extends ConsumerState<MyTokenSelectItem> {
                           Text(
                             widget.token.name,
                             style: isDesktop
-                                ? STextStyles.desktopTextExtraSmall(
-                                    context,
-                                  ).copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.textDark,
-                                  )
+                                ? STextStyles.desktopTextExtraSmall(context)
+                                      .copyWith(
+                                        color: Theme.of(context)
+                                            .extension<StackColors>()!
+                                            .textDark,
+                                      )
                                 : STextStyles.titleBold12(context),
                           ),
                           const Spacer(),
@@ -208,13 +207,12 @@ class _MyTokenSelectItemState extends ConsumerState<MyTokenSelectItem> {
                                   tokenContract: widget.token,
                                 ),
                             style: isDesktop
-                                ? STextStyles.desktopTextExtraSmall(
-                                    context,
-                                  ).copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.textDark,
-                                  )
+                                ? STextStyles.desktopTextExtraSmall(context)
+                                      .copyWith(
+                                        color: Theme.of(context)
+                                            .extension<StackColors>()!
+                                            .textDark,
+                                      )
                                 : STextStyles.itemSubtitle(context),
                           ),
                         ],

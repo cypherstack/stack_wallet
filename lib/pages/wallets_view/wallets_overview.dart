@@ -229,9 +229,9 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
       condition: !isDesktop && !AppConfig.isSingleCoinApp,
       builder: (child) => Background(
         child: Scaffold(
-          backgroundColor: Theme.of(
-            context,
-          ).extension<StackColors>()!.background,
+          backgroundColor: Theme.of(context)
+              .extension<StackColors>()!
+              .background,
           appBar: AppBar(
             leading: const AppBarBackButton(),
             title: Text(
@@ -246,9 +246,9 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
                     Assets.svg.plus,
                     width: 18,
                     height: 18,
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.topNavIconPrimary,
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .topNavIconPrimary,
                   ),
                   onPressed: () {
                     Navigator.of(context).pushNamed(
@@ -283,9 +283,9 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
               },
               style: isDesktop
                   ? STextStyles.desktopTextExtraSmall(context).copyWith(
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.textFieldActiveText,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .textFieldActiveText,
                       height: 1.8,
                     )
                   : STextStyles.field(context),
@@ -365,9 +365,9 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
                             vertical: 14,
                             horizontal: 20,
                           ),
-                          borderColor: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.backgroundAppBar,
+                          borderColor: Theme.of(context)
+                              .extension<StackColors>()!
+                              .backgroundAppBar,
                           child: child,
                         ),
                         child: SimpleWalletCard(
