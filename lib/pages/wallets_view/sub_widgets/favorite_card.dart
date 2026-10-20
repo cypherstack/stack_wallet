@@ -133,7 +133,6 @@ class _FavoriteCardState extends ConsumerState<FavoriteCard> {
             prefs: ref.read(prefsChangeNotifierProvider),
             nodeService: ref.read(nodeServiceChangeNotifierProvider),
             allowCancel: true,
-            rootNavigator: Util.isDesktop,
           );
 
           if (!canContinue) {

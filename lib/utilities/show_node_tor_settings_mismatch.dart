@@ -17,7 +17,6 @@ Future<bool> checkShowNodeTorSettingsMismatch({
   required Prefs prefs,
   required NodeService nodeService,
   required bool allowCancel,
-  bool rootNavigator = false,
 }) async {
   final node =
       nodeService.getPrimaryNodeFor(currency: currency) ??

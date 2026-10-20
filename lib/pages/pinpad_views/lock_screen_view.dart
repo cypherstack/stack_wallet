@@ -25,7 +25,6 @@ import '../../utilities/flutter_secure_storage_interface.dart';
 import '../../utilities/show_loading.dart';
 import '../../utilities/show_node_tor_settings_mismatch.dart';
 import '../../utilities/text_styles.dart';
-import '../../utilities/util.dart';
 import '../../wallets/wallet/intermediate/external_wallet.dart';
 import '../../wallets/wallet/wallet.dart';
 import '../../widgets/background.dart';
@@ -109,7 +108,6 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
             prefs: ref.read(prefsChangeNotifierProvider),
             nodeService: ref.read(nodeServiceChangeNotifierProvider),
             allowCancel: false,
-            rootNavigator: Util.isDesktop,
           );
 
       if (!canContinue) {

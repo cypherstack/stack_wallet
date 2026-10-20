@@ -113,7 +113,6 @@ class WalletListItem extends ConsumerWidget {
               prefs: ref.read(prefsChangeNotifierProvider),
               nodeService: ref.read(nodeServiceChangeNotifierProvider),
               allowCancel: true,
-              rootNavigator: Util.isDesktop,
             );
 
             if (!canContinue) {
