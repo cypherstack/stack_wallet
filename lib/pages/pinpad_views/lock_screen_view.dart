@@ -23,10 +23,10 @@ import '../../utilities/assets.dart';
 import '../../utilities/biometrics.dart';
 import '../../utilities/flutter_secure_storage_interface.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/open_wallet.dart';
 import '../../utilities/show_loading.dart';
 import '../../utilities/show_node_tor_settings_mismatch.dart';
 import '../../utilities/text_styles.dart';
-import '../../wallets/wallet/intermediate/external_wallet.dart';
 import '../../wallets/wallet/wallet.dart';
 import '../../widgets/background.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -115,14 +115,7 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
         return false;
       }
 
-      final Future<void> loadFuture;
-      if (wallet is ExternalWallet) {
-        loadFuture = wallet.init().then(
-          (value) async => await (wallet as ExternalWallet).open(),
-        );
-      } else {
-        loadFuture = wallet.init();
-      }
+      final loadFuture = startWallet(wallet);
 
       try {
         await loadFuture;

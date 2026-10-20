@@ -20,14 +20,10 @@ import '../../../themes/coin_icon_provider.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/amount/amount.dart';
 import '../../../utilities/constants.dart';
-import '../../../utilities/show_loading.dart';
-import '../../../utilities/show_node_tor_settings_mismatch.dart';
+import '../../../utilities/open_wallet.dart';
 import '../../../utilities/text_styles.dart';
-import '../../../utilities/util.dart';
-import '../../../wallets/crypto_currency/coins/solana.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
-import '../../../wallets/wallet/intermediate/external_wallet.dart';
 import '../../../widgets/dialogs/tor_warning_dialog.dart';
 import '../../../widgets/rounded_white_container.dart';
 import '../../wallet_view/wallet_view.dart';
@@ -107,32 +103,10 @@ class WalletListItem extends ConsumerWidget {
                 .wallets
                 .firstWhere((e) => e.info.coin == coin);
 
-            final canContinue = await checkShowNodeTorSettingsMismatch(
-              context: context,
-              currency: coin,
-              prefs: ref.read(prefsChangeNotifierProvider),
-              nodeService: ref.read(nodeServiceChangeNotifierProvider),
-              allowCancel: true,
-            );
-
-            if (!canContinue) {
+            if (!await openWallet(context, ref, wallet)) {
               return;
             }
 
-            final Future<void> loadFuture;
-            if (wallet is ExternalWallet) {
-              loadFuture = wallet.init().then(
-                (value) async => await (wallet).open(),
-              );
-            } else {
-              loadFuture = wallet.init();
-            }
-            await showLoading(
-              whileFuture: loadFuture,
-              context: context,
-              message: 'Opening ${wallet.info.name}',
-              rootNavigator: Util.isDesktop,
-            );
             if (context.mounted) {
               unawaited(
                 Navigator.of(
