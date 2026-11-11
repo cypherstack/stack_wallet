@@ -62,10 +62,17 @@ abstract class SecureStorageInterface {
 }
 
 class DesktopSecureStore {
-  final StorageCryptoHandler handler;
+  final StorageCryptoHandler Function() _handler;
   late final Isar isar;
 
-  DesktopSecureStore(this.handler);
+  DesktopSecureStore(StorageCryptoHandler handler) : _handler = (() => handler);
+
+  /// Looks the handler up on every read and write, so a store that outlives
+  /// a deleted or replaced key blob cannot keep using the old data key.
+  DesktopSecureStore.lookup(StorageCryptoHandler Function() handler)
+    : _handler = handler;
+
+  StorageCryptoHandler get handler => _handler();
 
   Future<void> init() async {
     isar = await Isar.open(
@@ -82,8 +89,10 @@ class DesktopSecureStore {
   }
 
   Future<String?> read({required String key}) async {
-    final value =
-        await isar.encryptedStringValues.filter().keyEqualTo(key).findFirst();
+    final value = await isar.encryptedStringValues
+        .filter()
+        .keyEqualTo(key)
+        .findFirst();
 
     // value does not exist;
     if (value == null) {

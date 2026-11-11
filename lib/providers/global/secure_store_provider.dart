@@ -17,9 +17,14 @@ import '../desktop/storage_crypto_handler_provider.dart';
 
 final secureStoreProvider = Provider<SecureStorageInterface>((ref) {
   if (Util.isDesktop) {
-    final handler = ref.read(storageCryptoHandlerProvider).handler;
+    // Resolved per call: the backup restore screen's back button deletes the
+    // password and refreshes storageCryptoHandlerProvider after this provider
+    // was rebuilt, and a captured handler would then encrypt new wallets with
+    // a data key that is never persisted.
     return SecureStorageWrapper(
-      store: DesktopSecureStore(handler),
+      store: DesktopSecureStore.lookup(
+        () => ref.read(storageCryptoHandlerProvider).handler,
+      ),
       isDesktop: true,
     );
   } else {
