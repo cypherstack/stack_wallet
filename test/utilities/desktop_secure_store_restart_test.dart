@@ -58,6 +58,8 @@ void main() {
     "a password discarded on the backup restore screen does not keep its key",
     () async {
       final session = ProviderContainer();
+      // main.dart loadShared
+      await DB.instance.init();
 
       // Intro -> "Restore from backup" -> CreatePasswordView(restoreFromSWB).
       await _createPassword(session, "discarded password");
@@ -67,6 +69,7 @@ void main() {
       session.refresh(secureStoreProvider);
       await session.read(storageCryptoHandlerProvider).deleteBox();
       session.refresh(storageCryptoHandlerProvider);
+      await DB.instance.init();
 
       // The store must not be usable while no password exists.
       await expectLater(
