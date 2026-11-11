@@ -74,7 +74,7 @@ void main() {
       // The store must not be usable while no password exists.
       await expectLater(
         session.read(secureStoreProvider).write(key: "k", value: "v"),
-        throwsA(anything),
+        throwsA(_noHandler),
       );
 
       // Intro -> "Get started" -> CreatePasswordView, then add a wallet.
@@ -158,10 +158,12 @@ void main() {
         ),
       ),
     );
+    await _desktopStore(wrong).init();
     await expectLater(
-      () async => wrong.read(secureStoreProvider).read(key: _walletA),
-      throwsA(anything),
+      wrong.read(secureStoreProvider).read(key: _walletA),
+      throwsA(_noHandler),
     );
+    await _desktopStore(wrong).close();
     wrong.dispose();
 
     expect(await _snapshot(), before);
@@ -233,6 +235,12 @@ void main() {
     },
   );
 }
+
+final _noHandler = isA<Exception>().having(
+  (e) => e.toString(),
+  "message",
+  contains("without proper authentication"),
+);
 
 DesktopSecureStore _desktopStore(ProviderContainer container) =>
     container.read(secureStoreProvider).store as DesktopSecureStore;
