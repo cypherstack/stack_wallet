@@ -238,12 +238,6 @@ class AddressUtils {
     ];
   }
 
-  /// Whether [input], the new text of an address field whose text was
-  /// [previous], may be a payment URI worth parsing: several characters
-  /// changed at once, as when pasted, or it contains a scheme separator.
-  static bool mayBePaymentUri(String input, String previous) =>
-      (input.length - previous.length).abs() > 1 || input.contains(':');
-
   /// Centralized method to handle various cryptocurrency URIs and return a common object.
   ///
   /// Multi-recipient URIs are only returned when [allowMultipleRecipients] is
@@ -258,10 +252,13 @@ class AddressUtils {
     // hacky check its not just a bcash, ecash, or xel address
     const cashAddrSchemes = {"bitcoincash", "bchtest", "ecash", "ectest"};
     final parsedUri = Uri.tryParse(uri);
-    final scheme = parsedUri?.scheme.toLowerCase();
-    if (parsedUri != null &&
-        (scheme == "xel" ||
-            (!parsedUri.hasQuery && cashAddrSchemes.contains(scheme)))) {
+    // A plain address is passed here too.
+    if (parsedUri == null || !parsedUri.hasScheme) {
+      return null;
+    }
+    final scheme = parsedUri.scheme.toLowerCase();
+    if (scheme == "xel" ||
+        (!parsedUri.hasQuery && cashAddrSchemes.contains(scheme))) {
       return null;
     }
 
@@ -318,6 +315,46 @@ class AddressUtils {
       }
       return null;
     }
+  }
+
+  static String firstLine(String text) => text.trim().split("\n").first.trim();
+
+  /// A request line ending in a message, whose text may hold line breaks.
+  static final _endsInMessage = RegExp(
+    r"[?&](message|tx_description)=[^&]*$",
+    caseSensitive: false,
+  );
+
+  /// [isTyped] marks text that each key press parses again.
+  static PaymentUriData? paymentRequestFor(
+    CryptoCurrency coin,
+    String text, {
+    bool allowMultipleRecipients = false,
+    bool isTyped = false,
+  }) {
+    final logging = isTyped ? null : Logging.instance;
+    PaymentUriData? parse(String uri, {Logging? logging}) => parsePaymentUri(
+      uri,
+      logging: logging,
+      allowMultipleRecipients: allowMultipleRecipients,
+    );
+    final lines = text.trim();
+    final line = firstLine(lines);
+    final request =
+        (line != lines && _endsInMessage.hasMatch(line)
+            ? parse(lines)
+            : null) ??
+        parse(line, logging: logging);
+    if (request == null) {
+      return null;
+    }
+    if (request.scheme != coin.uriScheme) {
+      if (kDebugMode) {
+        logging?.d("Payment request left unapplied: $request");
+      }
+      return null;
+    }
+    return request;
   }
 
   /// Builds a uri string with the given address and query parameters (if any)
@@ -409,43 +446,10 @@ class AddressUtils {
       epicAddress = epicAddress.replaceAll("mailto:", "");
     }
     // strip / suffix if the address contains an @ symbol (and is thus an epicbox address)
-    if (epicAddress.endsWith("/") && epicAddress.contains("@")) {
+    while (epicAddress.endsWith("/") && epicAddress.contains("@")) {
       epicAddress = epicAddress.substring(0, epicAddress.length - 1);
     }
     return epicAddress;
-  }
-
-  /// Formats an address string to remove any unnecessary prefixes or suffixes.
-  String formatAddressMwc(String mimblewimblecoinAddress) {
-    // strip http:// or https:// prefixes if the address contains an @ symbol (and is thus an mwcmqs address)
-    if ((mimblewimblecoinAddress.startsWith("http://") ||
-            mimblewimblecoinAddress.startsWith("https://")) &&
-        mimblewimblecoinAddress.contains("@")) {
-      mimblewimblecoinAddress = mimblewimblecoinAddress.replaceAll(
-        "http://",
-        "",
-      );
-      mimblewimblecoinAddress = mimblewimblecoinAddress.replaceAll(
-        "https://",
-        "",
-      );
-    }
-    // strip mailto: prefix
-    if (mimblewimblecoinAddress.startsWith("mailto:")) {
-      mimblewimblecoinAddress = mimblewimblecoinAddress.replaceAll(
-        "mailto:",
-        "",
-      );
-    }
-    // strip / suffix if the address contains an @ symbol (and is thus an mwcmqs address)
-    if (mimblewimblecoinAddress.endsWith("/") &&
-        mimblewimblecoinAddress.contains("@")) {
-      mimblewimblecoinAddress = mimblewimblecoinAddress.substring(
-        0,
-        mimblewimblecoinAddress.length - 1,
-      );
-    }
-    return mimblewimblecoinAddress;
   }
 
   /// Formats OP_RETURN hex data for display in tooltip.

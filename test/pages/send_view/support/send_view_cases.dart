@@ -275,6 +275,7 @@ final ethTokenCases = [mobileEthToken, desktopEthToken];
 final solTokenCases = [mobileSolToken, desktopSolToken];
 final tokenCases = [...ethTokenCases, ...solTokenCases];
 final allCases = [...coinCases, ...tokenCases];
+final addressViews = [...allCases, nameTransfer];
 
 /// Recipient forms reuse the view's keys.
 Finder _inView(Key key) => find.byElementPredicate(
@@ -470,3 +471,5 @@ final onFiro = SendViews(coinCases, wallet: FakeFiroWallet.new);
 final onSolana = SendViews(coinCases, wallet: FakeSolanaWallet.new);
 final onEpicCash = SendViews(coinCases, wallet: FakeEpiccashWallet.new);
 final onMonero = SendViews(coinCases, wallet: FakeMoneroWallet.new);
+final onStellar = SendViews(coinCases, wallet: FakeStellarWallet.new);
+final onEthereum = SendViews(coinCases, wallet: FakeEthereumWallet.new);

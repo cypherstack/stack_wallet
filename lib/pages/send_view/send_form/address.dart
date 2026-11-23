@@ -1,0 +1,565 @@
+import 'package:cs_openalias/cs_openalias.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../notifications/show_flush_bar.dart';
+import '../../../providers/global/barcode_scanner_provider.dart';
+import '../../../providers/global/wallets_provider.dart';
+import '../../../providers/ui/preview_tx_button_state_provider.dart';
+import '../../../providers/wallet/public_private_balance_state_provider.dart';
+import '../../../services/openalias/open_alias_service.dart';
+import '../../../services/spark_names_service.dart';
+import '../../../utilities/address_utils.dart';
+import '../../../utilities/amount/amount.dart';
+import '../../../utilities/amount/amount_formatter.dart';
+import '../../../utilities/clipboard_interface.dart';
+import '../../../utilities/logger.dart';
+import '../../../utilities/text_formatters.dart';
+import '../../../wallets/crypto_currency/crypto_currency.dart';
+import '../../../widgets/dialogs/firo_exchange_address_dialog.dart';
+import '../frost_ms/recipient.dart';
+import '../sub_widgets/multi_recipient.dart';
+
+mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
+  String get walletId;
+  CryptoCurrency get coin;
+  bool get isPaynymSend;
+
+  TextEditingController get sendToController;
+  TextEditingController get cryptoAmountController;
+  TextEditingController get memoController;
+  ClipboardInterface get clipboard;
+
+  /// [note] is the message of the payment request the address comes from, or
+  /// the label of a request for one recipient.
+  void applyRequestNote(String? note);
+  String get applyRequestErrorLog;
+
+  /// Called when the form itself changes the amount to send.
+  void syncFeeAmount(Amount? amount) {}
+
+  String? _addressValue;
+  OpenAliasResolved? resolvedAlias;
+
+  String? get sendToAddress => _addressValue;
+
+  // Clearing and retyping an alias passes through other text, which drops the
+  // lookup, so the alias is looked up again.
+  set sendToAddress(String? value) {
+    _addressValue = value;
+    if (openAliasKey(value ?? "") != resolvedAlias?.alias) resolvedAlias = null;
+  }
+
+  late final bool hasOptionalMemo = coin is Stellar || coin is Solana;
+
+  String? get optionalMemo => hasOptionalMemo && memoController.text.isNotEmpty
+      ? memoController.text
+      : null;
+
+  String? _requestMemo;
+
+  /// The [pRecipient] index of each recipient's form while sending to more
+  /// than one recipient, otherwise null.
+  List<int>? recipientIndexes;
+  int _greatestRecipientIndex = 0;
+
+  late bool isValidAddress = isPaynymSend;
+  bool isValidSparkAddress = false;
+  bool _isExchangeAddress = false;
+
+  bool _isFiroExWarningDisplayed = false;
+
+  late final bool supportsMultiRecipient = ref
+      .read(pWallets)
+      .getWallet(walletId)
+      .supportsMultiRecipient;
+
+  RecipientId _recipientId(int index) => (walletId: walletId, index: index);
+
+  /// The recipients while sending to more than one, otherwise null.
+  List<RecipientData>? get multiRecipients => recipientIndexes
+      ?.map(
+        (index) =>
+            ref.read(pRecipient(_recipientId(index))) ??
+            (address: "", amount: null, label: null),
+      )
+      .toList();
+
+  /// Applies a payment request for several recipients scanned, pasted, or
+  /// typed into the address field.
+  void _applyMultiRecipientRequest(PaymentUriData paymentData) {
+    final recipients = parseUriRecipients(paymentData, coin);
+    if (recipients == null) {
+      // A form left filled would send its earlier address and amount.
+      clearAddress();
+      cryptoAmountController.text = "";
+      syncFeeAmount(null);
+      _warnOfInvalidAmounts();
+      return;
+    }
+
+    applyRequestNote(paymentData.message);
+    _setOpReturnData(null);
+    _setMultiRecipients(recipients);
+  }
+
+  /// Offers to replace the recipients with those of a payment request for
+  /// several recipients scanned or pasted into one recipient's form.
+  Future<void> replaceMultiRecipients(PaymentUriData paymentData) async {
+    final recipients = parseUriRecipients(paymentData, coin);
+    if (recipients == null) {
+      _warnOfInvalidAmounts();
+      return;
+    }
+
+    final replace = await confirmReplaceRecipients(
+      context,
+      count: recipients.length,
+    );
+    if (!replace || !mounted) {
+      return;
+    }
+
+    applyRequestNote(paymentData.message);
+    _setMultiRecipients(recipients);
+  }
+
+  void _warnOfInvalidAmounts() => showFloatingFlushBar(
+    type: FlushBarType.warning,
+    message: "Invalid payment request amounts",
+    context: context,
+  );
+
+  OpenAliasResolved? get currentAlias {
+    final resolved = resolvedAlias;
+    return resolved != null &&
+            resolved.alias == openAliasKey(sendToAddress ?? "") &&
+            ref.read(pOpenAliasService).isCurrent(resolved)
+        ? resolved
+        : null;
+  }
+
+  void addRecipientTapped() {
+    final address = currentAlias?.address ?? sendToAddress ?? "";
+    _setMultiRecipients([
+      (address: address, amount: ref.read(pSendAmount), label: null),
+      (address: "", amount: null, label: null),
+    ]);
+  }
+
+  /// Replaces the address field, or any recipient forms, with a form for each
+  /// of [recipients].
+  void _setMultiRecipients(List<RecipientData> recipients) {
+    _clearRecipientForms();
+    recipientIndexes = [
+      for (final recipient in recipients) _newRecipientForm(recipient),
+    ];
+    sendToAddress = null;
+    sendToController.text = "";
+    setState(() {});
+    multiRecipientsChanged();
+  }
+
+  int _newRecipientForm(RecipientData? recipient) {
+    final index = ++_greatestRecipientIndex;
+    ref.read(pRecipient(_recipientId(index)).notifier).state = recipient;
+    return index;
+  }
+
+  void _clearRecipientForms() {
+    for (final index in recipientIndexes ?? const <int>[]) {
+      ref.read(pRecipient(_recipientId(index)).notifier).state = null;
+    }
+    recipientIndexes = null;
+  }
+
+  void addRecipientForm() {
+    setState(() {
+      recipientIndexes!.add(_newRecipientForm(null));
+    });
+    multiRecipientsChanged();
+  }
+
+  void removeRecipientForm(int index) {
+    ref.read(pRecipient(_recipientId(index)).notifier).state = null;
+    recipientIndexes!.remove(index);
+
+    if (recipientIndexes!.length == 1) {
+      // Back to the form for a single recipient.
+      final recipient = multiRecipients!.single;
+      _clearRecipientForms();
+      sendToAddress = recipient.address;
+      sendToController.text = recipient.address;
+      _showAmount(recipient.amount);
+      syncFeeAmount(recipient.amount);
+      setAddressValidity(recipient.address);
+    } else {
+      setState(() {});
+      multiRecipientsChanged();
+    }
+  }
+
+  /// Shows the total of the recipients' amounts as the amount to send.
+  void multiRecipientsChanged() {
+    final recipients = multiRecipients!;
+    _showAmount(recipients.total);
+    final isValid = recipients.isValidFor(coin);
+    // Runs at each key press of a recipient form.
+    if (isValid != isValidAddress) {
+      setState(() => isValidAddress = isValid);
+    }
+  }
+
+  void _showAmount(Amount? amount) {
+    cryptoAmountController.text = amount == null
+        ? ""
+        : ref.read(pAmountFormatter(coin)).formatEditable(amount);
+    ref.read(pSendAmount.notifier).state = amount;
+  }
+
+  void _applyRequest(PaymentUriData paymentData) {
+    try {
+      if (paymentData.isMultiRecipient) {
+        _applyMultiRecipientRequest(paymentData);
+        return;
+      }
+
+      final address = _strippedAddress(paymentData.address);
+      sendToAddress = address;
+      setAddressValidity(address);
+
+      applyRequestNote(paymentData.message ?? paymentData.label);
+
+      // firo-qt treats message as the spark memo when paying a spark address
+      _applyRequestMemo(isValidSparkAddress ? paymentData.message : null);
+
+      if (paymentData.amount != null) {
+        final amount = Amount.tryParseCanonicalAmount(
+          paymentData.amount!,
+          fractionDigits: coin.fractionDigits,
+          truncateOverprecision: true,
+        );
+        _showAmount(amount);
+        syncFeeAmount(amount);
+      }
+
+      // Extract OP_RETURN data if present (for Rosen Bridge and other protocols)
+      final opReturn = paymentData.additionalParams['op_return'];
+      _setOpReturnData(opReturn);
+      if (opReturn != null) {
+        Logging.instance.i(
+          "Extracted OP_RETURN data from URI, length: ${opReturn.length ~/ 2} bytes",
+        );
+      }
+
+      sendToController.text = address;
+    } catch (e, s) {
+      Logging.instance.e(applyRequestErrorLog, error: e, stackTrace: s);
+    }
+  }
+
+  bool get _shouldStripAddresses =>
+      coin is Epiccash || coin is Mimblewimblecoin;
+
+  final _addressKeyPresses = KeyPressFormatter();
+
+  late final addressFormatters = [
+    _addressKeyPresses,
+    if (_shouldStripAddresses)
+      TextInputFormatter.withFunction(
+        (_, typed) => keptPart(typed, _strippedAddress(typed.text.trim())),
+      ),
+  ];
+
+  /// The address may be pasted as a link.
+  String _strippedAddress(String address) => _shouldStripAddresses
+      ? AddressUtils().formatEpicCashAddress(address)
+      : address;
+
+  PaymentUriData? _requestIn(String text, {bool isTyped = false}) =>
+      AddressUtils.paymentRequestFor(
+        coin,
+        text,
+        allowMultipleRecipients: supportsMultiRecipient,
+        isTyped: isTyped,
+      );
+
+  Future<void> pasteAddress() async {
+    final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
+    if (data?.text != null && data!.text!.isNotEmpty) {
+      await applyAddressInput(data.text!);
+    }
+  }
+
+  Future<void> applyAddressInput(String text) async {
+    // Recipient forms may have taken the place of the address field while
+    // the clipboard was read.
+    if (recipientIndexes != null) {
+      return;
+    }
+    final request = _requestIn(text);
+    if (request != null) {
+      _applyRequest(request);
+    } else {
+      final address = _strippedAddress(AddressUtils.firstLine(text));
+      sendToController.text = address;
+      await _useAddress(address);
+    }
+  }
+
+  Future<void> applyTypedAddress(String text) async {
+    // Only a paste brings a line break.
+    if (text.contains("\n")) {
+      return applyAddressInput(text);
+    }
+    final request = _requestIn(
+      text,
+      isTyped: _addressKeyPresses.isLastEditKeyPress,
+    );
+    if (request != null) {
+      _applyRequest(request);
+    } else {
+      await _useAddress(text.trim());
+    }
+  }
+
+  Future<void> _useAddress(String content) async {
+    if (content != sendToAddress) {
+      dropPaymentRequest();
+    }
+    final address = await _resolveSparkName(content);
+    sendToAddress = address;
+    setAddressValidity(address);
+  }
+
+  void clearAddress() {
+    _clearRecipientForms();
+    sendToController.text = "";
+    sendToAddress = "";
+    dropPaymentRequest();
+    setAddressValidity("");
+  }
+
+  void dropPaymentRequest() {
+    _setOpReturnData(null);
+    applyRequestNote(null);
+    _dropRequestMemo();
+  }
+
+  void _applyRequestMemo(String? memo) {
+    if (memo == null) {
+      _dropRequestMemo();
+      return;
+    }
+    memoController.text = memo;
+    _requestMemo = memo;
+  }
+
+  void _dropRequestMemo() {
+    if (memoController.text == _requestMemo) {
+      memoController.text = "";
+    }
+    _requestMemo = null;
+  }
+
+  void _setOpReturnData(String? data) {
+    if (!mounted) {
+      return;
+    }
+    ref.read(pOpReturnData.notifier).state = data;
+  }
+
+  void setAddressValidity(String address) {
+    final coin = this.coin;
+    if (isPaynymSend) {
+      isValidAddress = true;
+    } else {
+      isValidAddress =
+          coin.validateAddress(address) ||
+          (coin.openAliasApplication != null && isOpenAlias(address));
+
+      if (coin is Firo) {
+        // validateAddress accepts Spark and exchange addresses too, so the two
+        // checks run on an address it accepts.
+        isValidSparkAddress =
+            isValidAddress && coin.validateSparkAddress(address);
+        _isExchangeAddress = isValidAddress && coin.isExchangeAddress(address);
+        warnOfExchangeAddress();
+      }
+    }
+    setState(() {});
+  }
+
+  bool watchIsAddressInvalid() {
+    final address = sendToAddress;
+    // An MWC/Epic slatepack takes any address text.
+    // TODO: Validate the address of an encrypted slatepack.
+    return address != null &&
+        address.isNotEmpty &&
+        !ref.watch(pIsSlatepack(walletId)) &&
+        !isValidAddress;
+  }
+
+  bool _watchIsPrivateFiro() =>
+      coin is Firo &&
+      ref.watch(publicPrivateBalanceStateProvider) == BalanceType.private;
+
+  /// The public balance of Firo sends the OP_RETURN data of a payment request.
+  bool watchIsOpReturnRefused() {
+    if (ref.watch(pOpReturnData) == null) {
+      return false;
+    }
+    return coin is! Firo || _watchIsPrivateFiro();
+  }
+
+  bool watchIsPreviewEnabled() {
+    // The provider notifies at every assignment of the amount.
+    final hasAmount = ref.watch(
+      pSendAmount.select((amount) => amount != null && amount > Amount.zero),
+    );
+    final isPrivateFiro = _watchIsPrivateFiro();
+
+    if (watchIsOpReturnRefused()) {
+      return false;
+    }
+    if (ref.watch(pIsSlatepack(walletId))) {
+      return hasAmount;
+    }
+    return isValidAddress &&
+        hasAmount &&
+        !(isPrivateFiro && _isExchangeAddress);
+  }
+
+  void warnOfExchangeAddress() {
+    if (ref.read(publicPrivateBalanceStateProvider) == BalanceType.private &&
+        _isExchangeAddress &&
+        !_isFiroExWarningDisplayed) {
+      _isFiroExWarningDisplayed = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          showFiroExchangeAddressWarning(
+            context,
+            () => _isFiroExWarningDisplayed = false,
+          );
+        }
+      });
+    }
+  }
+
+  Future<String> _resolveSparkName(String content) async =>
+      (coin is Firo
+          ? await SparkNamesService.getAddressFor(
+              content,
+              network: coin.network,
+            )
+          : null) ??
+      content;
+}
+
+mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
+  CryptoCurrency get coin;
+  ClipboardInterface get clipboard;
+  TextEditingController get sendToController;
+  TextEditingController get cryptoAmountController;
+  Amount? get amountToSend;
+
+  /// Null while the token wallet is not loaded.
+  int? get tokenDecimals;
+
+  /// Shows [amount] as the amount to send, or none for the amount of a payment
+  /// request that cannot be read.
+  void showRequestAmount(Amount? amount);
+
+  /// [note] is the message of a payment request, or else its label.
+  void applyRequestNote(String? note);
+
+  bool addressToggleFlag = false;
+  String? address;
+
+  bool _isValid(String? address) => coin.validateAddress(address ?? "");
+
+  Future<void> pasteAddress() async {
+    final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
+    if (data?.text != null && data!.text!.isNotEmpty) {
+      _useFirstLine(data.text!);
+    }
+  }
+
+  Future<void> scanAddress() async {
+    if (FocusScope.of(context).hasFocus) {
+      FocusScope.of(context).unfocus();
+      await Future<void>.delayed(const Duration(milliseconds: 75));
+    }
+    if (!mounted) return;
+    final scanned = await ref.read(pBarcodeScanner).scan(context: context);
+    final content = scanned.rawContent;
+    if (!mounted || content == null) return;
+    if (!_applyRequestIn(content)) {
+      // now check for non standard encoded basic address
+      _useFirstLine(content);
+    }
+  }
+
+  bool _applyRequestIn(String text) {
+    final request = AddressUtils.paymentRequestFor(coin, text);
+    if (request == null) {
+      return false;
+    }
+    final address = request.address.trim();
+    this.address = address;
+    sendToController.text = address;
+    applyRequestNote(request.message ?? request.label);
+    if (request.amount != null) {
+      final decimals = tokenDecimals;
+      if (decimals != null) {
+        final amount = Amount.tryParseCanonicalAmount(
+          request.amount!,
+          fractionDigits: decimals,
+          truncateOverprecision: true,
+        );
+        showRequestAmount(amount);
+      }
+    }
+    updatePreviewButtonState();
+    setState(() => addressToggleFlag = sendToController.text.isNotEmpty);
+    return true;
+  }
+
+  void _useFirstLine(String text) {
+    final content = AddressUtils.firstLine(text);
+    sendToController.text = content;
+    address = content;
+    updatePreviewButtonState();
+    setState(() => addressToggleFlag = sendToController.text.isNotEmpty);
+  }
+
+  void onAddressChanged(String text) {
+    // A field of several lines takes the line breaks of a paste.
+    if (text.contains("\n")) {
+      _useFirstLine(text);
+      return;
+    }
+    address = text.trim();
+    updatePreviewButtonState();
+    setState(() => addressToggleFlag = text.isNotEmpty);
+  }
+
+  void clearAddress() {
+    sendToController.text = "";
+    address = "";
+    updatePreviewButtonState();
+    setState(() => addressToggleFlag = false);
+  }
+
+  bool get isAddressInvalid {
+    final address = this.address;
+    return address != null && address.isNotEmpty && !_isValid(address);
+  }
+
+  void updatePreviewButtonState() {
+    final amount = amountToSend;
+    ref.read(previewTokenTxButtonStateProvider.state).state =
+        _isValid(address) && amount != null && amount > Amount.zero;
+  }
+}

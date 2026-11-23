@@ -41,6 +41,21 @@ void main() {
       await f.tester.pumpAndSettle();
     }
 
+    Future<void> enterTwoRecipients(SendForm f) async {
+      await f.tap(addRecipient);
+      for (final index in [0, 1]) {
+        await f.tester.enterText(
+          inRecipient(index, f.view.addressField),
+          "address${index + 1}",
+        );
+        await f.tester.enterText(
+          inRecipient(index, f.view.cryptoAmountField),
+          "1",
+        );
+      }
+      await f.tester.pumpAndSettle();
+    }
+
     onMonero.test("a payment request for several recipients shows a form for "
         "each and their total", (f) async {
       await f.type(request);
@@ -182,6 +197,15 @@ void main() {
         await f.type(request);
         expect(f.previewEnabled, isTrue);
       });
+
+      SendViews([mobileCoin], wallet: FakeMoneroWallet.new).test("is dropped "
+          "by a request with an invalid amount", (f) async {
+        await f.type(withData);
+        await f.type("monero:address0;address1?tx_amount=1;0");
+        await waitOutWarning(f);
+        await enterTwoRecipients(f);
+        expect(f.previewEnabled, isTrue);
+      });
     });
 
     group("the note of a payment request", () {
@@ -223,6 +247,24 @@ void main() {
         "recipients",
         replacedBySeveral,
       );
+
+      desktop.test("is dropped by the clear button", (f) async {
+        await f.type(rent);
+        await f.clearAddress();
+        await enterTwoRecipients(f);
+        await f.preview();
+        expect(noteSent(f.tester), "");
+      });
+
+      desktop.test("is dropped by a request with an invalid "
+          "amount", (f) async {
+        await f.type(rent);
+        await f.type("monero:address0;address1?tx_amount=1;0");
+        await waitOutWarning(f);
+        await enterTwoRecipients(f);
+        await f.preview();
+        expect(noteSent(f.tester), "");
+      });
     });
 
     for (final (view, type) in [
@@ -276,6 +318,22 @@ void main() {
         );
         await f.tester.pumpAndSettle();
       });
+    });
+
+    SendViews(
+      coinCases,
+      wallet: FakeMoneroWallet.new,
+      clipboard: HeldClipboard.new,
+    ).test("a paste the clipboard answers once recipients were added leaves "
+        "them", (f) async {
+      await f.tester.tap(find.byKey(f.view.pasteAddressButton));
+      await f.tap(addRecipient);
+
+      (f.clipboard as HeldClipboard).answer("monero:address5?tx_amount=1");
+      await f.tester.pumpAndSettle();
+
+      expect(find.byType(Recipient), findsNWidgets(2));
+      expect(f.previewEnabled, isFalse);
     });
   });
 }

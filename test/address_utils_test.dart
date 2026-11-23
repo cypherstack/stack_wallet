@@ -4,6 +4,10 @@ import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 
 void main() {
   const String firoAddress = "a6ESWKz7szru5syLtYAPRhHLdKvMq3Yt1j";
+  const btcAddress = "bc1qu58svs9983e2vuyqh7gq7ratf8k5qehz5k0cn5";
+  const litecoin = "litecoin:ltc1qg42tkwuuxefutzxezdkdel39gfstuap288mfea";
+  final bitcoin = Bitcoin(CryptoCurrencyNetwork.main);
+  const requestFor = AddressUtils.paymentRequestFor;
 
   test("condense address", () {
     final condensedAddress = AddressUtils.condenseAddress(firoAddress);
@@ -203,6 +207,36 @@ void main() {
     expect(
       AddressUtils.parsePaymentUri("ripple:$firoAddress?amount=1,5&dt=12345"),
       isNull,
+    );
+  });
+
+  test("a line of another kind after a request is left out", () {
+    for (final later in [
+      "Note: for the invoice",
+      "https://shop.example/order/1",
+      "$litecoin?amount=3",
+    ]) {
+      final request = requestFor(
+        bitcoin,
+        "bitcoin:$btcAddress?amount=0.01\n$later",
+      );
+
+      expect(request?.address, btcAddress, reason: later);
+      expect(request?.amount, "0.01", reason: later);
+    }
+  });
+
+  test("a line break in a message is part of the request", () {
+    const text = "bitcoin:$firoAddress?message=Rent\nMay&amount=2";
+    final request = requestFor(bitcoin, text);
+
+    expect((request?.message, request?.amount), ("Rent\nMay", "2"));
+  });
+
+  test("format an epicbox address without its trailing slashes", () {
+    expect(
+      AddressUtils().formatEpicCashAddress("https://address1@box.example//"),
+      "address1@box.example",
     );
   });
 

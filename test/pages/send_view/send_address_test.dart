@@ -86,6 +86,14 @@ void main() {
       expect(f.previewEnabled, isFalse);
     });
 
+    allCases.test("an address followed by a space is valid", (f) async {
+      await f.type("${f.view.address} ");
+      await f.typeAmount("0.001");
+      expect(invalid, findsNothing);
+      expect(f.previewEnabled, isTrue);
+      expect(f.address, "${f.view.address} ");
+    });
+
     allCases.test("a cleared address shows no error", (f) async {
       await f.type("not an address");
       await f.type("");
@@ -122,6 +130,11 @@ void main() {
       expect(createEnabled(), isTrue);
     });
 
+    addressViews.test("a scanned address may follow a line break", (f) async {
+      await f.scan("\n${f.view.address}");
+      expect(f.address, f.view.address);
+    });
+
     allCases.test("a scanned address is the first line of the code", (f) async {
       await f.scan("${f.view.address}\nnote");
       expect(f.address, f.view.address);
@@ -130,6 +143,59 @@ void main() {
     allCases.test("a closed scanner leaves the address empty", (f) async {
       await f.tap(find.byKey(f.view.scanButton));
       expect(f.address, "");
+    });
+
+    tokenCases.test("a pasted address loses the space and the lines after "
+        "it", (f) async {
+      await f.paste("${f.view.address} \nnote");
+      expect(f.address, f.view.address);
+      expect(invalid, findsNothing);
+    });
+
+    [desktopSolToken].test("an address typed with a space after it is sent "
+        "without the space", (f) async {
+      await f.type("$solAddress ");
+      await f.typeAmount("0.001");
+      await f.preview();
+      expect(
+        (f.wallet as FakeSolanaWallet)
+            .tokenWallet
+            .prepared
+            ?.recipients
+            ?.single
+            .address,
+        solAddress,
+      );
+    });
+
+    desktopCases.test("an address pasted from the keyboard over two lines "
+        "keeps its first line", (f) async {
+      final half = f.view.address.length ~/ 2;
+      final firstLine = f.view.address.substring(0, half);
+      await f.type("$firstLine\n${f.view.address.substring(half)}");
+      await f.typeAmount("0.001");
+      expect(f.address, firstLine);
+      expect(invalid, findsOneWidget);
+      expect(f.previewEnabled, isFalse);
+    });
+
+    desktopCases.test("an address pasted from the keyboard with a line break "
+        "at its end is valid", (f) async {
+      await f.type("${f.view.address}\n");
+      await f.typeAmount("0.001");
+      expect(f.address, f.view.address);
+      expect(invalid, findsNothing);
+      expect(f.previewEnabled, isTrue);
+    });
+
+    desktopCases.test("Enter ends the editing of the address", (f) async {
+      await f.tester.showKeyboard(find.byKey(f.view.addressField));
+      // The desktop engines add a line break on Enter for the newline
+      // action alone.
+      expect(
+        f.tester.testTextInput.setClientArgs!["inputAction"],
+        "TextInputAction.done",
+      );
     });
 
     [mobileCoin, mobileEthToken, mobileSolToken].test("an address pasted "
@@ -143,6 +209,65 @@ void main() {
       expect(f.address, f.view.address);
       expect(f.previewEnabled, isTrue);
     });
+
+    for (final view in coinCases) {
+      testWithoutAnimation("a valid address in one send form leaves the "
+          "preview of another disabled ($view)", (tester) async {
+        final wallet = FakeBitcoinWallet();
+        await pumpSendView(
+          tester,
+          wallet: wallet,
+          desktop: view.desktop,
+          view: IndexedStack(children: [view.view(wallet), view.view(wallet)]),
+        );
+
+        await enterField(tester, view.addressField, btcAddress);
+        await enterField(tester, view.cryptoAmountField, "0.001");
+
+        expect(
+          tester
+              .widgetList<TextButton>(
+                find.widgetWithText(
+                  TextButton,
+                  view.previewLabel,
+                  skipOffstage: false,
+                ),
+              )
+              .map((button) => button.enabled),
+          [true, false],
+        );
+      });
+
+      testWithoutAnimation("an exchange address stays blocked once another "
+          "send form takes a plain address ($view)", (tester) async {
+        final wallet = FakeFiroWallet();
+        final shown = ValueNotifier(0);
+        await pumpSendView(
+          tester,
+          wallet: wallet,
+          desktop: view.desktop,
+          view: ValueListenableBuilder(
+            valueListenable: shown,
+            builder: (_, index, _) => IndexedStack(
+              index: index,
+              children: [view.view(wallet), view.view(wallet)],
+            ),
+          ),
+        );
+        await enterField(tester, view.addressField, firoExchangeAddress);
+        await tester.tap(find.text("OK"));
+        await tester.pumpAndSettle();
+        await enterField(tester, view.cryptoAmountField, "0.001");
+        shown.value = 1;
+        await tester.pumpAndSettle();
+        await enterField(tester, view.addressField, firoAddress);
+
+        shown.value = 0;
+        await tester.pumpAndSettle();
+
+        expect(view.previewEnabled(tester), isFalse);
+      });
+    }
 
     coinCases.test("the clear button empties the address", (f) async {
       await f.type(f.view.address);
@@ -244,6 +369,18 @@ void main() {
         expect(find.byKey(memoField), findsOneWidget);
       });
 
+      onFiro.test("takes a scanned Spark name as a Spark address", (f) async {
+        await f.scan("alice");
+        expect(invalid, findsNothing);
+        expect(find.byKey(memoField), findsOneWidget);
+      });
+
+      onFiro.test("takes a pasted Spark name as a Spark address", (f) async {
+        await f.paste("alice");
+        expect(invalid, findsNothing);
+        expect(find.byKey(memoField), findsOneWidget);
+      });
+
       onFiro.test("pays a Spark name at its Spark address", (f) async {
         await f.type("alice");
         await f.typeAmount("0.001");
@@ -256,6 +393,24 @@ void main() {
         final logged = await logs(() => f.type("alice:"));
         expect(logged, isNot(contains(contains("left unapplied"))));
       });
+
+      onFiro.test("keeps the cursor in place while a Spark name is "
+          "edited", (f) async {
+        await f.type("alce");
+        await f.edit("alice", 3);
+        expect(f.caret, 3);
+
+        await f.edit("alce", 2);
+        expect(f.caret, 2);
+      });
+    });
+
+    SendViews([mobileCoin], wallet: FakeEpiccashWallet.new).test("the cursor "
+        "stays in place when its edit strips the address", (f) async {
+      await f.type("ttps://address1@box");
+      await f.edit("https://address1@box", 1);
+      expect(f.address, "address1@box");
+      expect(f.caret, 0);
     });
 
     for (final (coin, wallet, address, overrides)
@@ -308,6 +463,28 @@ void main() {
           await f.edit("address1", 3);
           expect(f.caret, 3);
         });
+
+        for (final (how, enter)
+            in <(String, Future<void> Function(SendForm, String))>[
+              ("typed", (f, text) => f.type(text)),
+              ("pasted", (f, text) => f.paste(text)),
+              ("scanned", (f, text) => f.scan(text)),
+            ]) {
+          views.test("takes a $how address without its scheme", (f) async {
+            await enter(f, "https://$address/");
+            expect(f.address, address);
+            expect(invalid, findsNothing);
+          });
+        }
+
+        views.test("takes the address of a pasted payment request without "
+            "its scheme", (f) async {
+          await f.paste(
+            "${f.wallet.cryptoCurrency.uriScheme}:https://$address?amount=1",
+          );
+          expect(f.address, address);
+          expect(invalid, findsNothing);
+        });
       });
     }
 
@@ -332,6 +509,32 @@ void main() {
       ).test("shows the address error for an invalid address", (f) async {
         expect(invalid, findsOneWidget);
       });
+
+      final epicCash = SendViews(
+        coinCases,
+        wallet: FakeEpiccashWallet.new,
+        balance: testBalance("10", 8),
+        autoFill: SendViewAutoFillData(
+          address: "address1@box",
+          contactLabel: "Bob",
+        ),
+      );
+
+      epicCash.test("is still paid after a tap in the address "
+          "field", (f) async {
+        await f.typeAmount("1");
+        await f.tap(find.byKey(f.view.addressField));
+        await f.preview();
+        expect(f.fake.prepared?.recipients?.single.address, "address1@box");
+      });
+
+      epicCash.test("is still paid after a space typed in the address "
+          "field", (f) async {
+        await f.typeAmount("1");
+        await f.type("Bob ");
+        await f.preview();
+        expect(f.fake.prepared?.recipients?.single.address, "address1@box");
+      });
     });
 
     testWithoutAnimation("a contact picked in the address book can be sent to "
@@ -355,5 +558,26 @@ void main() {
         expect(fieldText(tester, view.addressField), "Bob");
       });
     }
+
+    final solana = SendViews(
+      coinCases,
+      wallet: FakeSolanaWallet.new,
+      balance: testBalance("10", 9),
+    );
+
+    solana.test("the memo of a Solana payment is sent", (f) async {
+      await f.type(solAddress);
+      await f.typeAmount("1");
+      await f.typeMemo("Order-123");
+      await f.preview();
+      expect(f.fake.prepared?.memo, "Order-123");
+    });
+
+    solana.test("a Solana payment without a memo sends none", (f) async {
+      await f.type(solAddress);
+      await f.typeAmount("1");
+      await f.preview();
+      expect(f.fake.prepared?.memo, isNull);
+    });
   });
 }
