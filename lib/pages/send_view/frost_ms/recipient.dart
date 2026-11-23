@@ -18,7 +18,6 @@ import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../widgets/custom_buttons/blue_text_button.dart';
-import '../../../widgets/desktop/qr_code_scanner_dialog.dart';
 import '../../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../../widgets/icon_widgets/x_icon.dart';
@@ -224,17 +223,6 @@ class _RecipientState extends ConsumerState<Recipient> {
         await Future<void>.delayed(const Duration(milliseconds: 75));
       }
       if (!mounted) return;
-
-      if (Util.isDesktop) {
-        final qrCodeData = await showDialog<String>(
-          context: context,
-          builder: (context) => const QrCodeScannerDialog(),
-        );
-        if (qrCodeData == null || !mounted) return;
-
-        _applyAddressInput(qrCodeData.trim());
-        return;
-      }
 
       final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
 

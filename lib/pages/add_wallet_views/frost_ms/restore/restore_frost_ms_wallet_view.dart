@@ -30,7 +30,6 @@ import '../../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../../widgets/desktop/desktop_app_bar.dart';
 import '../../../../widgets/desktop/desktop_scaffold.dart';
 import '../../../../widgets/desktop/primary_button.dart';
-import '../../../../widgets/desktop/qr_code_scanner_dialog.dart';
 import '../../../../widgets/frost_mascot.dart';
 import '../../../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../../../widgets/icon_widgets/qrcode_icon.dart';
@@ -211,33 +210,17 @@ class _RestoreFrostMsWalletViewState
           FocusScope.of(context).unfocus();
           await Future<void>.delayed(const Duration(milliseconds: 75));
         }
-
-        final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-        if (qrResult.rawContent == null) return;
-
-        configFieldController.text = qrResult.rawContent!;
-
-        setState(() {
-          _configEmpty = configFieldController.text.isEmpty;
-        });
-      } else {
-        // Platform.isLinux, Platform.isWindows, or Platform.isMacOS.
-        final qrResult = await showDialog<String>(
-          context: context,
-          builder: (context) => const QrCodeScannerDialog(),
-        );
-
-        if (qrResult == null) {
-          Logging.instance.d("Qr scanning cancelled");
-        } else {
-          // TODO [prio=low]: Validate QR code data.
-          configFieldController.text = qrResult;
-
-          setState(() {
-            _configEmpty = configFieldController.text.isEmpty;
-          });
-        }
       }
+
+      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+      if (qrResult.rawContent == null) return;
+
+      // TODO [prio=low]: Validate QR code data.
+      configFieldController.text = qrResult.rawContent!;
+
+      setState(() {
+        _configEmpty = configFieldController.text.isEmpty;
+      });
     } on PlatformException catch (e, s) {
       if (mounted) {
         try {
