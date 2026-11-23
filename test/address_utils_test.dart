@@ -40,6 +40,12 @@ void main() {
     expect(result.message, "eggs are good!");
   });
 
+  test("the printed request names its coin", () {
+    final request = AddressUtils.parsePaymentUri("bitcoin:$firoAddress");
+
+    expect(request.toString(), contains("coin: Instance of 'Bitcoin'"));
+  });
+
   test("parse uri with malformed amount rejects the whole uri", () {
     // Payment URI amounts are machine-format plain decimals (BIP21 style):
     // no signs, no exponents, no grouping or locale separators, no units.

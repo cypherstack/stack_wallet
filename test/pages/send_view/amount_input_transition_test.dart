@@ -6,7 +6,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:platform/platform.dart' as platform;
 import 'package:stackwallet/models/balance.dart';
-import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/stack_theme.dart';
 import 'package:stackwallet/pages/send_view/send_view.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_send.dart';
@@ -32,6 +31,7 @@ import 'package:stackwallet/widgets/desktop/primary_button.dart';
 
 import '../../sample_data/theme_json.dart';
 import '../../wallets/support/xelis_test_fakes.dart';
+import 'support/fake_wallets.dart' show TestWalletInfo;
 
 class _Locale extends LocaleService {
   String value = 'en_US';
@@ -112,12 +112,7 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
     final coin = wallet.cryptoCurrency;
-    final info = WalletInfo(
-      walletId: walletId,
-      name: 'Test wallet',
-      mainAddressType: AddressType.xelis,
-      coinName: coin.identifier,
-    );
+    final info = TestWalletInfo(walletId, coin);
     wallet.testInfo = info;
     final theme = StackTheme.fromJson(json: lightThemeJsonMap);
     final amount = Amount(
