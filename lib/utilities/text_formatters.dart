@@ -49,7 +49,8 @@ class Utf8ByteLengthLimitingTextInputFormatter extends TextInputFormatter {
         baseOffset: math.min(value.selection.start, truncated.length),
         extentOffset: math.min(value.selection.end, truncated.length),
       ),
-      composing: !value.composing.isCollapsed &&
+      composing:
+          !value.composing.isCollapsed &&
               truncated.length > value.composing.start
           ? TextRange(
               start: value.composing.start,
