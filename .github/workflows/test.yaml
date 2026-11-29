@@ -174,6 +174,12 @@ jobs:
           expect_fail 'requires Apple Silicon' build-macos PLATFORM=Darwin UNAME_M=x86_64 IN_NIX_SHELL=1 PREBUILTS=0
           expect_fail 'build-windows uses verified' build-windows PLATFORM=MINGW64_NT-10.0 PREBUILTS=0
           expect_fail 'ANDROID_PREBUILTS=0 requires' build-android PLATFORM=Linux UNAME_M=x86_64 ANDROID_PREBUILTS=0
+          # Without $ORIGIN on the Nix Flutter engine the Linux app cannot load its own libraries.
+          make -n build-linux VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Linux | grep -qF "patchelf --add-rpath '\$ORIGIN'" || { echo 'build-linux must add $ORIGIN to the Flutter engine' >&2; exit 1; }
+          expect_fail 'ANDROID_FHS must be 0 or 1' build-android PLATFORM=Linux ANDROID_FHS=2
+          # The FHS environment is for NixOS only: it wraps the APK build when selected.
+          make -n build-android VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Linux ANDROID_FHS=1 | grep -q 'stack-android-fhs.*build apk' || { echo 'ANDROID_FHS=1 must wrap the APK build' >&2; exit 1; }
+          if make -n build-android VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Linux ANDROID_FHS=0 | grep -q 'android-fhs'; then echo 'ANDROID_FHS=0 must not use the FHS environment' >&2; exit 1; fi
           # Every build needs Nix: without a Nix shell toolchain-check stops with an
           # explanation, inside one (IN_NIX_SHELL) it passes, and Windows (Git Bash) is exempt.
           for plat in Linux Darwin; do
@@ -182,6 +188,10 @@ jobs:
             make toolchain-check PLATFORM=$plat UNAME_M=arm64 IN_NIX_SHELL=1 >/dev/null
           done
           make toolchain-check PLATFORM=MINGW64_NT-10.0 >/dev/null
+          # build-linux is x86_64 only (run for real: the refusal is a recipe).
+          if out="$(make check-linux PLATFORM=Linux UNAME_M=aarch64 2>&1)"; then echo 'ARM Linux must be refused' >&2; exit 1; fi
+          echo "$out" | grep -q 'supports x86_64 only' || { echo "wrong reason on ARM: $out" >&2; exit 1; }
+          make check-linux PLATFORM=Linux UNAME_M=x86_64 >/dev/null
           if out="$(make toolchain-check PLATFORM=Darwin UNAME_M=x86_64 IN_NIX_SHELL=1 2>&1)"; then echo 'Intel macOS has no Nix shell' >&2; exit 1; fi
           # Mode selection: source only inside a Nix shell on a supported host.
           build_line() { make -n "$@" VERSION=0.0.0 BUILD_NUM=1 | grep -E '\./build_app\.sh -' | head -n 1; }
@@ -207,5 +217,14 @@ jobs:
           fi
           if make require-version VERSION=0.0.0 BUILD_NUM=not-a-number >/dev/null 2>&1; then
             echo 'require-version accepted a non-numeric BUILD_NUM' >&2
+            exit 1
+          fi
+          # A valid first line must not carry a second one into the build commands.
+          if make require-version VERSION=$'0.0.0\ntrue' BUILD_NUM="$build_num" >/dev/null 2>&1; then
+            echo 'require-version accepted a multi-line VERSION' >&2
+            exit 1
+          fi
+          if make require-version VERSION=0.0.0 BUILD_NUM="$build_num"$'\ntrue' >/dev/null 2>&1; then
+            echo 'require-version accepted a multi-line BUILD_NUM' >&2
             exit 1
           fi

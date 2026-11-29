@@ -18,8 +18,7 @@
         # The versions this repository builds with. This is the only place they are
         # written down: the dev shell installs the Rust toolchains and exports all of
         # them as STACK_* variables, which the Makefile reads. Flutter and Go come from
-        # the pinned nixpkgs above (nixpkgs never packaged Flutter 3.47.2; upstream CI
-        # uses 3.47.2, the Nix shell provides 3.47.4).
+        # the pinned nixpkgs above: the Nix shell has Flutter 3.47.4, upstream CI uses 3.47.2.
         rustVersion = "1.99.1";        # Xelis and the other native-asset crates
         dnssecRustVersion = "1.90.0";  # OpenAlias/DNSSEC resolver, built from source in every app
         xcodeVersion = "27.0";         # dnix source builds need exactly this Xcode installed (side by side is fine)
@@ -71,6 +70,17 @@
       in
       {
         checks.dev-shell = self.devShells.${system}.default;
+
+        # Google's Android SDK programs (NDK, CMake, Ninja, aapt2) are built for generic
+        # Linux. NixOS has no loader at the usual path, so `make build-android` runs the
+        # APK build inside this FHS environment there.
+        packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          android-fhs = pkgs.buildFHSEnv {
+            name = "stack-android-fhs";
+            targetPkgs = p: with p; [ zlib stdenv.cc.cc.lib ncurses5 libxcrypt-legacy which ];
+            runScript = "env";
+          };
+        };
 
         devShells.default = pkgs.mkShell {
           buildInputs = commonPackages ++ linuxPackages ++ macPackages;
@@ -148,6 +158,10 @@
               if [ -n "''${out:-}" ]; then
                 export NIX_LDFLAGS="$(printf '%s' "$NIX_LDFLAGS" | sed "s| *-rpath $out/lib||g")"
               fi
+              # The shell also passes -frandom-seed=<part of its own store path> to the C
+              # compiler. `nix develop` computes that path, so it can differ between Nix
+              # versions, and it ends up in the compiled libraries. Use a constant.
+              export NIX_CFLAGS_COMPILE="$(printf '%s' "''${NIX_CFLAGS_COMPILE:-}" | sed -E 's/-frandom-seed=[a-z0-9]+/-frandom-seed=stackwallet/g')"
             ''}
 
             # ==========================================

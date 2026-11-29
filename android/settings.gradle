@@ -23,3 +23,20 @@ plugins {
 }
 
 include ":app"
+
+// A Flutter SDK from Nix is read-only, and Gradle 9 rejects a project directory it cannot
+// write to. integration_test is a plugin inside the SDK, so build such plugins from a copy
+// under build/. With a writable SDK nothing here changes.
+rootProject.children.each { plugin ->
+    def source = plugin.projectDir
+    if (source.directory && !source.canWrite()) {
+        def copy = new File(settingsDir.parentFile, "build/readonly-plugins/${plugin.name}")
+        copy.deleteDir() // no files left over from an earlier Flutter SDK
+        source.eachFileRecurse(groovy.io.FileType.FILES) { file ->
+            def target = new File(copy, source.toPath().relativize(file.toPath()).toString())
+            target.parentFile.mkdirs()
+            target.bytes = file.bytes
+        }
+        plugin.projectDir = copy
+    }
+}

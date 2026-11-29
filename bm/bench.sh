@@ -31,7 +31,7 @@ case "$sccache" in keep|on|off) ;; *) echo "--sccache: on|off|keep" >&2; exit 2 
 case "$(uname -s)" in
   Darwin) target=build-macos ;;
   Linux) target=build-linux ;;
-  *) echo "bench.sh supports macOS and Linux (use WSL2 on Windows)" >&2; exit 1 ;;
+  *) echo "bench.sh supports macOS and Linux only" >&2; exit 1 ;;
 esac
 
 # The Makefile needs VERSION and a BUILD_NUM that is not below the latest release
@@ -50,7 +50,7 @@ case " $flags " in *" CONFIRM="*) ;; *) extra="$extra CONFIRM=1" ;; esac
 # --- sccache on/off. Flutter 3.47.x hooks only see sccache through the rustc-wrapper
 # line in the cargo config, so "off" removes that line for this run and a trap puts the
 # file back, also when the build crashes.
-cargo_cfg="${CARGO_HOME:-$HOME/.cargo}/config.toml"
+cargo_cfg="$HOME/.cargo/config.toml"   # the hooks do not see CARGO_HOME
 has_wrapper() { [ -f "$cargo_cfg" ] && grep -q 'rustc-wrapper' "$cargo_cfg"; }
 backup=""
 restore() { [ -n "$backup" ] && [ -f "$backup" ] && mv "$backup" "$cargo_cfg" && echo "[bench] cargo config restored"; return 0; }

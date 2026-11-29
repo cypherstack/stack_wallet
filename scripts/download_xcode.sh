@@ -14,9 +14,8 @@
 #   - Redistribution of Xcode by third parties may violate Apple's license
 #     terms and the item can be taken down at any time. Prefer the Mac App
 #     Store or developer.apple.com when you can. Not for CI.
-#   - dnix (the prebuilt/reproducible native libs) pins Xcode 27.0 for building
-#     Apple libraries from source and for `dart tool/verify_release.dart`. Use
-#     `-v 27.0` for that; 27.1 is fine for normal app builds with prebuilts.
+#   - dnix source builds of the Apple libraries need Xcode 27.0. `make
+#     bootstrap-xcode-download` passes the version pinned in flake.nix.
 #
 # Usage:
 #   ./scripts/download_xcode.sh [-v <version>] [-d <app_path>] [-c <cache_dir>] [-y] [-n]
@@ -106,8 +105,11 @@ case "$TARGET_DIR" in
 esac
 
 # sudo is only needed when the target directory is not writable (for example /Applications).
+# The directory may not exist yet, so test the closest parent that does.
 SUDO=""
-if [[ ! -w "$(dirname "$TARGET_DIR")" ]]; then
+probe="$(dirname "$TARGET_DIR")"
+while [[ ! -e "$probe" ]]; do probe="$(dirname "$probe")"; done
+if [[ ! -w "$probe" ]]; then
     SUDO="sudo"
 fi
 
@@ -255,8 +257,7 @@ if ! pkgutil --check-signature "$XIP_PATH"; then
 fi
 echo "[OK] Apple signature valid."
 
-# Remove the quarantine flag from the archive, otherwise it spreads to every file in Xcode.app and
-# Gatekeeper scans them all on first use (15 to 25 minutes).
+# Remove the quarantine flag from the archive so that it is not copied to the extracted files.
 xattr -d com.apple.quarantine "$XIP_PATH" 2>/dev/null || true
 
 # 4. Extract (signature is checked again by xip itself)
