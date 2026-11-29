@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the standard cache comparison one scenario after another and print the report.
-# Takes about an hour on a laptop (several full builds). Extra arguments go to every run,
-# for example `bash bm/matrix.sh PREBUILTS=1`.
+# These are several full builds (about 40 minutes with PREBUILTS=1 on the NixOS test machine).
+# Extra arguments go to every run, for example `bash bm/matrix.sh PREBUILTS=1`.
 #
 #   1  cold, no sccache        the baseline
 #   2  warm, no sccache        rebuild with nothing cleaned (Flutter's own caches only)

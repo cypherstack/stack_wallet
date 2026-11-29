@@ -1,16 +1,8 @@
 #!/usr/bin/env bash
 
-# Checks for full Xcode.app and points xcode-select at it. This is split out
-# from install_macos_build_tools.sh because Xcode acquisition is orthogonal to
-# whether the rest of the toolchain comes from Homebrew or Nix: neither can
-# provide Xcode itself (Apple's license forbids redistributing it), so this
-# script must run for both kinds of setups, not just the Homebrew one.
-#
-# Xcode itself is never auto-installed here: Apple's own download tooling
-# (the `xcodes` CLI, `mas`) has proven unreliable in practice -- both hit
-# hard failures (a broken Apple API returning 404 regardless of version, and
-# `mas install` requiring an interactive sudo TTY) that still ended up
-# needing a manual download anyway. Fail with clear instructions instead.
+# Checks for a full Xcode.app and, if none is selected, points xcode-select at an installed one.
+# Nix cannot provide Xcode. This script does not install it; without one it fails with
+# instructions (see also scripts/download_xcode.sh).
 #
 # Run directly (bash script.sh). On error this exits the shell; do not source.
 if [ -n "${ZSH_VERSION:-}" ]; then
@@ -74,10 +66,8 @@ else
   JUST_SELECTED=1
 fi
 
-# The license and first-launch checks need root to read the system receipts:
-# as a normal user they exit 69 even on a fully configured Xcode. Only run them
-# after changing the selection, so repeat bootstraps do not ask for sudo again;
-# `dart tool/setup_xcode.dart` handles first-launch for fresh installs.
+# Check the licence and the first-launch setup only after changing the selection, so that
+# repeat runs do not ask for sudo. For a fresh install see also `dart tool/setup_xcode.dart`.
 if [[ "$JUST_SELECTED" = 1 ]]; then
   if ! sudo xcodebuild -license check >/dev/null 2>&1; then
     echo "Accepting the Xcode license..."

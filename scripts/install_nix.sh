@@ -69,6 +69,16 @@ trap 'rm -f "$conf"' EXIT
 echo "experimental-features = nix-command flakes" > "$conf"
 curl --proto '=https' --tlsv1.2 -fL "$INSTALLER" | sh -s -- "$INSTALL_MODE" --yes --nix-extra-conf-file "$conf"
 
+# The single-user installer ignores --nix-extra-conf-file, so write the user's nix.conf.
+if [ "$INSTALL_MODE" = --no-daemon ]; then
+  user_conf="${XDG_CONFIG_HOME:-$HOME/.config}/nix/nix.conf"
+  if ! grep -qs '^[[:space:]]*experimental-features' "$user_conf"; then
+    mkdir -p "$(dirname "$user_conf")"
+    cat "$conf" >> "$user_conf"
+    echo "[OK] Enabled nix-command and flakes in $user_conf"
+  fi
+fi
+
 # The installer puts nix in ~/.nix-profile/bin, which most login shells source
 # via .zshrc/.profile. Non-interactive shells (and `make` invoked from an IDE)
 # won't have it on PATH until re-sourced or re-logged-in.

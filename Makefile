@@ -142,13 +142,19 @@ bootstrap: ## Enter the Nix dev shell (primary toolchain; no-op when already ins
 		echo >&2 "[ERROR] Nix is not installed. Every build needs Nix: run '"'"'make bootstrap-nix'"'"' (or see https://nixos.org/download/)."; \
 		exit 1; \
 	else \
-	echo "Entering the Nix dev shell. Run 'make build-macos VERSION=... BUILD_NUM=...' inside it."; \
+	echo "Entering the Nix dev shell. Run 'make build-$(if $(filter Darwin,$(PLATFORM)),macos,linux) VERSION=... BUILD_NUM=...' inside it."; \
 	exec nix --extra-experimental-features 'nix-command flakes' develop; \
 	fi
 
-check-linux: ## Fail unless the host is Linux
+check-linux: ## Fail unless the host is x86_64 Linux
 ifeq ($(PLATFORM),Linux)
+ifneq ($(filter aarch64 arm64,$(UNAME_M)),)
+	@echo >&2 "[ERROR] build-linux supports x86_64 only. The app cannot run on ARM Linux: its database (Isar) and"
+	@echo >&2 "        the published Monero, Wownero and Salvium libraries have no linux_arm64 build."
+	@exit 1
+else
 	@:
+endif
 else
 	@echo >&2 "[ERROR] build-linux is Linux-only."
 	@exit 1
@@ -172,6 +178,10 @@ endif
 require-version: export RV_VERSION := $(value VERSION)
 require-version: export RV_BUILD_NUM := $(value BUILD_NUM)
 require-version: ## Fail unless VERSION/BUILD_NUM are valid and BUILD_NUM is not below the latest release tag
+	@# grep matches line by line, so first reject any other character in the whole value: the
+	@# build recipes insert it into shell commands, where a newline would start a second one.
+	@case "$$RV_VERSION" in *[!0-9A-Za-z.-]*) echo >&2 "[ERROR] VERSION may contain only digits, letters, dots and hyphens."; exit 1;; esac
+	@case "$$RV_BUILD_NUM" in *[!0-9]*) echo >&2 "[ERROR] BUILD_NUM may contain only digits."; exit 1;; esac
 	@printf '%s' "$$RV_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$$' || { echo >&2 "[ERROR] VERSION must be x.y.z or x.y.z-suffix (got '$$RV_VERSION'; latest release tag: $$(git tag -l 'build_*' --sort=-v:refname 2>/dev/null | head -n1))."; exit 1; }
 	@printf '%s' "$$RV_BUILD_NUM" | grep -Eq '^(0|[1-9][0-9]{0,8})$$' || { echo >&2 "[ERROR] BUILD_NUM must be a plain number without leading zeros, at most 9 digits (got '$$RV_BUILD_NUM'; latest release tag: $$(git tag -l 'build_*' --sort=-v:refname 2>/dev/null | head -n1))."; exit 1; }
 	@latest="$$(git tag -l 'build_*' --sort=-v:refname 2>/dev/null | sed -n 's/^build_\([0-9][0-9]*\)$$/\1/p' | head -n1)"; \
@@ -188,8 +198,8 @@ check-reqs: toolchain-check ## Verify essential build tools
 	@echo "Checking core prerequisites..."
 	@[ -n "$(FLUTTER)" ] && command -v "$(FLUTTER)" >/dev/null 2>&1 || { echo >&2 "[ERROR] Flutter not installed. Use 'nix develop' (recommended) or add Flutter to PATH."; exit 1; }
 	@command -v rustup >/dev/null 2>&1 || { echo >&2 "[ERROR] rustup not installed."; exit 1; }
-	@rustup run $(DNSSEC_RUST_VERSION) rustc --version >/dev/null 2>&1 || { echo >&2 "[ERROR] Rust $(DNSSEC_RUST_VERSION) (DNSSEC) not installed via rustup."; exit 1; }
-	@rustup run $(RUST_VERSION) rustc --version >/dev/null 2>&1 || { echo >&2 "[ERROR] Rust $(RUST_VERSION) not installed via rustup."; exit 1; }
+	@rustup run $(DNSSEC_RUST_VERSION) rustc --version >/dev/null || { echo >&2 "[ERROR] Rust $(DNSSEC_RUST_VERSION) (DNSSEC) does not run via rustup (see rustup's message above)."; exit 1; }
+	@rustup run $(RUST_VERSION) rustc --version >/dev/null || { echo >&2 "[ERROR] Rust $(RUST_VERSION) does not run via rustup (see rustup's message above)."; exit 1; }
 	@# `rustup which cargo` resolves a toolchain path even when no shim is on PATH,
 	@# but the plugin build scripts invoke bare `cargo` — verify that separately.
 	@command -v cargo >/dev/null 2>&1 || [ -x "$$HOME/.cargo/bin/cargo" ] || { echo >&2 "[ERROR] 'cargo' is not on PATH (rustup shims missing from ~/.cargo/bin). Run 'rustup-init -y', then open a new terminal."; exit 1; }
@@ -214,7 +224,7 @@ ifeq ($(PLATFORM),Darwin)
 endif
 ifeq ($(PLATFORM),Linux)
 	@command -v python3 >/dev/null 2>&1 || { echo >&2 "[ERROR] python3 not installed (needed to prepare the Linux release bundle)."; exit 1; }
-	@command -v patchelf >/dev/null 2>&1 || { echo >&2 "[ERROR] patchelf not installed (Ubuntu 24.04: apt-get install patchelf binutils)."; exit 1; }
+	@command -v patchelf >/dev/null 2>&1 || { echo >&2 "[ERROR] patchelf not found; the Nix dev shell provides it (make bootstrap)."; exit 1; }
 	@patchelf --help 2>&1 | grep -q -- '--clear-execstack' || { echo >&2 "[ERROR] patchelf >= 0.18 is required (--clear-execstack). Use 'nix develop' or install a newer patchelf."; exit 1; }
 	@command -v readelf >/dev/null 2>&1 || { echo >&2 "[ERROR] readelf not installed (apt-get install binutils)."; exit 1; }
 endif
@@ -285,7 +295,7 @@ else
 	@exit 1
 endif
 
-bootstrap-xcode-download: ## Opt-in: download Xcode from archive.org (SHA-1 + Apple signature checked); XCODE_VERSION=27.1, ARGS=-y for non-interactive
+bootstrap-xcode-download: ## Opt-in: download Xcode from archive.org (SHA-1 + Apple signature checked); XCODE_VERSION=x.y; ARGS=-y also selects it and accepts the licence
 ifeq ($(PLATFORM),Darwin)
 	@bash scripts/download_xcode.sh $(if $(XCODE_VERSION),-v $(XCODE_VERSION)) $(ARGS)
 else
@@ -293,7 +303,9 @@ else
 	@exit 1
 endif
 
-SCCACHE_CARGO_CONFIG ?= $(if $(CARGO_HOME),$(CARGO_HOME),$(HOME)/.cargo)/config.toml
+# Flutter 3.47.x runs the build hooks with a filtered environment: RUSTC_WRAPPER and CARGO_HOME
+# never reach them, so cargo reads its config from $HOME/.cargo there.
+SCCACHE_CARGO_CONFIG ?= $(HOME)/.cargo/config.toml
 
 sccache-setup: ## Opt-in: use sccache for the Rust/C builds run by native-asset hooks (writes ~/.cargo/config.toml if absent)
 	@command -v sccache >/dev/null 2>&1 || { echo >&2 "[ERROR] sccache is not installed (it is part of the Nix dev shell: make bootstrap)."; exit 1; }
@@ -305,9 +317,7 @@ sccache-setup: ## Opt-in: use sccache for the Rust/C builds run by native-asset 
 		printf '[build]\nrustc-wrapper = "sccache"\n' > "$(SCCACHE_CARGO_CONFIG)"; \
 		echo "[OK] Wrote $(SCCACHE_CARGO_CONFIG). Remove the file to turn sccache off."; \
 	fi
-	@echo "Why a config file: with Flutter 3.47.x (hooks_runner 1.5.0) exported variables such as RUSTC_WRAPPER"
-	@echo "never reach the hooks; cargo reads this file via HOME. Flutter versions with hooks_runner >= 1.6.2"
-	@echo "also pass CARGO_BUILD_RUSTC_WRAPPER=sccache from the environment. See sccache --show-stats."
+	@echo "Flutter's build hooks only see this file, not RUSTC_WRAPPER or CARGO_HOME. Hit rate: make cache-stats."
 
 cache-stats: ## Show sccache statistics (hit rate) after a build
 	@command -v sccache >/dev/null 2>&1 || { echo >&2 "[ERROR] sccache not installed."; exit 1; }
@@ -392,6 +402,20 @@ ifeq ($(ANDROID_PREBUILTS),0)
   ifeq ($(strip $(ANDROID_SOURCE_OK)),)
     $(error ANDROID_PREBUILTS=0 requires the Nix dev shell on x86_64 Linux; use the prebuilt mode)
   endif
+endif
+# Google's Android SDK programs (NDK, CMake, Ninja, aapt2) are built for generic Linux and do
+# not start on plain NixOS. There build-android runs the APK build inside the flake's
+# android-fhs environment. ANDROID_FHS=0 turns that off.
+ANDROID_FHS_DEFAULT := $(if $(and $(filter Linux,$(PLATFORM)),$(wildcard /etc/NIXOS)),1,0)
+ANDROID_FHS ?= $(ANDROID_FHS_DEFAULT)
+ifeq ($(strip $(ANDROID_FHS)),)
+  override ANDROID_FHS := $(ANDROID_FHS_DEFAULT)
+endif
+ifneq ($(words $(ANDROID_FHS)),1)
+  $(error ANDROID_FHS must be 0 or 1)
+endif
+ifneq ($(filter $(ANDROID_FHS),0 1),$(ANDROID_FHS))
+  $(error ANDROID_FHS must be 0 or 1)
 endif
 # Linux only: SYSTEM_DEPS=1 uses the system libsecret/jsoncpp packages instead of building them (like the CI image).
 # SYSTEM_DEPS is defaulted near the top of the file (check-reqs reads it at parse time).
@@ -486,6 +510,9 @@ build-linux: require-version check-linux toolchain-check check-reqs ## Build Lin
 	fi
 	@echo "--- Preparing release bundle..."
 	@python3 scripts/linux/prepare_release_bundle.py $(LINUX_BUNDLE)
+	@# The Flutter engine from Nix has no $$ORIGIN in its RUNPATH. Dart opens libraries by name from
+	@# inside the engine, so without this the app cannot load the ones shipped next to it.
+	@patchelf --add-rpath '$$ORIGIN' $(LINUX_BUNDLE)/lib/libflutter_linux_gtk.so
 
 # Windows: run from Git Bash. Same steps as the "build-windows" job in .github/workflows/build.yaml.
 # Windows uses verified dnix prebuilts; source mode needs Nix inside WSL2 and is
@@ -521,7 +548,14 @@ build-android: require-version toolchain-check ## Build Android APKs (requires a
 	@cd scripts && bash prebuild.sh
 	@cd scripts && $(if $(filter 1,$(CONFIRM)),echo yes |,) ./build_app.sh -v $(VERSION) -b $(BUILD_NUM) -p android -a "$(APP_NAME)" $(if $(filter 1,$(ANDROID_PREBUILTS)),-d)
 	@"$(FLUTTER)" pub get
+ifeq ($(ANDROID_FHS),1)
+	@# No Gradle daemon: one started outside would run Google's programs without the FHS paths.
+	@echo "[INFO] Building the APKs inside the flake's FHS environment (NixOS; ANDROID_FHS=0 turns this off)."
+	@fhs="$$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths "$(CURDIR)#android-fhs")" && \
+		GRADLE_OPTS="$${GRADLE_OPTS:-} -Dorg.gradle.daemon=false" "$$fhs/bin/stack-android-fhs" "$(FLUTTER)" build apk --split-per-abi --release
+else
 	@"$(FLUTTER)" build apk --split-per-abi --release
+endif
 
 # iOS: same steps as the "build-ios" CI job (device build, no code signing). Run on macOS with Xcode.
 build-ios: require-version toolchain-check check-reqs-macos check-sdk-macos ## Build iOS Runner.app without code signing (source in Nix/direnv on Apple Silicon; same steps as CI)
