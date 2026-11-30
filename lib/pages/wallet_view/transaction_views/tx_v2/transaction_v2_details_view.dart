@@ -125,6 +125,7 @@ class _TransactionV2DetailsViewState
         whileFuture: wallet.updateVSize(_transaction),
         context: context,
         message: "Verifying transaction...",
+        rootNavigator: true,
         onException: (e) => failure = e,
       );
       if (!mounted) {
@@ -1523,7 +1524,7 @@ class _TransactionV2DetailsViewState
                             .cancelPendingTransactionAndPost(id);
                         if (context.mounted) {
                           // Pop progress dialog.
-                          Navigator.of(context).pop();
+                          Navigator.of(context, rootNavigator: true).pop();
 
                           if (result.isEmpty) {
                             await showDialog<dynamic>(
@@ -1576,7 +1577,7 @@ class _TransactionV2DetailsViewState
                             .cancelPendingTransactionAndPost(id);
                         if (context.mounted) {
                           // pop progress dialog
-                          Navigator.of(context).pop();
+                          Navigator.of(context, rootNavigator: true).pop();
 
                           if (result.isEmpty) {
                             await showDialog<dynamic>(

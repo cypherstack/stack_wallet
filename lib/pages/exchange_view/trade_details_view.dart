@@ -270,6 +270,7 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                     child: ListView(
                       primary: false,
                       shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
                       children: children,
                     ),
                   ),
@@ -575,7 +576,7 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                               DesktopDialog(
                                 maxHeight:
                                     MediaQuery.of(context).size.height - 64,
-                                maxWidth: 580,
+                                maxWidth: tx is TransactionV2 ? 640 : 580,
                                 child: tx is TransactionV2
                                     ? TransactionV2DetailsView(
                                         transaction: tx,

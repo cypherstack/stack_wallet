@@ -67,6 +67,8 @@ class TxListItem extends ConsumerWidget {
                   key: Key(txKeyString + trade.uuid),
                   trade: trade,
                   onTap: () async {
+                    final walletName = ref.read(pWalletName(_tx.walletId));
+
                     if (Util.isDesktop) {
                       await showDialog<void>(
                         context: context,
@@ -107,13 +109,14 @@ class TxListItem extends ConsumerWidget {
                                         ),
                                       ),
                                       Flexible(
-                                        child: TradeDetailsView(
-                                          tradeId: trade.tradeId,
-                                          transactionIfSentFromStack: _tx,
-                                          walletName: ref.watch(
-                                            pWalletName(_tx.walletId),
+                                        child: SingleChildScrollView(
+                                          primary: false,
+                                          child: TradeDetailsView(
+                                            tradeId: trade.tradeId,
+                                            transactionIfSentFromStack: _tx,
+                                            walletName: walletName,
+                                            walletId: _tx.walletId,
                                           ),
-                                          walletId: _tx.walletId,
                                         ),
                                       ),
                                     ],
@@ -135,7 +138,7 @@ class TxListItem extends ConsumerWidget {
                             trade.tradeId,
                             _tx,
                             _tx.walletId,
-                            ref.read(pWalletName(_tx.walletId)),
+                            walletName,
                           ),
                         ),
                       );
