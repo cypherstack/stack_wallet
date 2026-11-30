@@ -217,6 +217,10 @@ class _CsMoneroInterfaceImpl extends CsMoneroInterface {
       wallet.get<lib_monero.Wallet>().getPrivateSpendKey();
 
   @override
+  Future<bool> isSynced(WrappedWallet wallet) =>
+      wallet.get<lib_monero.Wallet>().isSynced();
+
+  @override
   Future<({int syncHeight, int nodeHeight})> getSyncHeights(
     WrappedWallet wallet,
   ) async {

@@ -117,6 +117,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   int _syncedCount = 0;
   int _syncUpdateGeneration = 0;
   void _setSyncStatus(lib_monero_compat.SyncStatus status) {
+    _syncUpdateGeneration++;
     if (status is lib_monero_compat.SyncedSyncStatus) {
       if (_syncStatus is lib_monero_compat.SyncedSyncStatus) {
         _syncedCount++;
@@ -548,6 +549,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
 
   @override
   Future<void> updateNode() async {
+    _syncUpdateGeneration++;
     final node = getCurrentNode();
 
     if (await _torNodeMismatchGuard(node)) {
@@ -775,6 +777,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
 
   @override
   Future<void> exit() async {
+    _syncUpdateGeneration++;
     await super.exit();
     Logging.instance.i("exit called on monero $walletId!");
     if (wallet != null) {
@@ -811,12 +814,13 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     required int nodeHeight,
     String? message,
   }) {
-    _syncUpdateGeneration++;
-    _applySyncingUpdate(
-      syncHeight: syncHeight,
-      nodeHeight: nodeHeight,
-      refreshTransactions: true,
-    );
+    if (nodeHeight > 0 && syncHeight >= 0 && syncHeight <= nodeHeight) {
+      _applySyncingUpdate(
+        syncHeight: syncHeight,
+        nodeHeight: nodeHeight,
+        refreshTransactions: true,
+      );
+    }
   }
 
   void _applySyncingUpdate({
@@ -850,17 +854,37 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   Future<void> updateSyncStatusFromPolledHeights({
     required WrappedWallet currentWallet,
     required Future<({int syncHeight, int nodeHeight})> Function() readHeights,
+    required Future<bool> Function() isSynced,
+    int? expectedGeneration,
   }) async {
-    final generation = _syncUpdateGeneration;
-    final heights = await readHeights();
-    if (identical(currentWallet, wallet) &&
-        generation == _syncUpdateGeneration) {
-      _applySyncingUpdate(
-        syncHeight: heights.syncHeight,
-        nodeHeight: heights.nodeHeight,
-        refreshTransactions: false,
-      );
+    final generation = expectedGeneration ?? _syncUpdateGeneration;
+    if (!identical(currentWallet, wallet) ||
+        generation != _syncUpdateGeneration) {
+      return;
     }
+
+    final heights = await readHeights();
+    if (!identical(currentWallet, wallet) ||
+        generation != _syncUpdateGeneration ||
+        heights.nodeHeight <= 0 ||
+        heights.syncHeight < 0) {
+      return;
+    }
+
+    if (heights.syncHeight >= heights.nodeHeight) {
+      final synced = await isSynced();
+      if (!identical(currentWallet, wallet) ||
+          generation != _syncUpdateGeneration ||
+          !synced) {
+        return;
+      }
+    }
+
+    _applySyncingUpdate(
+      syncHeight: heights.syncHeight,
+      nodeHeight: heights.nodeHeight,
+      refreshTransactions: false,
+    );
   }
 
   void onBalancesChanged({
@@ -1186,6 +1210,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
         "$runtimeType refresh() _setSyncStatus(lib_monero_compat.StartingSyncStatus());",
       );
       _setSyncStatus(lib_monero_compat.StartingSyncStatus());
+      final syncGeneration = _syncUpdateGeneration;
 
       Logging.instance.t("$runtimeType refresh() await updateTransactions();");
       await updateTransactions();
@@ -1203,7 +1228,9 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
       if (currentWallet == null) return;
       await updateSyncStatusFromPolledHeights(
         currentWallet: currentWallet,
+        expectedGeneration: syncGeneration,
         readHeights: () => csMonero.getSyncHeights(currentWallet),
+        isSynced: () => csMonero.isSynced(currentWallet),
       );
     });
   }
