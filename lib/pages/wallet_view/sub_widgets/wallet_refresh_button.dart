@@ -80,33 +80,33 @@ class _RefreshButtonState extends ConsumerState<WalletRefreshButton> {
   void initState() {
     _spinController = RotatingArrowsController();
 
-    eventBus =
-        widget.eventBus != null ? widget.eventBus! : GlobalEventBus.instance;
+    eventBus = widget.eventBus != null
+        ? widget.eventBus!
+        : GlobalEventBus.instance;
 
-    _syncStatusSubscription =
-        eventBus.on<WalletSyncStatusChangedEvent>().listen(
-      (event) async {
-        if (!_refreshing && event.walletId == widget.walletId) {
-          switch (event.newStatus) {
-            case WalletSyncStatus.unableToSync:
-              if (_spinController.hasLoadedAnimation) {
-                _spinController.stop?.call();
-              }
-              break;
-            case WalletSyncStatus.synced:
-              if (_spinController.hasLoadedAnimation) {
-                _spinController.stop?.call();
-              }
-              break;
-            case WalletSyncStatus.syncing:
-              if (_spinController.hasLoadedAnimation) {
-                _spinController.repeat?.call();
-              }
-              break;
+    _syncStatusSubscription = eventBus
+        .on<WalletSyncStatusChangedEvent>()
+        .listen((event) async {
+          if (!_refreshing && event.walletId == widget.walletId) {
+            switch (event.newStatus) {
+              case WalletSyncStatus.unableToSync:
+                if (_spinController.hasLoadedAnimation) {
+                  _spinController.stop?.call();
+                }
+                break;
+              case WalletSyncStatus.synced:
+                if (_spinController.hasLoadedAnimation) {
+                  _spinController.stop?.call();
+                }
+                break;
+              case WalletSyncStatus.syncing:
+                if (_spinController.hasLoadedAnimation) {
+                  _spinController.repeat?.call();
+                }
+                break;
+            }
           }
-        }
-      },
-    );
+        });
 
     super.initState();
   }
@@ -167,12 +167,10 @@ class _RefreshButtonState extends ConsumerState<WalletRefreshButton> {
             color: widget.overrideIconColor != null
                 ? widget.overrideIconColor!
                 : isDesktop
-                    ? Theme.of(context)
-                        .extension<StackColors>()!
-                        .textFieldDefaultSearchIconRight
-                    : Theme.of(context)
-                        .extension<StackColors>()!
-                        .textFavoriteCard,
+                ? Theme.of(context)
+                      .extension<StackColors>()!
+                      .textFieldDefaultSearchIconRight
+                : Theme.of(context).extension<StackColors>()!.textFavoriteCard,
           ),
         ),
       ),
