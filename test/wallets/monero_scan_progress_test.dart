@@ -91,11 +91,13 @@ class _Wallet extends MoneroWallet {
     )
     readHeights,
     Future<bool> Function(WrappedWallet wallet)? isSynced,
+    bool queueIfBusy = false,
   }) => runRefreshWithSyncStatusPoll(
     prepareRefresh: prepareRefresh ?? () async {},
     refreshData: refreshData,
     readHeights: readHeights,
     isSynced: isSynced ?? (_) async => true,
+    queueIfBusy: queueIfBusy,
   );
 
   void notifyNodeConnected() => onNodeConnected();
@@ -673,6 +675,320 @@ void main() {
 
       expect(readCalls4, 0);
       expect(wallet.syncStatus, isA<SyncingSyncStatus>());
+    });
+  });
+
+  test(
+    'reopening after exit during an active refresh restarts sync and polls',
+    () {
+      fakeAsync((clock) {
+        final wallet = _Wallet()..wallet = const WrappedWallet('test-wallet');
+        final firstRefresh = Completer<void>();
+        var prepareCalls = 0;
+        var refreshDataCalls = 0;
+        var readHeightsCalls = 0;
+        var isSyncedCalls = 0;
+
+        Future<void> prepare() async {
+          prepareCalls++;
+        }
+
+        Future<void> refreshData() {
+          refreshDataCalls++;
+          if (refreshDataCalls == 1) {
+            return firstRefresh.future;
+          }
+          return Future.value();
+        }
+
+        Future<({int syncHeight, int nodeHeight})> readHeights(
+          WrappedWallet _,
+        ) async {
+          readHeightsCalls++;
+          return (syncHeight: 100, nodeHeight: 100);
+        }
+
+        Future<bool> isSynced(WrappedWallet _) async {
+          isSyncedCalls++;
+          return true;
+        }
+
+        unawaited(
+          wallet.runTestRefresh(
+            prepareRefresh: prepare,
+            refreshData: refreshData,
+            readHeights: readHeights,
+            isSynced: isSynced,
+          ),
+        );
+        clock.flushMicrotasks();
+        expect(prepareCalls, 1);
+        expect(wallet.syncStatus, isA<StartingSyncStatus>());
+        expect(wallet.refreshMutex.isLocked, isTrue);
+
+        // User leaves the wallet while the refresh still holds refreshMutex.
+        Object? exitError;
+        unawaited(
+          wallet.exit().catchError((Object error) {
+            exitError = error;
+          }),
+        );
+        clock.flushMicrotasks();
+        expect(exitError, isA<TypeError>());
+
+        // User reopens the wallet twice while the old refresh is still locked;
+        // queued reopen refreshes coalesce into one follow-up refresh.
+        unawaited(
+          wallet.runTestRefresh(
+            prepareRefresh: prepare,
+            refreshData: refreshData,
+            readHeights: readHeights,
+            isSynced: isSynced,
+            queueIfBusy: true,
+          ),
+        );
+        unawaited(
+          wallet.runTestRefresh(
+            prepareRefresh: prepare,
+            refreshData: refreshData,
+            readHeights: readHeights,
+            isSynced: isSynced,
+            queueIfBusy: true,
+          ),
+        );
+        clock.flushMicrotasks();
+        expect(prepareCalls, 1);
+
+        firstRefresh.complete();
+        clock.flushMicrotasks();
+
+        expect(prepareCalls, 2);
+        expect(refreshDataCalls, 2);
+        expect(readHeightsCalls, 1);
+        expect(isSyncedCalls, 1);
+        expect(wallet.syncStatus, isA<SyncedSyncStatus>());
+        expect(wallet.canEstimateFee, isTrue);
+        expect(wallet.refreshMutex.isLocked, isFalse);
+      });
+    },
+  );
+
+  test('queued reopen refresh handles second exit, failed node switch, error, '
+      'and default queueIfBusy', () {
+    fakeAsync((clock) {
+      final wallet = _Wallet()..wallet = const WrappedWallet('test-wallet');
+
+      // Case 1: a second exit() cancels a queued reopen refresh.
+      final refresh1 = Completer<void>();
+      var prepareCalls1 = 0;
+      var refreshDataCalls1 = 0;
+      var readHeightsCalls1 = 0;
+
+      Future<void> prepare1() async {
+        prepareCalls1++;
+      }
+
+      Future<void> refreshData1() {
+        refreshDataCalls1++;
+        if (refreshDataCalls1 == 1) return refresh1.future;
+        return Future.value();
+      }
+
+      Future<({int syncHeight, int nodeHeight})> readHeights1(
+        WrappedWallet _,
+      ) async {
+        readHeightsCalls1++;
+        return (syncHeight: 100, nodeHeight: 100);
+      }
+
+      unawaited(
+        wallet.runTestRefresh(
+          prepareRefresh: prepare1,
+          refreshData: refreshData1,
+          readHeights: readHeights1,
+        ),
+      );
+      clock.flushMicrotasks();
+
+      unawaited(wallet.exit().catchError((Object _) {}));
+      clock.flushMicrotasks();
+      unawaited(
+        wallet.runTestRefresh(
+          prepareRefresh: prepare1,
+          refreshData: refreshData1,
+          readHeights: readHeights1,
+          queueIfBusy: true,
+        ),
+      );
+      unawaited(wallet.exit().catchError((Object _) {}));
+      clock.flushMicrotasks();
+
+      refresh1.complete();
+      clock.flushMicrotasks();
+      expect(prepareCalls1, 1);
+      expect(readHeightsCalls1, 0);
+      expect(wallet.refreshMutex.isLocked, isFalse);
+
+      // Case 2: a failed updateNode() cancels a queued reopen refresh and
+      // preserves FailedSyncStatus.
+      final refresh2 = Completer<void>();
+      var prepareCalls2 = 0;
+      var refreshDataCalls2 = 0;
+      var readHeightsCalls2 = 0;
+
+      Future<void> prepare2() async {
+        prepareCalls2++;
+      }
+
+      Future<void> refreshData2() {
+        refreshDataCalls2++;
+        if (refreshDataCalls2 == 1) return refresh2.future;
+        return Future.value();
+      }
+
+      Future<({int syncHeight, int nodeHeight})> readHeights2(
+        WrappedWallet _,
+      ) async {
+        readHeightsCalls2++;
+        return (syncHeight: 100, nodeHeight: 100);
+      }
+
+      unawaited(
+        wallet.runTestRefresh(
+          prepareRefresh: prepare2,
+          refreshData: refreshData2,
+          readHeights: readHeights2,
+        ),
+      );
+      clock.flushMicrotasks();
+
+      unawaited(wallet.exit().catchError((Object _) {}));
+      clock.flushMicrotasks();
+      unawaited(
+        wallet.runTestRefresh(
+          prepareRefresh: prepare2,
+          refreshData: refreshData2,
+          readHeights: readHeights2,
+          queueIfBusy: true,
+        ),
+      );
+      unawaited(wallet.updateNode());
+      clock.flushMicrotasks();
+      expect(wallet.syncStatus, isA<FailedSyncStatus>());
+
+      refresh2.complete();
+      clock.flushMicrotasks();
+      expect(prepareCalls2, 1);
+      expect(readHeightsCalls2, 0);
+      expect(wallet.syncStatus, isA<FailedSyncStatus>());
+      expect(wallet.canEstimateFee, isFalse);
+
+      // Case 3: an error in the active refresh still runs the queued reopen
+      // refresh and propagates the original error.
+      final refresh3 = Completer<void>();
+      var prepareCalls3 = 0;
+      var refreshDataCalls3 = 0;
+      var readHeightsCalls3 = 0;
+      Object? caughtError3;
+
+      Future<void> prepare3() async {
+        prepareCalls3++;
+      }
+
+      Future<void> refreshData3() {
+        refreshDataCalls3++;
+        if (refreshDataCalls3 == 1) return refresh3.future;
+        return Future.value();
+      }
+
+      Future<({int syncHeight, int nodeHeight})> readHeights3(
+        WrappedWallet _,
+      ) async {
+        readHeightsCalls3++;
+        return (syncHeight: 100, nodeHeight: 100);
+      }
+
+      unawaited(
+        wallet
+            .runTestRefresh(
+              prepareRefresh: prepare3,
+              refreshData: refreshData3,
+              readHeights: readHeights3,
+            )
+            .catchError((Object error) {
+              caughtError3 = error;
+            }),
+      );
+      clock.flushMicrotasks();
+
+      unawaited(wallet.exit().catchError((Object _) {}));
+      clock.flushMicrotasks();
+      unawaited(
+        wallet.runTestRefresh(
+          prepareRefresh: prepare3,
+          refreshData: refreshData3,
+          readHeights: readHeights3,
+          queueIfBusy: true,
+        ),
+      );
+      clock.flushMicrotasks();
+
+      refresh3.completeError(StateError('active refresh failed'));
+      clock.flushMicrotasks();
+
+      expect(caughtError3, isA<StateError>());
+      expect(prepareCalls3, 2);
+      expect(readHeightsCalls3, 1);
+      expect(wallet.syncStatus, isA<SyncedSyncStatus>());
+      expect(wallet.canEstimateFee, isTrue);
+
+      // Case 4: default queueIfBusy: false does not queue a follow-up refresh.
+      final refresh4 = Completer<void>();
+      var prepareCalls4 = 0;
+      var refreshDataCalls4 = 0;
+      var readHeightsCalls4 = 0;
+
+      Future<void> prepare4() async {
+        prepareCalls4++;
+      }
+
+      Future<void> refreshData4() {
+        refreshDataCalls4++;
+        if (refreshDataCalls4 == 1) return refresh4.future;
+        return Future.value();
+      }
+
+      Future<({int syncHeight, int nodeHeight})> readHeights4(
+        WrappedWallet _,
+      ) async {
+        readHeightsCalls4++;
+        return (syncHeight: 100, nodeHeight: 100);
+      }
+
+      unawaited(
+        wallet.runTestRefresh(
+          prepareRefresh: prepare4,
+          refreshData: refreshData4,
+          readHeights: readHeights4,
+        ),
+      );
+      clock.flushMicrotasks();
+
+      unawaited(
+        wallet.runTestRefresh(
+          prepareRefresh: prepare4,
+          refreshData: refreshData4,
+          readHeights: readHeights4,
+        ),
+      );
+      clock.flushMicrotasks();
+
+      refresh4.complete();
+      clock.flushMicrotasks();
+
+      expect(prepareCalls4, 1);
+      expect(readHeightsCalls4, 1);
+      expect(wallet.syncStatus, isA<SyncedSyncStatus>());
     });
   });
 }

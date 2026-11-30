@@ -116,8 +116,11 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   lib_monero_compat.SyncStatus? _syncStatus;
   int _syncedCount = 0;
   int _syncUpdateGeneration = 0;
+  int _exitGeneration = 0;
   bool _isRefreshing = false;
+  Object? _activeRefreshToken;
   int? _pendingNodeSwitchPollGeneration;
+  int? _pendingRefreshExitGeneration;
   void _setSyncStatus(lib_monero_compat.SyncStatus status) {
     _syncUpdateGeneration++;
     if (status is lib_monero_compat.ConnectedSyncStatus && _isRefreshing) {
@@ -293,7 +296,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     await csMonero.startListeners(wallet!);
     csMonero.startAutoSaving(wallet!);
 
-    unawaited(refresh());
+    unawaited(_refresh(queueIfBusy: true));
   }
 
   @Deprecated("Only used in the case of older wallets")
@@ -563,6 +566,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   Future<void> updateNode() async {
     _syncUpdateGeneration++;
     _pendingNodeSwitchPollGeneration = null;
+    _pendingRefreshExitGeneration = null;
     final node = getCurrentNode();
 
     if (await _torNodeMismatchGuard(node)) {
@@ -790,8 +794,10 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
 
   @override
   Future<void> exit() async {
+    _exitGeneration++;
     _syncUpdateGeneration++;
     _pendingNodeSwitchPollGeneration = null;
+    _pendingRefreshExitGeneration = null;
     await super.exit();
     Logging.instance.i("exit called on monero $walletId!");
     if (wallet != null) {
@@ -1196,10 +1202,14 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     )
     readHeights,
     required Future<bool> Function(WrappedWallet wallet) isSynced,
+    bool queueIfBusy = false,
   }) async {
     // Awaiting this lock could be dangerous.
     // Since refresh is periodic (generally)
     if (refreshMutex.isLocked) {
+      if (queueIfBusy && _activeRefreshToken != null) {
+        _pendingRefreshExitGeneration = _exitGeneration;
+      }
       Logging.instance.t(
         "$runtimeType refresh() refreshMutex.isLocked=true, returning...",
       );
@@ -1211,68 +1221,92 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     Logging.instance.t(
       "$runtimeType refresh() refreshMutex.acquire() waiting...",
     );
-    await refreshMutex.protect(() async {
-      _isRefreshing = true;
-      var refreshFailed = false;
-      try {
-        await prepareRefresh();
-        Logging.instance.t(
-          "$runtimeType refresh() "
-          "_setSyncStatus(lib_monero_compat.StartingSyncStatus());",
-        );
-        _setSyncStatus(lib_monero_compat.StartingSyncStatus());
-        final syncGeneration = _syncUpdateGeneration;
-
-        await refreshData();
-
-        final currentWallet = wallet;
-        if (currentWallet == null) return;
-        await updateSyncStatusFromPolledHeights(
-          currentWallet: currentWallet,
-          expectedGeneration: syncGeneration,
-          readHeights: () => readHeights(currentWallet),
-          isSynced: () => isSynced(currentWallet),
-        );
-      } catch (_) {
-        refreshFailed = true;
-        rethrow;
-      } finally {
+    final refreshToken = Object();
+    try {
+      await refreshMutex.protect(() async {
+        _activeRefreshToken = refreshToken;
+        _isRefreshing = true;
+        var refreshFailed = false;
         try {
-          while (true) {
-            final pendingGeneration = _pendingNodeSwitchPollGeneration;
-            final currentWallet = wallet;
-            if (pendingGeneration == null ||
-                currentWallet == null ||
-                pendingGeneration != _syncUpdateGeneration) {
-              _pendingNodeSwitchPollGeneration = null;
-              break;
-            }
-            _pendingNodeSwitchPollGeneration = null;
-            try {
-              await updateSyncStatusFromPolledHeights(
-                currentWallet: currentWallet,
-                expectedGeneration: pendingGeneration,
-                readHeights: () => readHeights(currentWallet),
-                isSynced: () => isSynced(currentWallet),
-              );
-            } catch (e, s) {
-              if (!refreshFailed) rethrow;
-              Logging.instance.w(
-                "Pending node switch height check failed: ",
-                error: e,
-                stackTrace: s,
-              );
-            }
-          }
+          await prepareRefresh();
+          Logging.instance.t(
+            "$runtimeType refresh() "
+            "_setSyncStatus(lib_monero_compat.StartingSyncStatus());",
+          );
+          _setSyncStatus(lib_monero_compat.StartingSyncStatus());
+          final syncGeneration = _syncUpdateGeneration;
+
+          await refreshData();
+
+          final currentWallet = wallet;
+          if (currentWallet == null) return;
+          await updateSyncStatusFromPolledHeights(
+            currentWallet: currentWallet,
+            expectedGeneration: syncGeneration,
+            readHeights: () => readHeights(currentWallet),
+            isSynced: () => isSynced(currentWallet),
+          );
+        } catch (_) {
+          refreshFailed = true;
+          rethrow;
         } finally {
-          _isRefreshing = false;
+          try {
+            while (true) {
+              final pendingGeneration = _pendingNodeSwitchPollGeneration;
+              final currentWallet = wallet;
+              if (pendingGeneration == null ||
+                  currentWallet == null ||
+                  pendingGeneration != _syncUpdateGeneration) {
+                _pendingNodeSwitchPollGeneration = null;
+                break;
+              }
+              _pendingNodeSwitchPollGeneration = null;
+              try {
+                await updateSyncStatusFromPolledHeights(
+                  currentWallet: currentWallet,
+                  expectedGeneration: pendingGeneration,
+                  readHeights: () => readHeights(currentWallet),
+                  isSynced: () => isSynced(currentWallet),
+                );
+              } catch (e, s) {
+                if (!refreshFailed) rethrow;
+                Logging.instance.w(
+                  "Pending node switch height check failed: ",
+                  error: e,
+                  stackTrace: s,
+                );
+              }
+            }
+          } finally {
+            _isRefreshing = false;
+          }
         }
+      });
+    } finally {
+      final pendingRefreshExitGeneration = _pendingRefreshExitGeneration;
+      _pendingRefreshExitGeneration = null;
+      if (identical(_activeRefreshToken, refreshToken)) {
+        _activeRefreshToken = null;
       }
-    });
+      if (pendingRefreshExitGeneration != null &&
+          pendingRefreshExitGeneration == _exitGeneration &&
+          wallet != null) {
+        unawaited(
+          runRefreshWithSyncStatusPoll(
+            prepareRefresh: prepareRefresh,
+            refreshData: refreshData,
+            readHeights: readHeights,
+            isSynced: isSynced,
+          ),
+        );
+      }
+    }
   }
 
-  @override
-  Future<void> refresh() => runRefreshWithSyncStatusPoll(
+  Future<void> _refresh({
+    bool queueIfBusy = false,
+  }) => runRefreshWithSyncStatusPoll(
+    queueIfBusy: queueIfBusy,
     prepareRefresh: () async {
       Logging.instance.t(
         "$runtimeType refresh() final node = getCurrentNode();",
@@ -1307,6 +1341,9 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     readHeights: csMonero.getSyncHeights,
     isSynced: csMonero.isSynced,
   );
+
+  @override
+  Future<void> refresh() => _refresh();
 
   @override
   Future<void> generateNewReceivingAddress() async {
