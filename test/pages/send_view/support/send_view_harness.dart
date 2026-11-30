@@ -11,6 +11,7 @@ import 'package:meta/meta.dart';
 import 'package:platform/platform.dart';
 import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/isar/stack_theme.dart';
+import 'package:stackwallet/providers/global/barcode_scanner_provider.dart';
 import 'package:stackwallet/providers/global/prefs_provider.dart';
 import 'package:stackwallet/providers/global/price_provider.dart';
 import 'package:stackwallet/providers/global/wallets_provider.dart';
@@ -31,6 +32,7 @@ import 'package:stackwallet/wallets/wallet/impl/sub_wallets/solana_token_wallet.
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 
 import '../../../sample_data/theme_json.dart';
+import '../../../utilities/fake_scanner.dart';
 import '../../../wallets/support/xelis_test_fakes.dart';
 import 'fake_wallets.dart';
 
@@ -109,6 +111,7 @@ Future<void> pumpSendView(
         pWalletBalanceTertiary(walletId)
             .overrideWithValue(info.cachedBalanceTertiary),
         prefsChangeNotifierProvider.overrideWithValue(harnessPrefs),
+        pBarcodeScanner.overrideWithValue(FakeScanner()),
         priceAnd24hChangeNotifierProvider.overrideWithValue(FakePriceService()),
         themeProvider.overrideWithProvider(StateProvider((ref) => theme)),
         coinIconProvider(coin).overrideWithValue(
@@ -149,6 +152,12 @@ List<Override> solTokenOverrides(SolanaTokenWallet tokenWallet) => [
     ),
   ),
 ];
+
+/// Works on a view [pumpSendView] pumped, which fakes the scanner.
+FakeScanner scannerOf(WidgetTester tester) =>
+    ProviderScope.containerOf(tester.element(find.byType(Scaffold).first))
+            .read(pBarcodeScanner)
+        as FakeScanner;
 
 class FakePriceService extends ChangeNotifier implements PriceService {
   @override

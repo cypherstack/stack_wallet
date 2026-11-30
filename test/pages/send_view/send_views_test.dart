@@ -917,4 +917,32 @@ void main() {
       });
     }
   });
+
+  group("address handling", () {
+    for (final view in [...coinCases, ...tokenCases]) {
+      testWithoutAnimation("a scanned payment request fills the address "
+          "and the amount ($view)", (tester) async {
+        final wallet = view.defaultWallet();
+        await view.pump(tester, wallet: wallet);
+        scannerOf(tester).rawContent =
+            "${wallet.cryptoCurrency.uriScheme}:address1?amount=2";
+
+        await tester.tap(find.byKey(view.scanButton));
+        await tester.pumpAndSettle();
+
+        expect(fieldText(tester, view.addressField), "address1");
+        expect(fieldText(tester, view.cryptoAmountField), "2");
+      });
+
+      testWithoutAnimation("a closed scanner leaves the address empty "
+          "($view)", (tester) async {
+        await view.pump(tester);
+
+        await tester.tap(find.byKey(view.scanButton));
+        await tester.pumpAndSettle();
+
+        expect(fieldText(tester, view.addressField), "");
+      });
+    }
+  });
 }
