@@ -116,8 +116,15 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   lib_monero_compat.SyncStatus? _syncStatus;
   int _syncedCount = 0;
   int _syncUpdateGeneration = 0;
+  bool _isRefreshing = false;
+  int? _pendingNodeSwitchPollGeneration;
   void _setSyncStatus(lib_monero_compat.SyncStatus status) {
     _syncUpdateGeneration++;
+    if (status is lib_monero_compat.ConnectedSyncStatus && _isRefreshing) {
+      _pendingNodeSwitchPollGeneration = _syncUpdateGeneration;
+    } else {
+      _pendingNodeSwitchPollGeneration = null;
+    }
     if (status is lib_monero_compat.SyncedSyncStatus) {
       if (_syncStatus is lib_monero_compat.SyncedSyncStatus) {
         _syncedCount++;
@@ -547,9 +554,15 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     }
   }
 
+  @protected
+  void onNodeConnected() {
+    _setSyncStatus(lib_monero_compat.ConnectedSyncStatus());
+  }
+
   @override
   Future<void> updateNode() async {
     _syncUpdateGeneration++;
+    _pendingNodeSwitchPollGeneration = null;
     final node = getCurrentNode();
 
     if (await _torNodeMismatchGuard(node)) {
@@ -601,7 +614,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
       await csMonero.startListeners(wallet!);
       csMonero.startAutoSaving(wallet!);
 
-      _setSyncStatus(lib_monero_compat.ConnectedSyncStatus());
+      onNodeConnected();
     } catch (e, s) {
       _setSyncStatus(lib_monero_compat.FailedSyncStatus());
       Logging.instance.e(
@@ -778,6 +791,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   @override
   Future<void> exit() async {
     _syncUpdateGeneration++;
+    _pendingNodeSwitchPollGeneration = null;
     await super.exit();
     Logging.instance.i("exit called on monero $walletId!");
     if (wallet != null) {
@@ -1173,8 +1187,16 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     await info.updateBalance(newBalance: balance, isar: mainDB.isar);
   }
 
-  @override
-  Future<void> refresh() async {
+  @protected
+  Future<void> runRefreshWithSyncStatusPoll({
+    required Future<void> Function() prepareRefresh,
+    required Future<void> Function() refreshData,
+    required Future<({int syncHeight, int nodeHeight})> Function(
+      WrappedWallet wallet,
+    )
+    readHeights,
+    required Future<bool> Function(WrappedWallet wallet) isSynced,
+  }) async {
     // Awaiting this lock could be dangerous.
     // Since refresh is periodic (generally)
     if (refreshMutex.isLocked) {
@@ -1190,6 +1212,68 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
       "$runtimeType refresh() refreshMutex.acquire() waiting...",
     );
     await refreshMutex.protect(() async {
+      _isRefreshing = true;
+      var refreshFailed = false;
+      try {
+        await prepareRefresh();
+        Logging.instance.t(
+          "$runtimeType refresh() "
+          "_setSyncStatus(lib_monero_compat.StartingSyncStatus());",
+        );
+        _setSyncStatus(lib_monero_compat.StartingSyncStatus());
+        final syncGeneration = _syncUpdateGeneration;
+
+        await refreshData();
+
+        final currentWallet = wallet;
+        if (currentWallet == null) return;
+        await updateSyncStatusFromPolledHeights(
+          currentWallet: currentWallet,
+          expectedGeneration: syncGeneration,
+          readHeights: () => readHeights(currentWallet),
+          isSynced: () => isSynced(currentWallet),
+        );
+      } catch (_) {
+        refreshFailed = true;
+        rethrow;
+      } finally {
+        try {
+          while (true) {
+            final pendingGeneration = _pendingNodeSwitchPollGeneration;
+            final currentWallet = wallet;
+            if (pendingGeneration == null ||
+                currentWallet == null ||
+                pendingGeneration != _syncUpdateGeneration) {
+              _pendingNodeSwitchPollGeneration = null;
+              break;
+            }
+            _pendingNodeSwitchPollGeneration = null;
+            try {
+              await updateSyncStatusFromPolledHeights(
+                currentWallet: currentWallet,
+                expectedGeneration: pendingGeneration,
+                readHeights: () => readHeights(currentWallet),
+                isSynced: () => isSynced(currentWallet),
+              );
+            } catch (e, s) {
+              if (!refreshFailed) rethrow;
+              Logging.instance.w(
+                "Pending node switch height check failed: ",
+                error: e,
+                stackTrace: s,
+              );
+            }
+          }
+        } finally {
+          _isRefreshing = false;
+        }
+      }
+    });
+  }
+
+  @override
+  Future<void> refresh() => runRefreshWithSyncStatusPoll(
+    prepareRefresh: () async {
       Logging.instance.t(
         "$runtimeType refresh() final node = getCurrentNode();",
       );
@@ -1206,12 +1290,8 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
         "$runtimeType refresh() it csMonero.startSyncing(wallet!);",
       );
       await csMonero.startSyncing(wallet!);
-      Logging.instance.t(
-        "$runtimeType refresh() _setSyncStatus(lib_monero_compat.StartingSyncStatus());",
-      );
-      _setSyncStatus(lib_monero_compat.StartingSyncStatus());
-      final syncGeneration = _syncUpdateGeneration;
-
+    },
+    refreshData: () async {
       Logging.instance.t("$runtimeType refresh() await updateTransactions();");
       await updateTransactions();
       Logging.instance.t("$runtimeType refresh() await updateBalance();");
@@ -1223,17 +1303,10 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
       if (info.otherData[WalletInfoKeys.reuseAddress] != true) {
         await checkReceivingAddressForTransactions();
       }
-
-      final currentWallet = wallet;
-      if (currentWallet == null) return;
-      await updateSyncStatusFromPolledHeights(
-        currentWallet: currentWallet,
-        expectedGeneration: syncGeneration,
-        readHeights: () => csMonero.getSyncHeights(currentWallet),
-        isSynced: () => csMonero.isSynced(currentWallet),
-      );
-    });
-  }
+    },
+    readHeights: csMonero.getSyncHeights,
+    isSynced: csMonero.isSynced,
+  );
 
   @override
   Future<void> generateNewReceivingAddress() async {

@@ -1,7 +1,12 @@
 import 'dart:async';
 
 import 'package:compat/compat.dart'
-    show FailedSyncStatus, SyncedSyncStatus, SyncingSyncStatus;
+    show
+        ConnectedSyncStatus,
+        FailedSyncStatus,
+        StartingSyncStatus,
+        SyncedSyncStatus,
+        SyncingSyncStatus;
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
@@ -77,6 +82,23 @@ class _Wallet extends MoneroWallet {
     readHeights: readHeights,
     isSynced: isSynced ?? () async => true,
   );
+
+  Future<void> runTestRefresh({
+    Future<void> Function()? prepareRefresh,
+    required Future<void> Function() refreshData,
+    required Future<({int syncHeight, int nodeHeight})> Function(
+      WrappedWallet wallet,
+    )
+    readHeights,
+    Future<bool> Function(WrappedWallet wallet)? isSynced,
+  }) => runRefreshWithSyncStatusPoll(
+    prepareRefresh: prepareRefresh ?? () async {},
+    refreshData: refreshData,
+    readHeights: readHeights,
+    isSynced: isSynced ?? (_) async => true,
+  );
+
+  void notifyNodeConnected() => onNodeConnected();
 }
 
 void main() {
@@ -342,6 +364,315 @@ void main() {
       heights.complete((syncHeight: 99, nodeHeight: 100));
       clock.flushMicrotasks();
       expect(wallet.syncStatus, isNull);
+    });
+  });
+
+  test(
+    'a successful node switch during refreshData polls the new node once',
+    () {
+      fakeAsync((clock) {
+        final wallet = _Wallet()..wallet = const WrappedWallet('test-wallet');
+        final statuses = <WalletSyncStatus>[];
+        final statusSubscription = GlobalEventBus.instance
+            .on<WalletSyncStatusChangedEvent>()
+            .listen((event) => statuses.add(event.newStatus));
+
+        try {
+          final refreshData = Completer<void>();
+          var refreshDataCalls = 0;
+          var readHeightsCalls = 0;
+          var isSyncedCalls = 0;
+
+          unawaited(
+            wallet.runTestRefresh(
+              refreshData: () {
+                refreshDataCalls++;
+                return refreshData.future;
+              },
+              readHeights: (_) async {
+                readHeightsCalls++;
+                return (syncHeight: 100, nodeHeight: 100);
+              },
+              isSynced: (_) async {
+                isSyncedCalls++;
+                return true;
+              },
+            ),
+          );
+          clock.flushMicrotasks();
+          expect(wallet.refreshMutex.isLocked, isTrue);
+          expect(wallet.syncStatus, isA<StartingSyncStatus>());
+
+          // Simulate a successful node switch while refreshData is in flight.
+          wallet.notifyNodeConnected();
+          expect(wallet.syncStatus, isA<ConnectedSyncStatus>());
+          expect(wallet.canEstimateFee, isFalse);
+
+          // Simulate nodeChangeNotifier's follow-up refreshes while locked.
+          unawaited(
+            wallet.runTestRefresh(
+              refreshData: () async {
+                refreshDataCalls++;
+              },
+              readHeights: (_) async {
+                readHeightsCalls++;
+                return (syncHeight: 100, nodeHeight: 100);
+              },
+            ),
+          );
+          unawaited(
+            wallet.runTestRefresh(
+              refreshData: () async {
+                refreshDataCalls++;
+              },
+              readHeights: (_) async {
+                readHeightsCalls++;
+                return (syncHeight: 100, nodeHeight: 100);
+              },
+            ),
+          );
+          clock.flushMicrotasks();
+          expect(refreshDataCalls, 1);
+          expect(readHeightsCalls, 0);
+
+          refreshData.complete();
+          clock.flushMicrotasks();
+
+          expect(readHeightsCalls, 1);
+          expect(isSyncedCalls, 1);
+          expect(wallet.syncStatus, isA<SyncedSyncStatus>());
+          expect(wallet.canEstimateFee, isTrue);
+          expect(wallet.refreshMutex.isLocked, isFalse);
+          expect(statuses.last, WalletSyncStatus.synced);
+        } finally {
+          statusSubscription.cancel();
+        }
+      });
+    },
+  );
+
+  test('a successful node switch during an active height check polls the new '
+      'node', () {
+    fakeAsync((clock) {
+      final wallet = _Wallet()..wallet = const WrappedWallet('test-wallet');
+      final oldPoll = Completer<({int syncHeight, int nodeHeight})>();
+      var readHeightsCalls = 0;
+      var isSyncedCalls = 0;
+
+      unawaited(
+        wallet.runTestRefresh(
+          refreshData: () async {},
+          readHeights: (_) {
+            readHeightsCalls++;
+            if (readHeightsCalls == 1) {
+              return oldPoll.future;
+            }
+            return Future.value((syncHeight: 100, nodeHeight: 100));
+          },
+          isSynced: (_) async {
+            isSyncedCalls++;
+            return true;
+          },
+        ),
+      );
+      clock.flushMicrotasks();
+      expect(readHeightsCalls, 1);
+
+      wallet.notifyNodeConnected();
+      expect(wallet.syncStatus, isA<ConnectedSyncStatus>());
+
+      oldPoll.complete((syncHeight: 99, nodeHeight: 100));
+      clock.flushMicrotasks();
+
+      expect(readHeightsCalls, 2);
+      expect(isSyncedCalls, 1);
+      expect(wallet.syncStatus, isA<SyncedSyncStatus>());
+      expect(wallet.canEstimateFee, isTrue);
+      expect(wallet.refreshMutex.isLocked, isFalse);
+    });
+  });
+
+  test('chained node switches during the queued height check', () {
+    fakeAsync((clock) {
+      final wallet = _Wallet()..wallet = const WrappedWallet('test-wallet');
+
+      // Case 1: second node switch fails while the queued poll is pending.
+      final refreshData1 = Completer<void>();
+      final queuedRead1 = Completer<({int syncHeight, int nodeHeight})>();
+      var readCalls1 = 0;
+      unawaited(
+        wallet.runTestRefresh(
+          refreshData: () => refreshData1.future,
+          readHeights: (_) {
+            readCalls1++;
+            return queuedRead1.future;
+          },
+        ),
+      );
+      clock.flushMicrotasks();
+
+      wallet.notifyNodeConnected();
+      refreshData1.complete();
+      clock.flushMicrotasks();
+      expect(readCalls1, 1);
+
+      unawaited(wallet.updateNode());
+      clock.flushMicrotasks();
+      expect(wallet.syncStatus, isA<FailedSyncStatus>());
+
+      queuedRead1.complete((syncHeight: 100, nodeHeight: 100));
+      clock.flushMicrotasks();
+      expect(readCalls1, 1);
+      expect(wallet.syncStatus, isA<FailedSyncStatus>());
+      expect(wallet.canEstimateFee, isFalse);
+      expect(wallet.refreshMutex.isLocked, isFalse);
+
+      // Case 2: second node switch succeeds while the queued poll is pending.
+      final refreshData2 = Completer<void>();
+      final queuedRead2 = Completer<({int syncHeight, int nodeHeight})>();
+      var readCalls2 = 0;
+      var isSyncedCalls2 = 0;
+      unawaited(
+        wallet.runTestRefresh(
+          refreshData: () => refreshData2.future,
+          readHeights: (_) {
+            readCalls2++;
+            if (readCalls2 == 1) {
+              return queuedRead2.future;
+            }
+            return Future.value((syncHeight: 100, nodeHeight: 100));
+          },
+          isSynced: (_) async {
+            isSyncedCalls2++;
+            return true;
+          },
+        ),
+      );
+      clock.flushMicrotasks();
+
+      wallet.notifyNodeConnected();
+      refreshData2.complete();
+      clock.flushMicrotasks();
+      expect(readCalls2, 1);
+
+      // Switch succeeds again before the first queued poll completes.
+      wallet.notifyNodeConnected();
+      queuedRead2.complete((syncHeight: 99, nodeHeight: 100));
+      clock.flushMicrotasks();
+
+      expect(readCalls2, 2);
+      expect(isSyncedCalls2, 1);
+      expect(wallet.syncStatus, isA<SyncedSyncStatus>());
+      expect(wallet.canEstimateFee, isTrue);
+      expect(wallet.refreshMutex.isLocked, isFalse);
+    });
+  });
+
+  test('live updates, refresh errors, and idle connects handle queued '
+      'polls', () {
+    fakeAsync((clock) {
+      final wallet = _Wallet()..wallet = const WrappedWallet('test-wallet');
+
+      // Case 1: live listener update from the new node supersedes queued poll.
+      final refreshData1 = Completer<void>();
+      var readCalls1 = 0;
+      unawaited(
+        wallet.runTestRefresh(
+          refreshData: () => refreshData1.future,
+          readHeights: (_) async {
+            readCalls1++;
+            return (syncHeight: 99, nodeHeight: 100);
+          },
+        ),
+      );
+      clock.flushMicrotasks();
+
+      wallet.notifyNodeConnected();
+      wallet.onSyncingUpdate(syncHeight: 100, nodeHeight: 100);
+      refreshData1.complete();
+      clock.flushMicrotasks();
+
+      expect(readCalls1, 0);
+      expect(wallet.syncStatus, isA<SyncedSyncStatus>());
+      expect(wallet.canEstimateFee, isTrue);
+
+      // Case 2: refreshData error does not skip queued poll and preserves
+      // error.
+      final refreshData2 = Completer<void>();
+      var readCalls2 = 0;
+      Object? caughtError2;
+      unawaited(
+        wallet
+            .runTestRefresh(
+              refreshData: () => refreshData2.future,
+              readHeights: (_) async {
+                readCalls2++;
+                return (syncHeight: 100, nodeHeight: 100);
+              },
+            )
+            .catchError((Object error) {
+              caughtError2 = error;
+            }),
+      );
+      clock.flushMicrotasks();
+
+      wallet.notifyNodeConnected();
+      refreshData2.completeError(StateError('refresh failed'));
+      clock.flushMicrotasks();
+
+      expect(caughtError2, isA<StateError>());
+      expect(readCalls2, 1);
+      expect(wallet.syncStatus, isA<SyncedSyncStatus>());
+      expect(wallet.refreshMutex.isLocked, isFalse);
+
+      // Case 3: failing queued poll does not mask the original refresh error.
+      final refreshData3 = Completer<void>();
+      var readCalls3 = 0;
+      Object? caughtError3;
+      unawaited(
+        wallet
+            .runTestRefresh(
+              refreshData: () => refreshData3.future,
+              readHeights: (_) {
+                readCalls3++;
+                return Future.error(StateError('poll failed'));
+              },
+            )
+            .catchError((Object error) {
+              caughtError3 = error;
+            }),
+      );
+      clock.flushMicrotasks();
+
+      wallet.notifyNodeConnected();
+      refreshData3.completeError(ArgumentError('original refresh failure'));
+      clock.flushMicrotasks();
+
+      expect(caughtError3, isA<ArgumentError>());
+      expect(readCalls3, 1);
+      expect(wallet.refreshMutex.isLocked, isFalse);
+
+      // Case 4: idle onNodeConnected does not queue a poll on a later refresh.
+      wallet.notifyNodeConnected();
+      final refreshData4 = Completer<void>();
+      var readCalls4 = 0;
+      unawaited(
+        wallet.runTestRefresh(
+          refreshData: () => refreshData4.future,
+          readHeights: (_) async {
+            readCalls4++;
+            return (syncHeight: 100, nodeHeight: 100);
+          },
+        ),
+      );
+      clock.flushMicrotasks();
+
+      wallet.onSyncingUpdate(syncHeight: 99, nodeHeight: 100);
+      refreshData4.complete();
+      clock.flushMicrotasks();
+
+      expect(readCalls4, 0);
+      expect(wallet.syncStatus, isA<SyncingSyncStatus>());
     });
   });
 }
