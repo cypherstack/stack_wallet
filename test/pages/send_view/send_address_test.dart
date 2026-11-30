@@ -14,6 +14,7 @@ import 'package:stackwallet/services/address_book_service.dart';
 import 'package:stackwallet/utilities/enums/slatepack_method.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
+import 'package:stackwallet/widgets/icon_widgets/addressbook_icon.dart';
 import 'package:stackwallet/widgets/slatepack_method_toggle.dart';
 
 import '../../wallets/support/xelis_test_fakes.dart' show ConfirmationWallets;
@@ -69,6 +70,7 @@ Future<void> _pickContact(
 
 void main() {
   late final String sparkAddress;
+  final desktopCases = [desktopCoin, desktopEthToken, desktopSolToken];
   final invalid = find.text("Invalid address");
 
   setUpAll(() async {
@@ -344,5 +346,14 @@ void main() {
 
       expect(desktopCoin.previewEnabled(tester), isTrue);
     });
+
+    for (final view in desktopCases) {
+      testWithoutAnimation("a contact restored from a backup shows its label "
+          "once picked in the address book ($view)", (tester) async {
+        await _pickContact(tester, view, find.byType(AddressBookIcon), "");
+
+        expect(fieldText(tester, view.addressField), "Bob");
+      });
+    }
   });
 }

@@ -105,6 +105,9 @@ class ContactAddressEntry {
   @ignore
   CryptoCurrency get coin => AppConfig.getCryptoCurrencyFor(coinName)!;
 
+  @ignore
+  String get otherOrLabel => other?.isNotEmpty == true ? other! : label;
+
   ContactAddressEntry();
 
   ContactAddressEntry copyWith({

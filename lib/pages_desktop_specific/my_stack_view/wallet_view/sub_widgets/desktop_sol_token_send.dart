@@ -1018,8 +1018,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
                                     );
 
                                 if (entry != null) {
-                                  sendToController.text =
-                                      entry.other ?? entry.label;
+                                  sendToController.text = entry.otherOrLabel;
 
                                   _address = entry.address;
 

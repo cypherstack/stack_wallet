@@ -2000,8 +2000,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
 
                                   if (entry != null) {
                                     _setOpReturnData(null);
-                                    sendToController.text =
-                                        entry.other ?? entry.label;
+                                    sendToController.text = entry.otherOrLabel;
 
                                     _address = entry.address;
 
