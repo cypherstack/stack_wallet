@@ -7,6 +7,7 @@
  *
  */
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:isar_community/isar.dart';
@@ -20,6 +21,7 @@ import '../../../../models/isar/models/blockchain_data/v2/output_v2.dart';
 import '../../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../../../models/isar/models/isar_models.dart';
 import '../../../../models/paymint/fee_object_model.dart';
+import '../../../../services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import '../../../../services/solana/solana_token_api.dart';
 import '../../../../utilities/amount/amount.dart';
 import '../../../../utilities/logger.dart';
@@ -38,7 +40,11 @@ class SolanaTokenWallet extends Wallet {
 
   final SolContract solContract;
 
-  Future<void>? _tokenRefreshFuture;
+  Completer<void>? _activeRefresh;
+  Completer<void>? _queuedRefresh;
+
+  @override
+  String? get tokenContractAddress => tokenMint;
 
   String get tokenMint => solContract.address;
   String get tokenName => solContract.name;
@@ -710,16 +716,78 @@ class SolanaTokenWallet extends Wallet {
 
   @override
   Future<void> refresh() {
-    final activeRefresh = _tokenRefreshFuture;
-    if (activeRefresh != null) return activeRefresh;
+    if (_activeRefresh != null) {
+      return (_queuedRefresh ??= Completer<void>()).future;
+    }
+    if (refreshMutex.isLocked) {
+      return Future<void>.value();
+    }
 
-    final future = refreshMutex.protect(() async {
-      await parentSolanaWallet.refresh();
-      await updateBalance();
-      await updateTransactions();
-    });
-    _tokenRefreshFuture = future.whenComplete(() => _tokenRefreshFuture = null);
-    return _tokenRefreshFuture!;
+    final initialPass = Completer<void>();
+    _activeRefresh = initialPass;
+    unawaited(_runRefreshLoop(initialPass));
+    return initialPass.future;
+  }
+
+  Future<void> _runRefreshLoop(Completer<void> firstPass) async {
+    await refreshMutex.acquire();
+    var currentPass = firstPass;
+    var failed = true;
+
+    try {
+      fireSyncStatus(WalletSyncStatus.syncing);
+
+      while (true) {
+        failed = false;
+        try {
+          await parentSolanaWallet.refresh();
+          await updateBalance();
+          await updateTransactions();
+        } catch (e, s) {
+          failed = true;
+          Logging.instance.e(
+            "$runtimeType refresh failed: ",
+            error: e,
+            stackTrace: s,
+          );
+        } finally {
+          if (!currentPass.isCompleted) {
+            currentPass.complete();
+          }
+        }
+
+        final nextPass = _queuedRefresh;
+        if (nextPass == null) {
+          _activeRefresh = null;
+          break;
+        }
+        _queuedRefresh = null;
+        _activeRefresh = nextPass;
+        currentPass = nextPass;
+      }
+    } finally {
+      if (_activeRefresh == currentPass) {
+        _activeRefresh = null;
+      }
+      if (!currentPass.isCompleted) {
+        currentPass.complete();
+      }
+      final remaining = _queuedRefresh;
+      _queuedRefresh = null;
+      if (remaining != null && !remaining.isCompleted) {
+        remaining.complete();
+      }
+      refreshMutex.release();
+      fireSyncStatus(
+        failed ? WalletSyncStatus.unableToSync : WalletSyncStatus.synced,
+      );
+    }
+  }
+
+  @override
+  Future<void> exit() async {
+    doNotFireRefreshEvents = true;
+    await super.exit();
   }
 
   @override

@@ -49,13 +49,15 @@ class WalletRefreshButton extends ConsumerStatefulWidget {
 }
 
 class _RefreshButtonState extends ConsumerState<WalletRefreshButton> {
-  late final EventBus eventBus;
+  late EventBus eventBus;
 
   late RotatingArrowsController _spinController;
 
   late StreamSubscription<dynamic> _syncStatusSubscription;
 
   bool _refreshing = false;
+  int _refreshGeneration = 0;
+  late bool _isSpinning;
 
   Wallet? _walletToRefresh() {
     final address = widget.tokenContractAddress;
@@ -76,39 +78,93 @@ class _RefreshButtonState extends ConsumerState<WalletRefreshButton> {
     return null;
   }
 
+  void _setSpinning(bool spinning) {
+    if (!mounted || _isSpinning == spinning) return;
+    setState(() {
+      _isSpinning = spinning;
+    });
+    if (_spinController.hasLoadedAnimation) {
+      if (spinning) {
+        _spinController.repeat?.call();
+      } else {
+        _spinController.stop?.call();
+      }
+    }
+  }
+
+  void _subscribeSyncStatus() {
+    if (widget.tokenContractAddress == null) {
+      _syncStatusSubscription = eventBus
+          .on<WalletSyncStatusChangedEvent>()
+          .listen((event) {
+            if (!_refreshing && event.walletId == widget.walletId) {
+              _handleSyncStatus(event.newStatus);
+            }
+          });
+    } else {
+      _syncStatusSubscription = eventBus
+          .on<TokenWalletSyncStatusChangedEvent>()
+          .listen((event) {
+            if (!_refreshing &&
+                event.walletId == widget.walletId &&
+                event.tokenContractAddress == widget.tokenContractAddress) {
+              _handleSyncStatus(event.newStatus);
+            }
+          });
+    }
+  }
+
+  void _handleSyncStatus(WalletSyncStatus status) {
+    switch (status) {
+      case WalletSyncStatus.unableToSync:
+      case WalletSyncStatus.synced:
+        _setSpinning(false);
+        break;
+      case WalletSyncStatus.syncing:
+        _setSpinning(true);
+        break;
+    }
+  }
+
   @override
   void initState() {
     _spinController = RotatingArrowsController();
+    _isSpinning =
+        widget.initialSyncStatus == WalletSyncStatus.syncing ||
+        (_walletToRefresh()?.refreshMutex.isLocked ?? false);
 
-    eventBus = widget.eventBus != null
-        ? widget.eventBus!
-        : GlobalEventBus.instance;
-
-    _syncStatusSubscription = eventBus
-        .on<WalletSyncStatusChangedEvent>()
-        .listen((event) async {
-          if (!_refreshing && event.walletId == widget.walletId) {
-            switch (event.newStatus) {
-              case WalletSyncStatus.unableToSync:
-                if (_spinController.hasLoadedAnimation) {
-                  _spinController.stop?.call();
-                }
-                break;
-              case WalletSyncStatus.synced:
-                if (_spinController.hasLoadedAnimation) {
-                  _spinController.stop?.call();
-                }
-                break;
-              case WalletSyncStatus.syncing:
-                if (_spinController.hasLoadedAnimation) {
-                  _spinController.repeat?.call();
-                }
-                break;
-            }
-          }
-        });
+    eventBus = widget.eventBus ?? GlobalEventBus.instance;
+    _subscribeSyncStatus();
 
     super.initState();
+  }
+
+  @override
+  void didUpdateWidget(WalletRefreshButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.eventBus != widget.eventBus ||
+        (oldWidget.tokenContractAddress == null) !=
+            (widget.tokenContractAddress == null)) {
+      unawaited(_syncStatusSubscription.cancel());
+      eventBus = widget.eventBus ?? GlobalEventBus.instance;
+      _subscribeSyncStatus();
+    }
+    if (oldWidget.walletId != widget.walletId ||
+        oldWidget.tokenContractAddress != widget.tokenContractAddress) {
+      _refreshGeneration++;
+      _refreshing = false;
+      final nextSpinning =
+          widget.initialSyncStatus == WalletSyncStatus.syncing ||
+          (_walletToRefresh()?.refreshMutex.isLocked ?? false);
+      if (nextSpinning != _isSpinning && _spinController.hasLoadedAnimation) {
+        if (nextSpinning) {
+          _spinController.repeat?.call();
+        } else {
+          _spinController.stop?.call();
+        }
+      }
+      _isSpinning = nextSpinning;
+    }
   }
 
   @override
@@ -135,18 +191,24 @@ class _RefreshButtonState extends ConsumerState<WalletRefreshButton> {
           splashColor: Theme.of(context).extension<StackColors>()!.highlight,
           onPressed: () async {
             final wallet = _walletToRefresh();
-            if (_refreshing || wallet == null || wallet.refreshMutex.isLocked) {
+            if (_refreshing ||
+                wallet == null ||
+                (widget.tokenContractAddress == null &&
+                    wallet.refreshMutex.isLocked)) {
               return;
             }
+            final generation = ++_refreshGeneration;
             _refreshing = true;
             try {
-              if (_spinController.hasLoadedAnimation) {
-                _spinController.repeat?.call();
-              }
+              _setSpinning(true);
               await wallet.refresh();
             } finally {
-              _refreshing = false;
-              if (mounted) _spinController.stop?.call();
+              if (_refreshGeneration == generation) {
+                _refreshing = false;
+                if (mounted && !wallet.refreshMutex.isLocked) {
+                  _setSpinning(false);
+                }
+              }
             }
           },
           elevation: 0,
@@ -160,7 +222,7 @@ class _RefreshButtonState extends ConsumerState<WalletRefreshButton> {
             ),
           ),
           child: RotatingArrows(
-            spinByDefault: widget.initialSyncStatus == WalletSyncStatus.syncing,
+            spinByDefault: _isSpinning,
             width: isDesktop ? 12 : 24,
             height: isDesktop ? 12 : 24,
             controller: _spinController,

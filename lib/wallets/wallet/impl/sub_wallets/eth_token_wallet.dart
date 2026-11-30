@@ -134,6 +134,9 @@ class EthTokenWallet extends Wallet {
   bool _unverifiedAndUntestedHackFlagThatMightFixAnIssue = true;
 
   @override
+  String? get tokenContractAddress => tokenContract.address;
+
+  @override
   Future<void> refresh() async {
     if (_unverifiedAndUntestedHackFlagThatMightFixAnIssue) {
       await ethWallet.refresh();
