@@ -9,6 +9,7 @@
  */
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:isar_community/isar.dart';
 import 'package:tuple/tuple.dart';
@@ -3027,6 +3028,17 @@ class RouteGenerator {
     );
   }
 
+  @visibleForTesting
+  static String routeErrorText(
+    String message, {
+    bool includeMessage = kDebugMode,
+  }) {
+    const base =
+        'Error handling route, this is not supposed to happen. '
+        'Try restarting the app.';
+    return includeMessage && message.isNotEmpty ? '$base\n$message' : base;
+  }
+
   static Route<T> _routeError<T>(String message) {
     // Replace with robust ErrorView page
     final Widget errorView = Scaffold(
@@ -3034,11 +3046,7 @@ class RouteGenerator {
         backgroundColor: Colors.black,
         title: const Text('Navigation error'),
       ),
-      body: Center(
-        child: Text(
-          'Error handling route, this is not supposed to happen. Try restarting the app.\n$message',
-        ),
-      ),
+      body: Center(child: Text(routeErrorText(message))),
     );
 
     return getRoute<T>(
