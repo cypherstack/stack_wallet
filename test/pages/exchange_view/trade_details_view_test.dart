@@ -66,6 +66,7 @@ import 'package:tuple/tuple.dart';
 import '../../sample_data/theme_json.dart';
 import '../../widget_tests/support/platform_test_overrides.dart';
 import '../send_view/support/fake_wallets.dart';
+import '../send_view/support/send_view_harness.dart' show loadButtonFont;
 
 class _ThemeService extends Mock implements ThemeService {}
 
@@ -354,6 +355,8 @@ Future<void> _pump(
 }
 
 void main() {
+  setUpAll(loadButtonFont);
+
   testWidgets('mobile token trade card opens its linked V2 transaction', (
     tester,
   ) async {
