@@ -30,10 +30,10 @@ cp "$SECP_SO" ../../../../../build/libsecp256k1.so
 
 # The app ships the secp256k1 that coinlib_flutter builds itself, from the commit pinned in its
 # CMakeLists.txt. coinlib expects that library in <build>/secp256k1/lib, but CMake from the Nix
-# shell installs into lib64 instead (seen on Ubuntu 24.04; lib64 is also CMake's default on
-# distributions that are not Debian based, such as Fedora), and the build then fails with
-# "file INSTALL cannot find .../secp256k1/lib/libsecp256k1.so". So lib points to lib64; where
-# CMake installs into lib, the files simply arrive through that link.
+# shell installs into lib64 instead (seen on NixOS and Ubuntu 24.04; lib64 is also CMake's
+# default on distributions that are not Debian based, such as Fedora), and the build then fails
+# with "file INSTALL cannot find .../secp256k1/lib/libsecp256k1.so". So lib points to lib64;
+# where CMake installs into lib, the files simply arrive through that link.
 # Never put the library built above into this place: it is another version.
 # Match Flutter's architecture directory name (x64, arm64).
 case "$(uname -m)" in

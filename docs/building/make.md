@@ -83,9 +83,12 @@ On iOS the differing files are among the main executable, `mwebd` and `Assets.ca
 inspected case only its timestamp). The 19 Windows files differ in 4 to 30 bytes each; in the two
 that were inspected these are linker timestamps.
 
-A later change replaced the `libsecp256k1` in the Linux bundle. After it, the comparison between
-two Ubuntu 24.04 runners was repeated: in both modes all 240 regular files were identical (the
-four links in the bundle were not compared separately).
+A later change replaced the `libsecp256k1` in the Linux bundle. After it, two of the Linux
+comparisons were repeated: between two Ubuntu 24.04 runners and on one NixOS machine. In both
+modes all 240 regular files were identical (the four links in the bundle were not compared
+separately). On the NixOS machine the second source build took the four dnix packages from the
+Nix store, where the first one had built them; the two runners each built their own. The
+comparison between NixOS and Ubuntu is the one from `6e7e57b1a`.
 
 For comparison, on NixOS (Linux, prebuilts) another home directory alone changed 3 files,
 another checkout path alone changed 17.
