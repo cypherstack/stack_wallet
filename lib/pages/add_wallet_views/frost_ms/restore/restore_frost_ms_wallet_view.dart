@@ -150,14 +150,12 @@ class _RestoreFrostMsWalletViewState
 
       if (mounted) {
         if (Util.isDesktop) {
-          Navigator.of(
-            context,
-          ).popUntil(ModalRoute.withName(DesktopHomeView.routeName));
+          Navigator.of(context)
+              .popUntil(ModalRoute.withName(DesktopHomeView.routeName));
         } else {
           unawaited(
-            Navigator.of(
-              context,
-            ).pushNamedAndRemoveUntil(HomeView.routeName, (route) => false),
+            Navigator.of(context)
+                .pushNamedAndRemoveUntil(HomeView.routeName, (route) => false),
           );
         }
 
@@ -276,8 +274,7 @@ class _RestoreFrostMsWalletViewState
           // TODO: [prio=high] get rid of placeholder text??
           trailing: FrostMascot(
             title: 'Lorem ipsum',
-            body:
-                'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam est justo, ',
+            body: 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Nam est justo, ',
           ),
         ),
         body: SizedBox(width: 480, child: child),
@@ -286,9 +283,9 @@ class _RestoreFrostMsWalletViewState
         condition: !Util.isDesktop,
         builder: (child) => Background(
           child: Scaffold(
-            backgroundColor: Theme.of(
-              context,
-            ).extension<StackColors>()!.background,
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .background,
             appBar: AppBar(
               leading: AppBarBackButton(
                 onPressed: () {
@@ -364,8 +361,7 @@ class _RestoreFrostMsWalletViewState
                             children: [
                               !_configEmpty
                                   ? TextFieldIconButton(
-                                      semanticsLabel:
-                                          "Clear Button. Clears The Config Field.",
+                                      semanticsLabel: "Clear Button. Clears The Config Field.",
                                       key: const Key("frConfigClearButtonKey"),
                                       onTap: () {
                                         configFieldController.text = "";
@@ -377,8 +373,7 @@ class _RestoreFrostMsWalletViewState
                                       child: const XIcon(),
                                     )
                                   : TextFieldIconButton(
-                                      semanticsLabel:
-                                          "Paste Button. Pastes From Clipboard To Config Field Input.",
+                                      semanticsLabel: "Paste Button. Pastes From Clipboard To Config Field Input.",
                                       key: const Key("frConfigPasteButtonKey"),
                                       onTap: () async {
                                         final ClipboardData? data =
@@ -404,8 +399,7 @@ class _RestoreFrostMsWalletViewState
                                     ),
                               if (_configEmpty)
                                 TextFieldIconButton(
-                                  semanticsLabel:
-                                      "Scan QR Button. Opens Camera For Scanning QR Code.",
+                                  semanticsLabel: "Scan QR Button. Opens Camera For Scanning QR Code.",
                                   key: const Key("frConfigScanQrButtonKey"),
                                   onTap: scanQr,
                                   child: const QrCodeIcon(),
@@ -457,8 +451,7 @@ class _RestoreFrostMsWalletViewState
                             children: [
                               !_keysEmpty
                                   ? TextFieldIconButton(
-                                      semanticsLabel:
-                                          "Clear Button. Clears The Keys Field.",
+                                      semanticsLabel: "Clear Button. Clears The Keys Field.",
                                       key: const Key("frMyNameClearButtonKey"),
                                       onTap: () {
                                         keysFieldController.text = "";
@@ -470,8 +463,7 @@ class _RestoreFrostMsWalletViewState
                                       child: const XIcon(),
                                     )
                                   : TextFieldIconButton(
-                                      semanticsLabel:
-                                          "Paste Button. Pastes From Clipboard To Keys Field.",
+                                      semanticsLabel: "Paste Button. Pastes From Clipboard To Keys Field.",
                                       key: const Key("frKeysPasteButtonKey"),
                                       onTap: () async {
                                         final ClipboardData? data =

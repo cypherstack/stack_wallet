@@ -168,8 +168,7 @@ class _FrostStepFieldState extends ConsumerState<FrostStepField> {
                 children: [
                   !_isEmpty
                       ? TextFieldIconButton(
-                          semanticsLabel:
-                              "Clear Button. Clears The Frost Step Field Input.",
+                          semanticsLabel: "Clear Button. Clears The Frost Step Field Input.",
                           key: _xKey,
                           onTap: () {
                             widget.controller.text = "";
@@ -179,8 +178,7 @@ class _FrostStepFieldState extends ConsumerState<FrostStepField> {
                           child: const XIcon(),
                         )
                       : TextFieldIconButton(
-                          semanticsLabel:
-                              "Paste Button. Pastes From Clipboard To Frost Step Field Input.",
+                          semanticsLabel: "Paste Button. Pastes From Clipboard To Frost Step Field Input.",
                           key: _pasteKey,
                           onTap: () async {
                             final ClipboardData? data = await Clipboard.getData(
