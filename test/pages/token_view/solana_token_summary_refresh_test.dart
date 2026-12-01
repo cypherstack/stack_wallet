@@ -30,13 +30,17 @@ import 'package:stackwallet/themes/stack_colors.dart';
 import 'package:stackwallet/themes/theme_providers.dart';
 import 'package:stackwallet/utilities/amount/amount_formatter.dart';
 import 'package:stackwallet/utilities/amount/amount_unit.dart';
+import 'package:stackwallet/utilities/default_eth_tokens.dart';
+import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/providers/eth/current_token_wallet_provider.dart';
+import 'package:stackwallet/wallets/isar/providers/eth/token_balance_provider.dart';
 import 'package:stackwallet/wallets/isar/providers/solana/current_sol_token_wallet_provider.dart';
 import 'package:stackwallet/wallets/isar/providers/solana/sol_token_balance_provider.dart';
 import 'package:stackwallet/wallets/isar/providers/wallet_info_provider.dart';
+import 'package:stackwallet/wallets/wallet/impl/ethereum_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/solana_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/sub_wallets/eth_token_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/sub_wallets/solana_token_wallet.dart';
@@ -376,6 +380,84 @@ bool _isSpinning(WidgetTester tester) {
   return tester
       .widget<RotatingArrows>(find.byType(RotatingArrows))
       .spinByDefault;
+}
+
+class _TestEthParentWallet extends Fake implements EthereumWallet {
+  @override
+  String get walletId => 'eth-wallet';
+
+  @override
+  Ethereum get cryptoCurrency => Ethereum(CryptoCurrencyNetwork.main);
+
+  @override
+  final refreshMutex = Mutex();
+
+  final List<Completer<void>> pendingRefreshes = [];
+  int refreshes = 0;
+
+  @override
+  Future<void> refresh() async {
+    refreshes++;
+    GlobalEventBus.instance.fire(
+      WalletSyncStatusChangedEvent(
+        WalletSyncStatus.syncing,
+        walletId,
+        cryptoCurrency,
+      ),
+    );
+    final gate = Completer<void>();
+    pendingRefreshes.add(gate);
+    await gate.future;
+    GlobalEventBus.instance.fire(
+      WalletSyncStatusChangedEvent(
+        WalletSyncStatus.synced,
+        walletId,
+        cryptoCurrency,
+      ),
+    );
+  }
+}
+
+class _RealTestEthTokenWallet extends EthTokenWallet {
+  _RealTestEthTokenWallet(EthereumWallet ethWallet)
+    : super(ethWallet, DefaultTokens.rsFiro) {
+    prefs = Prefs.instance;
+  }
+
+  @override
+  String get walletId => 'eth-wallet';
+
+  final balanceGates = <Completer<void>>[];
+  final transactionGates = <Completer<void>>[];
+  int balanceUpdates = 0;
+  int transactionUpdates = 0;
+
+  @override
+  Future<void> checkSaveInitialReceivingAddress() async {}
+
+  @override
+  Future<void> updateChainHeight() async {}
+
+  @override
+  Future<bool> updateUTXOs() async => false;
+
+  @override
+  Future<void> updateBalance() async {
+    final index = balanceUpdates++;
+    while (balanceGates.length <= index) {
+      balanceGates.add(Completer<void>());
+    }
+    await balanceGates[index].future;
+  }
+
+  @override
+  Future<void> updateTransactions() async {
+    final index = transactionUpdates++;
+    while (transactionGates.length <= index) {
+      transactionGates.add(Completer<void>());
+    }
+    await transactionGates[index].future;
+  }
 }
 
 void main() {
@@ -848,4 +930,104 @@ void main() {
     expect(sol.refreshes, 0);
     expect(base.refreshes, 0);
   });
+
+  testWidgets(
+    'desktop ETH token summary spins through parent refresh and token update',
+    (tester) async {
+      final oldThemeDir = StackFileSystem.themesDir;
+      StackFileSystem.themesDir = Directory('test/sample_data').absolute;
+      final oldPlatform = Util.layoutPlatform;
+      Util.layoutPlatform = platform.FakePlatform(operatingSystem: 'linux');
+      addTearDown(() {
+        StackFileSystem.themesDir = oldThemeDir;
+        Util.layoutPlatform = oldPlatform;
+      });
+
+      final parent = _TestEthParentWallet();
+      final wallet = _RealTestEthTokenWallet(parent);
+      wallet.balanceGates.add(Completer<void>());
+      wallet.transactionGates.add(Completer<void>());
+
+      final refreshFuture = wallet.refresh();
+      final initialSyncStatus = wallet.refreshMutex.isLocked
+          ? WalletSyncStatus.syncing
+          : WalletSyncStatus.synced;
+      expect(initialSyncStatus, WalletSyncStatus.syncing);
+
+      final coin = Ethereum(CryptoCurrencyNetwork.main);
+      final theme = StackTheme.fromJson(json: lightThemeJsonMap);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            pWallets.overrideWithValue(
+              _RoutingWallets({parent.walletId: parent}),
+            ),
+            pWalletCoin(wallet.walletId).overrideWithValue(coin),
+            pAmountUnit(coin).overrideWithValue(AmountUnit.normal),
+            pMaxDecimals(coin).overrideWithValue(coin.fractionDigits),
+            priceAnd24hChangeNotifierProvider.overrideWithValue(
+              PriceService('USD'),
+            ),
+            pCurrentTokenWallet.overrideWithValue(wallet),
+            pWalletName(wallet.walletId).overrideWithValue('Ethereum'),
+            pTokenBalance((
+              walletId: wallet.walletId,
+              contractAddress: wallet.tokenContract.address,
+            )).overrideWithValue(
+              Balance.zeroWith(fractionDigits: wallet.tokenContract.decimals),
+            ),
+            prefsChangeNotifierProvider.overrideWithValue(ConfirmationPrefs()),
+          ],
+          child: MaterialApp(
+            theme: ThemeData(
+              extensions: [StackColors.fromStackColorTheme(theme)],
+            ),
+            home: Scaffold(
+              body: DesktopWalletSummary(
+                walletId: wallet.walletId,
+                isToken: true,
+                initialSyncStatus: initialSyncStatus,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      await tester.pump();
+
+      expect(parent.refreshes, 1);
+      expect(wallet.transactionUpdates, 0);
+      expect(wallet.balanceUpdates, 0);
+      expect(_isSpinning(tester), isTrue);
+
+      parent.pendingRefreshes.single.complete();
+      await tester.pump();
+      await tester.pump();
+
+      expect(_isSpinning(tester), isTrue);
+
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(wallet.transactionUpdates, 1);
+      expect(wallet.balanceUpdates, 0);
+      expect(_isSpinning(tester), isTrue);
+
+      wallet.transactionGates[0].complete();
+      await tester.pump();
+      await tester.pump();
+      expect(wallet.balanceUpdates, 1);
+      expect(_isSpinning(tester), isTrue);
+
+      wallet.balanceGates[0].complete();
+      await refreshFuture;
+      await tester.pump();
+      await tester.pump();
+
+      expect(wallet.refreshMutex.isLocked, isFalse);
+      expect(wallet.transactionUpdates, 1);
+      expect(wallet.balanceUpdates, 1);
+      expect(_isSpinning(tester), isFalse);
+    },
+  );
 }

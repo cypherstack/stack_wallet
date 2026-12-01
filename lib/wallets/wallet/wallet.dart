@@ -626,6 +626,9 @@ abstract class Wallet<T extends CryptoCurrency> {
     }
   }
 
+  @protected
+  Future<void>? beforeRefresh() => null;
+
   // Should fire events
   Future<void> _refresh(Completer<void> completer) async {
     final start = DateTime.now();
@@ -638,6 +641,11 @@ abstract class Wallet<T extends CryptoCurrency> {
           (this as ViewOnlyOptionInterface).isViewOnly;
 
       fireSyncStatus(WalletSyncStatus.syncing);
+
+      final preRefresh = beforeRefresh();
+      if (preRefresh != null) {
+        await preRefresh;
+      }
 
       // add some small buffer before making calls.
       // this can probably be removed in the future but was added as a
