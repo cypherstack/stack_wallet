@@ -134,13 +134,17 @@ class EthTokenWallet extends Wallet {
   bool _unverifiedAndUntestedHackFlagThatMightFixAnIssue = true;
 
   @override
-  Future<void> refresh() async {
+  String? get tokenContractAddress => tokenContract.address;
+
+  @override
+  Future<void>? beforeRefresh() {
     if (_unverifiedAndUntestedHackFlagThatMightFixAnIssue) {
-      await ethWallet.refresh();
-      _unverifiedAndUntestedHackFlagThatMightFixAnIssue = false;
+      return ethWallet.refresh().then((_) {
+        _unverifiedAndUntestedHackFlagThatMightFixAnIssue = false;
+      });
     }
 
-    return super.refresh();
+    return null;
   }
 
   @override
@@ -545,5 +549,11 @@ class EthTokenWallet extends Wallet {
   @override
   Future<void> checkSaveInitialReceivingAddress() async {
     await ethWallet.checkSaveInitialReceivingAddress();
+  }
+
+  @override
+  Future<void> exit() async {
+    doNotFireRefreshEvents = true;
+    await super.exit();
   }
 }

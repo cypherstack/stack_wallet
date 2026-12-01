@@ -60,9 +60,12 @@ class _RotatingArrowsState extends State<RotatingArrows>
   @override
   void didUpdateWidget(RotatingArrows oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.spinByDefault != widget.spinByDefault) {
+    if (oldWidget.spinByDefault != widget.spinByDefault &&
+        animationController.duration != null) {
       if (widget.spinByDefault) {
-        animationController.repeat();
+        if (!animationController.isAnimating) {
+          animationController.repeat();
+        }
       } else {
         animationController.stop();
       }

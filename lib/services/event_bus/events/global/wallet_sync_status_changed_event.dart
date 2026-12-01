@@ -20,6 +20,26 @@ class WalletSyncStatusChangedEvent {
 
   WalletSyncStatusChangedEvent(this.newStatus, this.walletId, this.coin) {
     Logging.instance.d(
-        "WalletSyncStatusChangedEvent fired in $walletId with arg newStatus = $newStatus");
+      "WalletSyncStatusChangedEvent fired in $walletId with arg newStatus = $newStatus",
+    );
+  }
+}
+
+class TokenWalletSyncStatusChangedEvent {
+  WalletSyncStatus newStatus;
+  String walletId;
+  String tokenContractAddress;
+  CryptoCurrency coin;
+
+  TokenWalletSyncStatusChangedEvent(
+    this.newStatus,
+    this.walletId,
+    this.tokenContractAddress,
+    this.coin,
+  ) {
+    Logging.instance.d(
+      "TokenWalletSyncStatusChangedEvent fired in $walletId "
+      "($tokenContractAddress) with arg newStatus = $newStatus",
+    );
   }
 }
