@@ -19,7 +19,8 @@ usage() {
 confirmDisclaimer() {
     while true; do
         # shellcheck disable=SC2162
-        if ! read -p "Please confirm you understand that when using certain values for <version> and <build_number> there is a chance that the resulting app WILL DELETE CRITICAL WALLET DATA. Are you sure you want to continue? (yes/no): " response; then
+        response=""
+        if ! read -p "Please confirm you understand that when using certain values for <version> and <build_number> there is a chance that the resulting app WILL DELETE CRITICAL WALLET DATA. Are you sure you want to continue? (yes/no): " response && [ -z "$response" ]; then
             echo >&2 "No answer received; aborting. Re-run interactively or use the Makefile with CONFIRM=1."
             exit 1
         fi

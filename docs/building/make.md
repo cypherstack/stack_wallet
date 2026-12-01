@@ -34,9 +34,14 @@ make bootstrap
 make build-linux VERSION=x.y.z BUILD_NUM=nnn
 ```
 
+Right after Nix is installed, the same terminal does not have `nix` on `PATH` yet.
+`make bootstrap` finds the installation anyway; for `nix` or `direnv` commands of your own,
+open a new terminal.
+
 `VERSION` and `BUILD_NUM` are required. `BUILD_NUM` must not be below the latest `build_*`
-tag in your clone (without such tags this check is skipped). In scripts, use
-`nix develop --command make ...` instead of an interactive shell.
+tag contained in the checked-out commit, so an older release can be rebuilt (without such tags
+this check is skipped). In scripts, use `nix develop --command make ...` instead of an
+interactive shell.
 
 The flake provides Flutter, Go, rustup, sccache, CMake, Meson, Ninja, pkg-config and protoc
 from a pinned nixpkgs, and installs the Rust toolchains on first entry. Xcode comes from the
@@ -56,9 +61,11 @@ The flake pins the toolchain, and dnix checks its four packages against recorded
 both modes. Compiled files contain absolute paths and the commit hash. **To compare two
 builds, use the same commit, `VERSION`, `BUILD_NUM`, checkout path, home directory and, on
 Linux, `PUB_CACHE`** (it defaults to `<checkout>/.pub-cache` on NixOS and to `~/.pub-cache`
-elsewhere).
+elsewhere). On NixOS, or with a `PUB_CACHE` inside the checkout, `make build-linux` also puts
+the flake's `PROTOC` into `.cargo/config.toml` in the checkout and leaves your other settings
+there alone.
 
-Measured under these conditions, two clean builds from fresh clones each:
+Measured under these conditions at commit `6e7e57b1a`, two clean builds from fresh clones each:
 
 | App | Mode | The two builds ran on | Identical files |
 |---|---|---|---|
@@ -76,6 +83,10 @@ On iOS the differing files are among the main executable, `mwebd` and `Assets.ca
 inspected case only its timestamp). The 19 Windows files differ in 4 to 30 bytes each; in the two
 that were inspected these are linker timestamps.
 
+A later change replaced the `libsecp256k1` in the Linux bundle. After it, the comparison between
+two Ubuntu 24.04 runners was repeated: in both modes all 240 regular files were identical (the
+four links in the bundle were not compared separately).
+
 For comparison, on NixOS (Linux, prebuilts) another home directory alone changed 3 files,
 another checkout path alone changed 17.
 
@@ -86,7 +97,7 @@ another checkout path alone changed 17.
 | `bootstrap-nix` | installs Nix (macOS or Linux) with the official installer and enables `nix-command` and `flakes`. It asks before it runs the downloaded script; `NIX_INSTALL_YES=1` skips the question |
 | `bootstrap-macos` | `bootstrap-nix`, then `bootstrap-xcode` |
 | `bootstrap-xcode` | keeps a selected full Xcode. Otherwise it selects an installed one, accepts its licence and runs the first-launch setup (`sudo`) |
-| `bootstrap-xcode-download` | opt-in: downloads Xcode from archive.org, checks SHA-1 and Apple's signature before extracting. Needs 20 GB free, refuses to run in CI. `ARGS=-y` skips the question **and** selects the new Xcode, accepts its licence and runs the first-launch setup |
+| `bootstrap-xcode-download` | opt-in: downloads the Xcode pinned in `flake.nix` from archive.org and checks its SHA-1; only Apple's `xip` extracts it. Before installing, and before it runs or selects an Xcode that is already there, `codesign` must confirm Apple's unmodified Xcode of the pinned build. Needs 20 GB free, refuses to run in CI. `ARGS=-y` skips the question **and** selects that Xcode, accepts its licence and runs the first-launch setup |
 | `check-reqs`, `check-reqs-macos`, `check-sdk-macos`, `diagnose-env-macos` | check the shell, tools, Rust toolchains, Xcode and SDK; print the environment |
 
 `PREBUILTS=0` (the default) needs Xcode 27.0 in `/Applications`, next to the one you use if
@@ -97,7 +108,8 @@ that is another version. It need not be selected.
 `make build-linux` supports x86_64 only. On ARM Linux the app cannot run: its database (Isar)
 and the published Monero, Wownero and Salvium libraries have no `linux_arm64` build.
 
-The flake supplies the build dependencies. In a bare Ubuntu 24.04 container, the packages
+The flake supplies the build dependencies. The libsecp256k1 in the bundle is the one that
+`coinlib_flutter` builds from its own pinned commit. In a bare Ubuntu 24.04 container, the packages
 `make git curl xz-utils ca-certificates sudo` were enough for `bootstrap-nix` and a build with
 `PREBUILTS=1`.
 
@@ -136,16 +148,13 @@ include.
 **Antivirus.** Microsoft Defender blocked the published Monero wallet DLL (package
 `cs_monero_flutter_libs_windows`, `Trojan:Win32/Pomal!rfn`) on a Windows 11 build machine;
 on one run also the Wownero DLL (`Trojan:Win32/Wacatac.A!ml`). The build then fails with
-`MSB3073` in `INSTALL.vcxproj`, and the output does not mention the antivirus. Look at the
-protection history in Windows Security.
+`MSB3073` in `INSTALL.vcxproj`, and the output does not mention the antivirus; the protection
+history in Windows Security does.
 
-- This page does not claim that the detection is wrong. Allowing the files is your own
-  decision. If you do, exclude only a dedicated pub cache (`PUB_CACHE`) and the checkout, on a
-  build machine, and remove the exclusions afterwards. Keep Defender on.
-- Do not put DLLs from another source in their place: `pub` checks a package archive against
-  `pubspec.lock` when it downloads it, not files copied into the cache later.
-- `pub get` does not restore a quarantined file. Delete that package folder from the pub cache
-  and build again.
+It is not established whether these are false positives: the publisher of the binaries has not
+confirmed them. Until then, do not add antivirus exclusions for this build, and do not put DLLs
+from another source in their place (`pub` checks a package archive against `pubspec.lock` when it downloads it, not
+files copied into the cache later).
 
 ## Android
 
@@ -172,8 +181,8 @@ Two things differ from a normal Flutter setup:
 
 - The flake's Flutter SDK is in the read-only `/nix/store`, and Gradle 9 rejects a project
   directory it cannot write to. `android/settings.gradle` therefore builds such Flutter
-  plugins (`integration_test`) from a copy in `build/readonly-plugins`. With a writable SDK it
-  changes nothing.
+  plugins (`integration_test`) from a copy in `.dart_tool/readonly-plugins`. With a writable
+  SDK it changes nothing.
 - Google's SDK programs are built for generic Linux and do not start on plain NixOS. There
   (`/etc/NIXOS` exists) `make build-android` runs `flutter build apk` inside the flake's FHS
   environment `android-fhs`, without a Gradle daemon. `ANDROID_FHS=0` turns this off. Gradle
@@ -186,7 +195,7 @@ Two things differ from a normal Flutter setup:
 | `build-macos`, `build-ios`, `build-linux` | configure the app (`build_app.sh`), fetch packages, `flutter build` (iOS without code signing). Linux also prepares the release bundle |
 | `build-windows`, `build-android` | see [Windows](#windows) and [Android](#android) |
 | `bootstrap`, `toolchain` | enter the Nix shell; show whether it is active, the pinned versions and tool paths |
-| `clean` | `flutter clean`, Pods, `build/` and native build folders in the Linux pub cache |
+| `clean` | `flutter clean`, Pods, `build/` and native build folders in the Linux pub cache. The running Nix shell keeps working |
 | `clean-app`, `clean-native` | remove build output but keep the native libraries; remove only the native libraries |
 | `sccache-setup`, `cache-stats` | opt-in sccache for the native builds; its statistics |
 
@@ -201,15 +210,16 @@ Two things differ from a normal Flutter setup:
 | `PREBUILTS` | `0` on Apple Silicon and Linux in a Nix shell, else `1` | `0` builds the four dnix packages from source; `1` uses the verified prebuilts (`-d`) |
 | `ANDROID_PREBUILTS` | `PREBUILTS` on x86_64 Linux in a Nix shell, else `1` | dnix mode for Android |
 | `ANDROID_FHS` | `1` on NixOS, else `0` | `1` builds the APKs inside the flake's FHS environment |
-| `SYSTEM_DEPS` | `0` | Linux: `1` uses the system's libsecret and JsonCPP |
 | `CONFIRM` | `0` | `1` answers the wallet-data warning of `build_app.sh` |
 | `FLUTTER` | from `PATH` | another Flutter binary |
 
 ## Caches and benchmarks
 
 Flutter runs the native builds with a filtered environment, so `RUSTC_WRAPPER` does not reach
-them. `make sccache-setup` therefore writes `~/.cargo/config.toml` with
-`rustc-wrapper = "sccache"` if that file does not exist; remove the file to turn it off. The
+them. `make sccache-setup` therefore writes `~/.cargo/config.toml`, if that file does not
+exist, with a `rustc-wrapper` line that points to `~/.cargo/stack-sccache/sccache`. That small
+script uses sccache when it is on `PATH` and otherwise runs the compiler directly, so cargo
+keeps working outside the Nix shell. Remove the config file to turn it off. The
 `bm/` scripts measure what each cache is worth: see [bm/README.md](../../bm/README.md).
 
 If every native library is rebuilt on each run, the environment changed between runs (`PATH`

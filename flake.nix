@@ -85,7 +85,9 @@
         devShells.default = pkgs.mkShell {
           buildInputs = commonPackages ++ linuxPackages ++ macPackages;
 
-          # Read by the Makefile (`make check-reqs`, `make toolchain`).
+          # Read by the Makefile (`make check-reqs`, `make toolchain`). STACK_DEV_SHELL tells it
+          # that this is this flake's shell and not some other Nix shell.
+          STACK_DEV_SHELL = "1";
           STACK_RUST_VERSION = rustVersion;
           STACK_DNSSEC_RUST_VERSION = dnssecRustVersion;
           STACK_XCODE_VERSION = xcodeVersion;
@@ -97,7 +99,7 @@
             echo "==================================================="
 
             # Resolve the repository root, not the directory the shell was
-            # entered from; .nix-bin and the rustup override are per checkout.
+            # entered from; .nix-shell and the rustup override are per checkout.
             APP_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
             if [ ! -f "$APP_ROOT/flake.nix" ]; then
               APP_ROOT="$PWD"
@@ -215,17 +217,15 @@
               fi
               export PROTOC="${pkgs.protobuf}/bin/protoc"
 
-              # Stable, per-checkout wrapper directory instead of a fresh
-              # mktemp dir on every entry. A random temp path is lost on the
-              # next clean and forces the hooks to rebuild native libs; a
-              # stable path under .dart_tool is recreated (never deleted) on
-              # every shell entry, so a second `nix develop` reuses the same
-              # wrappers and the native build cache stays valid.
-              NIX_BIN="$APP_ROOT/.dart_tool/nix-bin"
+              # Stable, per-checkout directories instead of a fresh mktemp dir on every entry: a
+              # random path forces the hooks to rebuild the native libraries. They belong to the
+              # running shell, so they must not be inside .dart_tool or build/: `flutter clean`
+              # deletes those, and the compiler then fails ("unable to make temporary file").
+              NIX_BIN="$APP_ROOT/.nix-shell/bin"
               mkdir -p "$NIX_BIN"
               # Stable TMPDIR for the wrappers; keeps extracted build scratch
               # under the checkout so it is not orphaned in /tmp.
-              export TMPDIR="$APP_ROOT/.dart_tool/tmp"
+              export TMPDIR="$APP_ROOT/.nix-shell/tmp"
               mkdir -p "$TMPDIR"
 
               # Symlinks for the system compilers. Recreated every entry; the
@@ -240,8 +240,11 @@
               # need to be made writable. Never touch the Nix store path.
               rm -f "$NIX_BIN/lipo" "$NIX_BIN/xcrun"
 
-              cat > "$NIX_BIN/lipo" <<'LIPO_EOF'
-#!/bin/bash
+              # The checkout path is written into the wrapper: APP_ROOT is not exported, and with
+              # it empty the pattern below would match every path, the Flutter SDK included.
+              {
+                printf '#!/bin/bash\nAPP_ROOT=%q\n' "$APP_ROOT"
+                cat <<'LIPO_EOF'
 for arg in "$@"; do
     if [[ "$arg" == *"FlutterMacOS.framework"* ]]; then
         framework="''${arg%%FlutterMacOS.framework*}FlutterMacOS.framework"
@@ -253,6 +256,7 @@ for arg in "$@"; do
 done
 exec /usr/bin/lipo "$@"
 LIPO_EOF
+              } > "$NIX_BIN/lipo"
               chmod +x "$NIX_BIN/lipo"
 
               # xcrun wrapper: `xcrun -f lipo` must resolve to the wrapper above.

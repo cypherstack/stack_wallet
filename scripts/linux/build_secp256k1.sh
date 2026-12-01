@@ -24,23 +24,31 @@ if [ -z "$SECP_SO" ]; then
     exit 1
 fi
 
-# Legacy location used by parts of the build pipeline.
+# Legacy location used by parts of the build pipeline (not what the app bundle ships).
 mkdir -p ../../../../../build
 cp "$SECP_SO" ../../../../../build/libsecp256k1.so
 
-# The coinlib CMake install step expects the library inside Flutter's build
-# tree (build/linux/<arch>/release/secp256k1/lib). On a clean checkout nothing
-# else puts it there, and the install step fails with "file INSTALL cannot
-# find .../secp256k1/lib/libsecp256k1.so". Provide it, but never overwrite a
-# library that is already there: a rebuild must keep shipping the same one.
+# The app ships the secp256k1 that coinlib_flutter builds itself, from the commit pinned in its
+# CMakeLists.txt. coinlib expects that library in <build>/secp256k1/lib, but CMake from the Nix
+# shell installs into lib64 instead (seen on Ubuntu 24.04; lib64 is also CMake's default on
+# distributions that are not Debian based, such as Fedora), and the build then fails with
+# "file INSTALL cannot find .../secp256k1/lib/libsecp256k1.so". So lib points to lib64; where
+# CMake installs into lib, the files simply arrive through that link.
+# Never put the library built above into this place: it is another version.
 # Match Flutter's architecture directory name (x64, arm64).
 case "$(uname -m)" in
     x86_64|x64) FLUTTER_ARCH=x64 ;;
     aarch64|arm64) FLUTTER_ARCH=arm64 ;;
     *) FLUTTER_ARCH="$(uname -m)" ;;
 esac
-COINLIB_SECP_DIR="../../../../../build/linux/${FLUTTER_ARCH}/release/secp256k1/lib"
-mkdir -p "$COINLIB_SECP_DIR"
-if [ ! -e "$COINLIB_SECP_DIR/libsecp256k1.so" ]; then
-    cp "$SECP_SO" "$COINLIB_SECP_DIR/libsecp256k1.so"
-fi
+for mode in debug profile release; do
+    prefix="../../../../../build/linux/${FLUTTER_ARCH}/${mode}/secp256k1"
+    # Earlier versions of this script put their own copy into a real lib directory.
+    if [ -d "$prefix/lib" ] && [ ! -L "$prefix/lib" ] && [ -d "$prefix/lib64" ]; then
+        rm -rf "$prefix/lib"
+    fi
+    if [ ! -e "$prefix/lib" ] && [ ! -L "$prefix/lib" ]; then
+        mkdir -p "$prefix/lib64"
+        ln -s lib64 "$prefix/lib"
+    fi
+done

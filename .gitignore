@@ -123,6 +123,7 @@ lib/wl_gen/generated/
 
 # Nix / direnv and local build state for `make`
 .direnv/
+/.nix-shell/
 /.cargo/config.toml
 /scripts/linux/pc/
 
