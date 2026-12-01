@@ -48,18 +48,28 @@ esac
 case " $flags " in *" CONFIRM="*) ;; *) extra="$extra CONFIRM=1" ;; esac
 
 # --- sccache on/off. Flutter 3.47.x hooks only see sccache through the rustc-wrapper
-# line in the cargo config, so "off" removes that line for this run and a trap puts the
-# file back, also when the build crashes.
+# line in the cargo config, so "off" runs with a copy that lacks that line. Your own file, or the
+# symlink in its place, is moved aside untouched and moved back by a trap, also when the build
+# crashes.
 cargo_cfg="$HOME/.cargo/config.toml"   # the hooks do not see CARGO_HOME
+backup="$cargo_cfg.bench.bak"
+moved=0
 has_wrapper() { [ -f "$cargo_cfg" ] && grep -q 'rustc-wrapper' "$cargo_cfg"; }
-backup=""
-restore() { [ -n "$backup" ] && [ -f "$backup" ] && mv "$backup" "$cargo_cfg" && echo "[bench] cargo config restored"; return 0; }
+restore() {
+  [ "$moved" = 1 ] || return 0
+  rm -f "$cargo_cfg" && mv "$backup" "$cargo_cfg" && moved=0 && echo "[bench] cargo config restored"
+}
 trap restore EXIT
+if [ -e "$backup" ] || [ -L "$backup" ]; then
+  echo "[bench] $backup is left over from an interrupted run: it is your cargo config. Move it back first." >&2
+  exit 1
+fi
 if [ "$sccache" = off ] && has_wrapper; then
-  backup="$cargo_cfg.bench.bak"
-  cp -p "$cargo_cfg" "$backup"
-  grep -v 'rustc-wrapper' "$backup" > "$cargo_cfg"
-  echo "[bench] sccache disabled via $cargo_cfg (backup: $backup)"
+  mv "$cargo_cfg" "$backup"
+  moved=1
+  # grep exits 1 when the wrapper line is the only line: the copy is then empty, which is fine.
+  grep -v 'rustc-wrapper' "$backup" > "$cargo_cfg" || [ $? -eq 1 ]
+  echo "[bench] sccache disabled for this run (your config is at $backup meanwhile)"
 elif [ "$sccache" = on ] && ! has_wrapper; then
   echo "[bench] --sccache on, but $cargo_cfg has no rustc-wrapper; run: make sccache-setup" >&2
   exit 1

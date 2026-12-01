@@ -21,7 +21,8 @@ A row records clean mode, sccache, make flags, seconds, success (a failed build 
 too), disk growth and sccache hits and misses.
 
 - Flutter 3.47.x build hooks see sccache only through `~/.cargo/config.toml`, which
-  `make sccache-setup` writes. `--sccache off` removes that line for one run and restores it.
+  `make sccache-setup` writes. For one run, `--sccache off` moves your config (or its symlink)
+  aside, builds with a copy without that line, and moves it back.
   `RUSTC_WRAPPER`, `RUSTFLAGS` and `CARGO_HOME` do not reach the hooks.
 - `make clean-app` keeps the native libraries; `make clean-native` removes only them.
 - `CARGO_TARGET_DIR` has no effect: `native_toolchain_rust` passes `--target-dir`.

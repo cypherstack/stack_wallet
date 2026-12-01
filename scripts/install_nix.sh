@@ -44,6 +44,13 @@ if command -v nix >/dev/null 2>&1; then
   echo "Nix already installed: $(command -v nix) ($(nix --version 2>/dev/null || echo 'version unknown'))"
   exit 0
 fi
+for candidate in /nix/var/nix/profiles/default/bin/nix "$HOME/.nix-profile/bin/nix"; do
+  if [[ -x "$candidate" ]]; then
+    echo "Nix is already installed: $candidate. This terminal does not have it on PATH yet:"
+    echo "open a new terminal, or run 'make bootstrap', which finds it."
+    exit 0
+  fi
+done
 
 INSTALLER="${NIX_INSTALLER:-https://nixos.org/nix/install}"
 
@@ -83,7 +90,7 @@ fi
 # via .zshrc/.profile. Non-interactive shells (and `make` invoked from an IDE)
 # won't have it on PATH until re-sourced or re-logged-in.
 if ! command -v nix >/dev/null 2>&1; then
-  echo "[WARN] Nix installed but not on PATH in this shell. Open a new terminal, or run:"
+  echo "[WARN] Nix installed but not on PATH in this shell. Open a new terminal, run 'make bootstrap' (it finds nix), or load it:"
   echo "  . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh   (single-user: . ~/.nix-profile/etc/profile.d/nix.sh)"
 fi
 

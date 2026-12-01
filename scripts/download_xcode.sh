@@ -6,27 +6,30 @@
 # login or the `xcodes` CLI. Opt-in only: `make bootstrap-xcode-download`.
 #
 # Integrity: the .xip is checked against the SHA-1 that archive.org lists for
-# the item (detects corruption/tampering of the download), then Apple's
-# signature on the .xip is verified with `pkgutil --check-signature`
-# (authenticity). Both must pass.
+# the item, and `pkgutil --check-signature` must accept it. Only Apple's
+# /usr/bin/xip extracts it. Authenticity: before anything is installed, and
+# before an Xcode that is already there is run or selected, `codesign` must
+# confirm that the app is Apple's Xcode, unmodified, and its version.plist must
+# show the pinned build.
 #
 # Notes:
 #   - Redistribution of Xcode by third parties may violate Apple's license
 #     terms and the item can be taken down at any time. Prefer the Mac App
 #     Store or developer.apple.com when you can. Not for CI.
-#   - dnix source builds of the Apple libraries need Xcode 27.0. `make
-#     bootstrap-xcode-download` passes the version pinned in flake.nix.
+#   - dnix source builds of the Apple libraries need the Xcode version pinned
+#     in flake.nix. That is the default here.
 #
 # Usage:
 #   ./scripts/download_xcode.sh [-v <version>] [-d <app_path>] [-c <cache_dir>] [-y] [-n]
 #
 # Options:
-#   -v <version>   Xcode version (default: 27.1; supported: 27.1, 27.0, 16.2, 16.0)
+#   -v <version>   Xcode version (default: xcodeVersion in flake.nix;
+#                  supported: 27.1, 27.0, 16.2, 16.0)
 #   -d <app_path>  Target .app path (default: /Applications/Xcode_<version>.app)
 #   -c <cache_dir> Cache directory for the .xip (default: ~/.cache/xcode)
 #   -n             Dry run: print what would happen, download nothing
-#   -y             Non-interactive: skip the confirmation prompt, accept the
-#                  Xcode license and run first-launch setup
+#   -y             Non-interactive: skip the confirmation prompt, select this
+#                  Xcode system-wide, accept its license and run first-launch setup
 #   -h             Show this help
 #
 # Works with the macOS system bash 3.2.
@@ -34,7 +37,8 @@
 
 set -euo pipefail
 
-XCODE_VERSION="27.1"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+XCODE_VERSION="$(sed -n 's/^ *xcodeVersion = "\([^"]*\)";.*/\1/p' "$SCRIPT_DIR/../flake.nix" 2>/dev/null || true)"
 TARGET_DIR=""
 CACHE_DIR="${XCODE_CACHE_DIR:-$HOME/.cache/xcode}"
 DRY_RUN=0
@@ -77,6 +81,11 @@ fi
 
 if [[ $DRY_RUN -eq 0 && ( "${CI:-}" == "true" || "${CI:-}" == "1" ) ]]; then
     echo "[ERROR] Refusing to download Xcode from archive.org in CI." >&2
+    exit 1
+fi
+
+if [[ -z "$XCODE_VERSION" ]]; then
+    echo "[ERROR] No Xcode version: flake.nix has no readable xcodeVersion. Pass -v <version>." >&2
     exit 1
 fi
 
@@ -133,11 +142,26 @@ finish_install() {
         echo "[SUCCESS] Xcode ${XCODE_VERSION} (${BUILD_NUM}) installed and selected."
         xcodebuild -version
     else
-        echo "[SUCCESS] Installed ${TARGET_DIR}. Finish with:"
+        local tool="${TARGET_DIR}/Contents/Developer/usr/bin/xcodebuild"
+        echo "[SUCCESS] ${TARGET_DIR} is Xcode ${XCODE_VERSION} (${BUILD_NUM}). Once, accept its license and set it up:"
+        echo "  sudo \"${tool}\" -license        # read and accept"
+        echo "  sudo \"${tool}\" -runFirstLaunch"
+        echo "It need not be selected: dnix source builds find it in /Applications. Only to build with it by default:"
         echo "  sudo xcode-select -s \"${TARGET_DIR}/Contents/Developer\""
-        echo "  sudo xcodebuild -license        # read and accept"
-        echo "  sudo xcodebuild -runFirstLaunch"
     fi
+}
+
+# Apple's own signature (developer.apple.com downloads) or the Mac App Store's. Neither the check
+# nor reading version.plist runs anything from the bundle.
+XCODE_REQUIREMENT='identifier "com.apple.dt.Xcode" and (anchor apple or (anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.9] exists))'
+
+app_build() {
+    /usr/bin/plutil -extract ProductBuildVersion raw -o - "$1/Contents/version.plist" 2>/dev/null
+}
+
+verify_apple_xcode() {
+    echo "Verifying that $1 is Apple's unmodified Xcode (this takes a moment)..."
+    /usr/bin/codesign --verify --strict -R="$XCODE_REQUIREMENT" "$1"
 }
 
 echo "================================================================="
@@ -150,10 +174,19 @@ echo " Expected SHA-1: ${EXPECTED_SHA1}"
 echo " Cache         : ${XIP_PATH}"
 echo "================================================================="
 
-# Already installed?
-if [[ -d "$TARGET_DIR" ]]; then
-    CURRENT_BUILD="$("$TARGET_DIR/Contents/Developer/usr/bin/xcodebuild" -version 2>/dev/null | awk '/Build version/ {print $3}' || true)"
+# Already installed? Nothing in an existing bundle is run or selected before it is verified.
+if [[ -e "$TARGET_DIR" ]]; then
+    if ! CURRENT_BUILD="$(app_build "$TARGET_DIR")" || [[ -z "$CURRENT_BUILD" ]]; then
+        echo "[ERROR] ${TARGET_DIR} exists but is not a complete Xcode (no readable Contents/version.plist)." >&2
+        echo "        Nothing was run or changed. Remove it yourself, or choose another path with -d." >&2
+        exit 1
+    fi
     if [[ "$CURRENT_BUILD" == "$BUILD_NUM" ]]; then
+        if ! verify_apple_xcode "$TARGET_DIR"; then
+            echo "[ERROR] ${TARGET_DIR} is not Apple's unmodified Xcode." >&2
+            echo "        Nothing was run or changed. Remove it yourself, or choose another path with -d." >&2
+            exit 1
+        fi
         echo "[OK] Xcode ${XCODE_VERSION} (${BUILD_NUM}) is already installed at ${TARGET_DIR}."
         if [[ $DRY_RUN -eq 1 ]]; then
             if [[ $ASSUME_YES -eq 1 ]]; then
@@ -168,21 +201,13 @@ if [[ -d "$TARGET_DIR" ]]; then
         finish_install
         exit 0
     fi
-    if [[ -z "$CURRENT_BUILD" ]]; then
-        # A freshly extracted or not-yet-licensed Xcode can fail -version.
-        # Do not re-download 2 GB because the build number is unreadable.
-        echo "[WARN] ${TARGET_DIR} exists but its build could not be read; leaving it in place."
-        [[ $DRY_RUN -eq 1 ]] && { echo "[DRY-RUN] Would finish setup on the existing Xcode."; exit 0; }
-        finish_install
-        exit 0
-    fi
     echo "[WARN] ${TARGET_DIR} exists with build '${CURRENT_BUILD}', expected '${BUILD_NUM}'. It will be replaced."
 fi
 
 if [[ $DRY_RUN -eq 1 ]]; then
     echo "[DRY-RUN] Would download : ${DOWNLOAD_URL}"
     echo "[DRY-RUN] Alternative    : ${TORRENT_URL}"
-    echo "[DRY-RUN] Would verify   : SHA-1 ${EXPECTED_SHA1}, then pkgutil --check-signature"
+    echo "[DRY-RUN] Would verify   : SHA-1 ${EXPECTED_SHA1}, pkgutil, then codesign on the extracted app"
     exit 0
 fi
 
@@ -260,23 +285,30 @@ echo "[OK] Apple signature valid."
 # Remove the quarantine flag from the archive so that it is not copied to the extracted files.
 xattr -d com.apple.quarantine "$XIP_PATH" 2>/dev/null || true
 
-# 4. Extract (signature is checked again by xip itself)
+# 4. Extract with Apple's xip, which checks the archive's signature itself. Tools such as unxip do not.
 EXTRACT_DIR="${CACHE_DIR}/extract_${BUILD_NUM}"
 rm -rf "$EXTRACT_DIR"
 mkdir -p "$EXTRACT_DIR"
 echo "Extracting (5-10 minutes)..."
 (
     cd "$EXTRACT_DIR"
-    if command -v unxip >/dev/null 2>&1; then
-        unxip "$XIP_PATH"
-    else
-        /usr/bin/xip --expand "$XIP_PATH"
-    fi
+    /usr/bin/xip --expand "$XIP_PATH"
 )
 if [[ ! -d "${EXTRACT_DIR}/Xcode.app" ]]; then
     echo "[ERROR] Extraction failed: Xcode.app not found." >&2
     exit 1
 fi
+
+EXTRACTED_BUILD="$(app_build "${EXTRACT_DIR}/Xcode.app" || true)"
+if [[ "$EXTRACTED_BUILD" != "$BUILD_NUM" ]]; then
+    echo "[ERROR] The archive holds build '${EXTRACTED_BUILD:-unknown}', expected '${BUILD_NUM}'. Not installing." >&2
+    exit 1
+fi
+if ! verify_apple_xcode "${EXTRACT_DIR}/Xcode.app"; then
+    echo "[ERROR] The extracted app is not Apple's unmodified Xcode. Not installing." >&2
+    exit 1
+fi
+echo "[OK] Apple's Xcode, build ${BUILD_NUM}."
 
 # 5. Install
 echo "Installing to ${TARGET_DIR}${SUDO:+ (sudo)}..."

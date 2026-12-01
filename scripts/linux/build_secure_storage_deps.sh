@@ -17,7 +17,13 @@ if ! [ -x "$(command -v git)" ]; then
   echo 'Error: git is not installed.' >&2
   exit 1
 fi
-git -C jsoncpp pull origin $JSONCPP_TAG || git clone https://github.com/open-source-parsers/jsoncpp.git jsoncpp
+# Clone only when the checkout is missing. A failed fetch (offline) is fine when the tag is there:
+# the checkout below fails if it is not.
+if [ -d jsoncpp/.git ]; then
+  git -C jsoncpp fetch origin tag "$JSONCPP_TAG" || echo "[WARN] jsoncpp: fetch failed; using the local checkout."
+else
+  git clone https://github.com/open-source-parsers/jsoncpp.git jsoncpp
+fi
 cd jsoncpp || exit 1
 git checkout "$JSONCPP_TAG" || exit 1
 mkdir -p build
@@ -32,7 +38,11 @@ cd "$LINUX_DIRECTORY" || exit 1
 #pip3 install --user meson markdown tomli --upgrade
 # pip3 install --user gi-docgen
 cd build || exit 1
-git -C libsecret pull origin $LIBSECRET_TAG || git clone https://git.cypherstack.com/Cypher_Stack/libsecret.git libsecret
+if [ -d libsecret/.git ]; then
+  git -C libsecret fetch origin tag "$LIBSECRET_TAG" || echo "[WARN] libsecret: fetch failed; using the local checkout."
+else
+  git clone https://git.cypherstack.com/Cypher_Stack/libsecret.git libsecret
+fi
 cd libsecret || exit 1
 git checkout "$LIBSECRET_TAG" || exit 1
 if ! [ -x "$(command -v meson)" ]; then

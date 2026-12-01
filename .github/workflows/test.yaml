@@ -171,7 +171,6 @@ jobs:
           }
           expect_fail 'requires the Nix dev shell' build-macos PLATFORM=Darwin UNAME_M=arm64 PREBUILTS=0
           expect_fail 'requires the Nix dev shell' build-linux PLATFORM=Linux PREBUILTS=0
-          expect_fail 'requires Apple Silicon' build-macos PLATFORM=Darwin UNAME_M=x86_64 IN_NIX_SHELL=1 PREBUILTS=0
           expect_fail 'build-windows uses verified' build-windows PLATFORM=MINGW64_NT-10.0 PREBUILTS=0
           expect_fail 'ANDROID_PREBUILTS=0 requires' build-android PLATFORM=Linux UNAME_M=x86_64 ANDROID_PREBUILTS=0
           # Without $ORIGIN on the Nix Flutter engine the Linux app cannot load its own libraries.
@@ -180,25 +179,40 @@ jobs:
           # The FHS environment is for NixOS only: it wraps the APK build when selected.
           make -n build-android VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Linux ANDROID_FHS=1 | grep -q 'stack-android-fhs.*build apk' || { echo 'ANDROID_FHS=1 must wrap the APK build' >&2; exit 1; }
           if make -n build-android VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Linux ANDROID_FHS=0 | grep -q 'android-fhs'; then echo 'ANDROID_FHS=0 must not use the FHS environment' >&2; exit 1; fi
-          # Every build needs Nix: without a Nix shell toolchain-check stops with an
-          # explanation, inside one (IN_NIX_SHELL) it passes, and Windows (Git Bash) is exempt.
+          # Every build needs Nix: without the flake's shell toolchain-check stops with an
+          # explanation, inside it (STACK_DEV_SHELL) it passes, and Windows (Git Bash) is exempt.
           for plat in Linux Darwin; do
             if out="$(make toolchain-check PLATFORM=$plat UNAME_M=arm64 2>&1)"; then echo "$plat without Nix must fail" >&2; exit 1; fi
-            echo "$out" | grep -q 'No Nix shell is active' || { echo "wrong reason on $plat: $out" >&2; exit 1; }
-            make toolchain-check PLATFORM=$plat UNAME_M=arm64 IN_NIX_SHELL=1 >/dev/null
+            echo "$out" | grep -q 'Nix shell is not active' || { echo "wrong reason on $plat: $out" >&2; exit 1; }
+            make toolchain-check PLATFORM=$plat UNAME_M=arm64 STACK_DEV_SHELL=1 >/dev/null
           done
           make toolchain-check PLATFORM=MINGW64_NT-10.0 >/dev/null
           # build-linux is x86_64 only (run for real: the refusal is a recipe).
           if out="$(make check-linux PLATFORM=Linux UNAME_M=aarch64 2>&1)"; then echo 'ARM Linux must be refused' >&2; exit 1; fi
           echo "$out" | grep -q 'supports x86_64 only' || { echo "wrong reason on ARM: $out" >&2; exit 1; }
           make check-linux PLATFORM=Linux UNAME_M=x86_64 >/dev/null
-          if out="$(make toolchain-check PLATFORM=Darwin UNAME_M=x86_64 IN_NIX_SHELL=1 2>&1)"; then echo 'Intel macOS has no Nix shell' >&2; exit 1; fi
+          if out="$(make toolchain-check PLATFORM=Darwin UNAME_M=x86_64 STACK_DEV_SHELL=1 2>&1)"; then echo 'Intel macOS has no Nix shell' >&2; exit 1; fi
           # Mode selection: source only inside a Nix shell on a supported host.
-          build_line() { make -n "$@" VERSION=0.0.0 BUILD_NUM=1 | grep -E '\./build_app\.sh -' | head -n 1; }
-          build_line build-linux PLATFORM=Linux UNAME_M=x86_64 IN_NIX_SHELL=1 | grep -qE ' -d( |$)' && { echo 'Nix shell on Linux must default to source' >&2; exit 1; }
-          build_line build-linux PLATFORM=Linux UNAME_M=x86_64 | grep -qE ' -d( |$)' || { echo 'outside the Nix shell the default must be prebuilts' >&2; exit 1; }
-          build_line build-macos PLATFORM=Darwin UNAME_M=x86_64 IN_NIX_SHELL=1 | grep -qE ' -d( |$)' || { echo 'Intel macOS must use prebuilts' >&2; exit 1; }
-          true
+          # The line has to exist: a failing make would otherwise count as "no -d".
+          build_line() {
+            out="$(make -n "$@" VERSION=0.0.0 BUILD_NUM=1)" || { echo "make -n $* failed" >&2; return 1; }
+            printf '%s\n' "$out" | grep -E '\./build_app\.sh -' | head -n 1 | grep . || { echo "no build_app.sh line: make -n $*" >&2; return 1; }
+          }
+          line="$(build_line build-linux PLATFORM=Linux UNAME_M=x86_64 STACK_DEV_SHELL=1)"
+          if echo "$line" | grep -qE ' -d( |$)'; then echo 'the Nix shell on Linux must default to source' >&2; exit 1; fi
+          line="$(build_line build-linux PLATFORM=Linux UNAME_M=x86_64 STACK_DEV_SHELL=)"
+          echo "$line" | grep -qE ' -d( |$)' || { echo 'outside the Nix shell the default must be prebuilts' >&2; exit 1; }
+          # A mode that cannot work here must not break the targets that do not use it.
+          make help PREBUILTS=0 ANDROID_PREBUILTS=0 STACK_DEV_SHELL= >/dev/null
+          make -n clean PREBUILTS=0 STACK_DEV_SHELL= >/dev/null
+          # Only this flake's shell counts, and bootstrap does not take another one for it.
+          if out="$(make toolchain-check PLATFORM=Linux STACK_DEV_SHELL= IN_NIX_SHELL=impure NIX_STORE=/nix/store 2>&1)"; then echo 'another Nix shell must not count' >&2; exit 1; fi
+          # The Xcode pin is known without the shell.
+          pin="$(sed -n 's/^ *xcodeVersion = "\([^"]*\)";.*/\1/p' flake.nix)"
+          [ -n "$pin" ]
+          make -n bootstrap-xcode-download PLATFORM=Darwin STACK_XCODE_VERSION= | grep -qF -- "-v $pin"
+          if out="$(make -n build-android VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Darwin ANDROID_FHS=1 2>&1)"; then echo 'ANDROID_FHS=1 on macOS must be refused' >&2; exit 1; fi
+          echo "$out" | grep -q 'ANDROID_FHS=1 needs Linux' || { echo "wrong reason: $out" >&2; exit 1; }
       # `make -n` never executes recipes, so a shell parse error in the
       # require-version recipe is invisible to the dry-runs above. Run it for real.
       # This is a bash step, not a Makefile recipe: use single `$`.
