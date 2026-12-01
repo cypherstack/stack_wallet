@@ -1,8 +1,11 @@
 //ON
+import 'dart:async';
+
 import 'package:flutter_libmwc/lib.dart' as mimblewimblecoin;
 import 'package:flutter_libmwc/models/transaction.dart'
     as mimblewimblecoin_models;
 
+import '../../utilities/logger.dart';
 //END_ON
 import '../interfaces/libmwc_interface.dart';
 
@@ -261,26 +264,45 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required String wallet,
     required String mwcmqsConfig,
   }) {
-    return mimblewimblecoin.Libmwc.startMwcMqsListener(
-      wallet: wallet,
-      mwcmqsConfig: mwcmqsConfig,
+    // The plugin's start is asynchronous and throws when the listener cannot
+    // start. Callers treat this as fire and forget, so log the failure.
+    unawaited(
+      mimblewimblecoin.Libmwc.startMwcMqsListener(
+        wallet: wallet,
+        mwcmqsConfig: mwcmqsConfig,
+      ).then<void>(
+        (_) {},
+        onError: (Object e, StackTrace s) =>
+            Logging.instance.e('Failed to start MWCMQS listener: $e\n$s'),
+      ),
     );
   }
 
   @override
   void stopMwcMqsListener() {
-    return mimblewimblecoin.Libmwc.stopMwcMqsListener();
+    // The plugin stops only the listener of the wallet passed to it; this
+    // interface stops whichever listener is running.
+    final owner = mimblewimblecoin.ListenerManager.wallet;
+    if (owner == null) return;
+    unawaited(
+      mimblewimblecoin.Libmwc.stopMwcMqsListener(wallet: owner).then<void>(
+        (_) {},
+        onError: (Object e, StackTrace s) =>
+            Logging.instance.e('Failed to stop MWCMQS listener: $e\n$s'),
+      ),
+    );
   }
 
   @override
   Future<({String commitId, String slateId})> txFinalize({
     required String wallet,
     required String slateJson,
-  }) {
-    return mimblewimblecoin.Libmwc.txFinalize(
+  }) async {
+    final result = await mimblewimblecoin.Libmwc.txFinalize(
       wallet: wallet,
       slateJson: slateJson,
     );
+    return (commitId: result.commitId, slateId: result.slateId);
   }
 
   @override
