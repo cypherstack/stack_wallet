@@ -63,6 +63,7 @@ class _Bip39MigrationViewState extends ConsumerState<Bip39MigrationView> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StackDialog(
+        width: Util.isDesktop ? 580 : null,
         title: standard ? "Add standard wallet" : "Add old Stack wallet",
         message:
             "Stack Wallet adds a wallet with the same recovery phrase and "
@@ -74,7 +75,14 @@ class _Bip39MigrationViewState extends ConsumerState<Bip39MigrationView> {
               .extension<StackColors>()!
               .getSecondaryEnabledButtonStyle(context),
           onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: Text("Cancel", style: STextStyles.button(dialogContext)),
+          child: Text(
+            "Cancel",
+            style: STextStyles.button(dialogContext).copyWith(
+              color: Theme.of(dialogContext)
+                  .extension<StackColors>()!
+                  .accentColorDark,
+            ),
+          ),
         ),
         rightButton: TextButton(
           key: const Key("bip39MigrationAddConfirm"),
@@ -118,6 +126,7 @@ class _Bip39MigrationViewState extends ConsumerState<Bip39MigrationView> {
       await showDialog<void>(
         context: context,
         builder: (_) => StackOkDialog(
+          maxWidth: Util.isDesktop ? 580 : null,
           title: "Could not add the wallet",
           message: error.toString(),
         ),
@@ -190,6 +199,7 @@ class _Bip39MigrationViewState extends ConsumerState<Bip39MigrationView> {
         await showDialog<void>(
           context: context,
           builder: (_) => StackOkDialog(
+            maxWidth: Util.isDesktop ? 580 : null,
             title: "Could not prepare the transaction",
             message:
                 "$e\n\nMake sure both wallets have finished syncing and try "
