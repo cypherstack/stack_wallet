@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:grin_native/grin_native.dart';
 import 'package:isar_community/isar.dart';
+import 'package:stackwallet/models/slatepack_models.dart';
 import 'package:stackwallet/exceptions/wallet/insufficient_balance_exception.dart';
 import 'package:stackwallet/exceptions/wallet/node_tor_mismatch_config_exception.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
@@ -25,6 +25,10 @@ Future<String> captureLogs(Future<void> Function() body) async {
   );
   return out.toString();
 }
+
+/// A Slatepack as the import flow hands it to the wallet after inspection.
+SlateInspection _imported(String armored, SlateState state) =>
+    SlateInspection(state: state, slateId: 'slate', slateJson: armored);
 
 void main() {
   useGrinCoinConfig();
@@ -184,9 +188,9 @@ void main() {
         );
 
         final s1 = await h.wallet.receiveSlatepack(
-          'BEGINSLATEPACK. incoming ENDSLATEPACK.',
+          _imported('BEGINSLATEPACK. incoming ENDSLATEPACK.', SlateState.s1),
         );
-        expect(s1.state, GrinSlateState.s2);
+        expect(s1.state, SlateState.s2);
 
         expect(password, isNotEmpty);
         shown.add(password);

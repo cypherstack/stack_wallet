@@ -296,6 +296,22 @@ void main() {
     expect(h.wallet.info.grinData!.logEpoch, matches(RegExp(r'^[0-9a-f]{8}$')));
   });
 
+  test(
+    'a slate record and a scan checkpoint written together both land',
+    () async {
+      await h.wallet.init();
+      await Future.wait([
+        h.wallet.debugSetPendingScanFrom(1234),
+        h.wallet.updateSlatepackTransactionMetadata({
+          'slate-a': {'broadcastPosted': false},
+        }),
+      ]);
+      final stored = h.wallet.info.grinData!;
+      expect(stored.pendingScanFrom, 1234);
+      expect(stored.slatepackTransactions, contains('slate-a'));
+    },
+  );
+
   test('a rescan that cannot open the wallet is still owed', () async {
     final r = await GrinHarness.create(restoreHeight: 1000);
     addTearDown(r.dispose);

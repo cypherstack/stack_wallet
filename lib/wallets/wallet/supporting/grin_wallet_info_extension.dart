@@ -33,6 +33,7 @@ class GrinWalletData {
   const GrinWalletData({
     required this.creationHeight,
     this.pendingScanFrom,
+    this.slatepackTransactions = const {},
     this.logEpoch,
   });
 
@@ -41,6 +42,10 @@ class GrinWalletData {
 
   /// Where an unfinished scan resumes, or null when none is pending.
   final int? pendingScanFrom;
+
+  /// Small Stack-owned records that must be available before native history
+  /// is copied into Isar (ownership, cancellation and broadcast status).
+  final Map<String, dynamic> slatepackTransactions;
 
   /// A random tag of the native wallet, new each time it is created. The
   /// txids of log entries without a slate include it, because a new wallet
@@ -51,24 +56,38 @@ class GrinWalletData {
   Map<String, dynamic> toMap() => {
     "creationHeight": creationHeight,
     "pendingScanFrom": pendingScanFrom,
+    "slatepackTransactions": slatepackTransactions,
     "logEpoch": logEpoch,
   };
 
   factory GrinWalletData.fromMap(Map<String, dynamic> map) => GrinWalletData(
     creationHeight: map["creationHeight"] as int,
     pendingScanFrom: map["pendingScanFrom"] as int?,
+    slatepackTransactions: Map<String, dynamic>.from(
+      map["slatepackTransactions"] as Map? ?? const {},
+    ),
     logEpoch: map["logEpoch"] as String?,
   );
 
   GrinWalletData withPendingScanFrom(int? height) => GrinWalletData(
     creationHeight: creationHeight,
     pendingScanFrom: height,
+    slatepackTransactions: slatepackTransactions,
     logEpoch: logEpoch,
   );
+
+  GrinWalletData withSlatepackTransactions(Map<String, dynamic> metadata) =>
+      GrinWalletData(
+        creationHeight: creationHeight,
+        pendingScanFrom: pendingScanFrom,
+        slatepackTransactions: metadata,
+        logEpoch: logEpoch,
+      );
 
   GrinWalletData withLogEpoch(String epoch) => GrinWalletData(
     creationHeight: creationHeight,
     pendingScanFrom: pendingScanFrom,
+    slatepackTransactions: slatepackTransactions,
     logEpoch: epoch,
   );
 
@@ -76,5 +95,6 @@ class GrinWalletData {
   String toString() =>
       "GrinWalletData(creationHeight: $creationHeight, "
       "pendingScanFrom: $pendingScanFrom, "
+      "slatepackTransactions: ${slatepackTransactions.length}, "
       "logEpoch: $logEpoch)";
 }
