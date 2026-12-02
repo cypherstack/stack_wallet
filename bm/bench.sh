@@ -41,7 +41,8 @@ case " $flags " in *" VERSION="*) ;; *) extra="$extra VERSION=0.0.0" ;; esac
 case " $flags " in
   *" BUILD_NUM="*) ;;
   *)
-    tag_num="$(git tag -l 'build_*' --sort=-v:refname 2>/dev/null | sed -n 's/^build_\([0-9][0-9]*\)$/\1/p' | head -n1)"
+    # Like the Makefile: only the tags behind this commit count. Outside a git repository there are none.
+    tag_num="$(git tag --merged HEAD -l 'build_*' --sort=-v:refname 2>/dev/null | sed -n 's/^build_\([0-9][0-9]*\)$/\1/p' | head -n1 || true)"
     extra="$extra BUILD_NUM=${tag_num:-1}"
     ;;
 esac
@@ -68,6 +69,8 @@ if [ "$sccache" = off ] && has_wrapper; then
   mv "$cargo_cfg" "$backup"
   moved=1
   # grep exits 1 when the wrapper line is the only line: the copy is then empty, which is fine.
+  # cp -p first: the copy then has the owner and permissions of your file, not the umask's.
+  cp -p "$backup" "$cargo_cfg"
   grep -v 'rustc-wrapper' "$backup" > "$cargo_cfg" || [ $? -eq 1 ]
   echo "[bench] sccache disabled for this run (your config is at $backup meanwhile)"
 elif [ "$sccache" = on ] && ! has_wrapper; then

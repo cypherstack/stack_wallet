@@ -24,7 +24,8 @@ if [ -z "$SECP_SO" ]; then
     exit 1
 fi
 
-# Legacy location used by parts of the build pipeline (not what the app bundle ships).
+# Not what the app bundle ships: only build/libsecp256k1.so, which the Linux tests and
+# docs/building/linux.md use.
 mkdir -p ../../../../../build
 cp "$SECP_SO" ../../../../../build/libsecp256k1.so
 
