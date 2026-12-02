@@ -44,9 +44,13 @@ case "$(uname -m)" in
 esac
 for mode in debug profile release; do
     prefix="../../../../../build/linux/${FLUTTER_ARCH}/${mode}/secp256k1"
-    # Earlier versions of this script put their own copy into a real lib directory.
-    if [ -d "$prefix/lib" ] && [ ! -L "$prefix/lib" ] && [ -d "$prefix/lib64" ]; then
-        rm -rf "$prefix/lib"
+    # Earlier versions of this script put their own copy into a real lib directory. It is that
+    # copy, and not coinlib's own install, when lib64 exists next to it or when it has neither
+    # the pkgconfig nor the cmake files that an install of secp256k1 brings.
+    if [ -d "$prefix/lib" ] && [ ! -L "$prefix/lib" ]; then
+        if [ -d "$prefix/lib64" ] || { [ ! -d "$prefix/lib/pkgconfig" ] && [ ! -d "$prefix/lib/cmake" ]; }; then
+            rm -rf "$prefix/lib"
+        fi
     fi
     if [ ! -e "$prefix/lib" ] && [ ! -L "$prefix/lib" ]; then
         mkdir -p "$prefix/lib64"

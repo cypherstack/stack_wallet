@@ -74,7 +74,7 @@ fi
 conf="$(mktemp "${TMPDIR:-/tmp}/nix-extra-conf.XXXXXX")"
 trap 'rm -f "$conf"' EXIT
 echo "experimental-features = nix-command flakes" > "$conf"
-curl --proto '=https' --tlsv1.2 -fL "$INSTALLER" | sh -s -- "$INSTALL_MODE" --yes --nix-extra-conf-file "$conf"
+curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL "$INSTALLER" | sh -s -- "$INSTALL_MODE" --yes --nix-extra-conf-file "$conf"
 
 # The single-user installer ignores --nix-extra-conf-file, so write the user's nix.conf.
 if [ "$INSTALL_MODE" = --no-daemon ]; then

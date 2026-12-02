@@ -56,9 +56,13 @@ else
   fi
   echo "Xcode found at $XCODE_APP. Setting xcode-select path..."
   case "$XCODE_APP" in
+    *..*) die "[ERROR] Refusing to sudo-select an Xcode whose path contains '..': $XCODE_APP" ;;
     /Applications/*) ;;
-    *) die "[ERROR] Refusing to sudo-select an Xcode outside /Applications: $XCODE_APP" ;;
+    *) die "[ERROR] Refusing to sudo-select an Xcode outside /Applications (move it there): $XCODE_APP" ;;
   esac
+  # sudo runs this app's xcodebuild next: it must be Apple's.
+  /usr/bin/codesign --verify --strict -R='anchor apple' "$XCODE_APP/Contents/Developer/usr/bin/xcodebuild" \
+    || die "[ERROR] $XCODE_APP/Contents/Developer/usr/bin/xcodebuild is not signed by Apple. Not selecting it."
   # A .xip or `xcodes` install is owned by the user, and
   # tool/setup_xcode.dart installs with --no-superuser on purpose. xcode-select
   # still needs root, so select it with sudo instead of refusing the bundle.

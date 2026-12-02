@@ -130,6 +130,11 @@ XIP_PART="${XIP_PATH}.part"
 
 finish_install() {
     if [[ $ASSUME_YES -eq 1 ]]; then
+        # sudo runs this app's xcodebuild below: check that binary itself right before.
+        if ! /usr/bin/codesign --verify --strict -R='anchor apple' "${TARGET_DIR}/Contents/Developer/usr/bin/xcodebuild"; then
+            echo "[ERROR] ${TARGET_DIR}/Contents/Developer/usr/bin/xcodebuild is not signed by Apple. Not selecting it." >&2
+            exit 1
+        fi
         if [[ "$(xcode-select -p 2>/dev/null || true)" != "${TARGET_DIR}/Contents/Developer" ]]; then
             sudo xcode-select -s "${TARGET_DIR}/Contents/Developer"
         fi
@@ -293,22 +298,29 @@ EXTRACT_DIR="${CACHE_DIR}/extract_${BUILD_NUM}"
 rm -rf "$EXTRACT_DIR"
 mkdir -p "$EXTRACT_DIR"
 echo "Extracting (5-10 minutes)..."
-(
+if ! (
     cd "$EXTRACT_DIR"
     /usr/bin/xip --expand "$XIP_PATH"
-)
+); then
+    echo "[ERROR] /usr/bin/xip could not extract the archive (it checks the archive's signature itself)." >&2
+    rm -rf "$EXTRACT_DIR"
+    exit 1
+fi
 if [[ ! -d "${EXTRACT_DIR}/Xcode.app" ]]; then
     echo "[ERROR] Extraction failed: Xcode.app not found." >&2
+    rm -rf "$EXTRACT_DIR"
     exit 1
 fi
 
 EXTRACTED_BUILD="$(app_build "${EXTRACT_DIR}/Xcode.app" || true)"
 if [[ "$EXTRACTED_BUILD" != "$BUILD_NUM" ]]; then
     echo "[ERROR] The archive holds build '${EXTRACTED_BUILD:-unknown}', expected '${BUILD_NUM}'. Not installing." >&2
+    rm -rf "$EXTRACT_DIR"
     exit 1
 fi
 if ! verify_apple_xcode "${EXTRACT_DIR}/Xcode.app"; then
     echo "[ERROR] The extracted app is not Apple's unmodified Xcode. Not installing." >&2
+    rm -rf "$EXTRACT_DIR"
     exit 1
 fi
 echo "[OK] Apple's Xcode, build ${BUILD_NUM}."
