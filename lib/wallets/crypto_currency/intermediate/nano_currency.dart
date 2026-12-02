@@ -9,6 +9,9 @@ abstract class NanoCurrency extends Bip39Currency {
 
   int get nanoAccountType;
 
+  /// SLIP-0044 coin type for the BIP39 derivation path m/44'/coin'/index'.
+  int get bip44CoinType;
+
   @override
   bool get hasMnemonicPassphraseSupport => false;
 
@@ -24,10 +27,8 @@ abstract class NanoCurrency extends Bip39Currency {
   @override
   int get defaultSeedPhraseLength => 24;
 
-  // nanodart reads the mnemonic as the raw 32 byte seed, so only 24 words
-  // can derive keys.
   @override
-  List<int> get possibleMnemonicLengths => [defaultSeedPhraseLength];
+  List<int> get possibleMnemonicLengths => [defaultSeedPhraseLength, 12];
 
   @override
   bool validateAddress(String address) =>

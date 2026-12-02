@@ -61,6 +61,9 @@ class Nano extends NanoCurrency {
   int get nanoAccountType => NanoAccountType.NANO;
 
   @override
+  int get bip44CoinType => 165;
+
+  @override
   NodeModel defaultNode({required bool isPrimary}) {
     switch (network) {
       case CryptoCurrencyNetwork.main:

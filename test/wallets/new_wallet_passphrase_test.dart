@@ -2,7 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_community/isar.dart';
-import 'package:nanodart/nanodart.dart' show NanoMnemomics;
+import 'package:nanodart/nanodart.dart'
+    show NanoAccountType, NanoAccounts, NanoKeys, NanoMnemomics;
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
@@ -13,6 +14,7 @@ import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
+import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/nano_interface.dart';
 
 import '../support/isar_test_utils.dart';
 
@@ -89,11 +91,6 @@ void main() {
     expect(newWalletMnemonicPassphrase(btc, null), '');
   });
 
-  test('Nano based coins only offer 24 words', () {
-    expect(Nano(CryptoCurrencyNetwork.main).possibleMnemonicLengths, [24]);
-    expect(Banano(CryptoCurrencyNetwork.main).possibleMnemonicLengths, [24]);
-  });
-
   test('default 24 word Nano wallet gets an address', () async {
     final wallet = await create(Nano(CryptoCurrencyNetwork.main), _words24, '');
     await wallet.init();
@@ -101,17 +98,37 @@ void main() {
     expect(address?.value, startsWith('nano_'));
   });
 
-  // Why 12 words is off for Nano: init swallows the derivation error, so a
-  // 12 word wallet would open with a seed and no receiving address.
-  test('a 12 word Nano wallet cannot derive an address', () async {
-    final wallet = await create(Nano(CryptoCurrencyNetwork.main), _words12, '');
+  // A 24 word phrase stays the legacy Nano seed, so existing wallets keep
+  // their address.
+  test('24 word Nano wallet keeps its legacy address', () async {
+    final wallet = await create(Nano(CryptoCurrencyNetwork.main), _words24, '');
     await wallet.init();
-    expect(await wallet.getCurrentReceivingAddress(), isNull);
-    expect(
-      () => NanoMnemomics.mnemonicListToSeed(_words12.split(' ')),
-      throwsA(
-        predicate((e) => e.toString().contains('Expected a 24-word list')),
-      ),
+    final seed = NanoMnemomics.mnemonicListToSeed(_words24.split(' '));
+    final legacy = NanoAccounts.createAccount(
+      NanoAccountType.NANO,
+      NanoKeys.createPublicKey(NanoKeys.seedToPrivate(seed, 0)),
     );
+    expect((await wallet.getCurrentReceivingAddress())!.value, legacy);
   });
+
+  for (final (coin, prefix) in [
+    (Nano(CryptoCurrencyNetwork.main), 'nano_'),
+    (Banano(CryptoCurrencyNetwork.main), 'ban_'),
+  ]) {
+    test('12 word ${coin.prettyName} wallet gets a BIP39 address', () async {
+      final wallet = await create(coin, _words12, '');
+      await wallet.init();
+      final key = await nanoBip39PrivateKey(
+        mnemonic: _words12,
+        passphrase: '',
+        coinType: coin.bip44CoinType,
+      );
+      final expected = NanoAccounts.createAccount(
+        coin.nanoAccountType,
+        NanoKeys.createPublicKey(key),
+      );
+      expect(expected, startsWith(prefix));
+      expect((await wallet.getCurrentReceivingAddress())!.value, expected);
+    });
+  }
 }

@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:bip39/bip39.dart' as bip39;
+import 'package:ed25519_hd_key/ed25519_hd_key.dart';
 import 'package:isar_community/isar.dart';
 import 'package:nanodart/nanodart.dart';
 import 'package:tuple/tuple.dart';
@@ -56,6 +59,23 @@ parseNanoSendState(Map<String, dynamic> accountInfo, BigInt sendAmount) {
   );
 }
 
+/// Private key for a BIP39 phrase, derived with SLIP-0010 ed25519 along
+/// m/44'/[coinType]'/[index]' as Ledger and Nault do. Nano expands the key
+/// with blake2b, which NanoKeys.createPublicKey handles.
+Future<String> nanoBip39PrivateKey({
+  required String mnemonic,
+  required String passphrase,
+  required int coinType,
+  int index = 0,
+}) async {
+  final seed = bip39.mnemonicToSeed(mnemonic, passphrase: passphrase);
+  final key = await ED25519_HD_KEY.derivePath(
+    "m/44'/$coinType'/$index'",
+    seed,
+  );
+  return NanoHelpers.byteToHex(Uint8List.fromList(key.key)).toUpperCase();
+}
+
 mixin NanoInterface<T extends NanoCurrency> on Bip39Wallet<T> {
   // since nano based coins only have a single address/account we can cache
   // the address instead of fetching from db every time we need it in certain
@@ -93,8 +113,16 @@ mixin NanoInterface<T extends NanoCurrency> on Bip39Wallet<T> {
 
   Future<String> _getPrivateKeyFromMnemonic() async {
     final mnemonicList = await getMnemonicAsWords();
-    final seed = NanoMnemomics.mnemonicListToSeed(mnemonicList);
-    return NanoKeys.seedToPrivate(seed, 0);
+    if (mnemonicList.length == 24) {
+      // A 24 word phrase is the legacy Nano seed itself, as in Natrium.
+      final seed = NanoMnemomics.mnemonicListToSeed(mnemonicList);
+      return NanoKeys.seedToPrivate(seed, 0);
+    }
+    return nanoBip39PrivateKey(
+      mnemonic: mnemonicList.join(" "),
+      passphrase: await getMnemonicPassphrase(),
+      coinType: cryptoCurrency.bip44CoinType,
+    );
   }
 
   Future<Address> _getAddressFromMnemonic() async {
