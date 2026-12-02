@@ -41,10 +41,9 @@ import '../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../wallets/crypto_currency/intermediate/nano_currency.dart';
 import '../../../../wallets/isar/models/spark_coin.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
-import '../../../../wallets/wallet/impl/epiccash_wallet.dart';
-import '../../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/rbf_interface.dart';
+import '../../../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/spark_interface.dart';
 import '../../../../widgets/background.dart';
 import '../../../../widgets/conditional_parent.dart';
@@ -60,9 +59,8 @@ import '../../../../widgets/icon_widgets/pencil_icon.dart';
 import '../../../../widgets/rounded_white_container.dart';
 import '../../../../widgets/stack_dialog.dart';
 import '../../../../widgets/tx_key_widget.dart';
+import '../../../slatepack/slatepack_cancel_transaction_dialog.dart';
 import '../../sub_widgets/tx_icon.dart';
-import '../../wallet_view.dart';
-import '../dialogs/cancelling_transaction_progress_dialog.dart';
 import '../edit_note_view.dart';
 import 'boost_transaction_view.dart';
 
@@ -100,12 +98,15 @@ class _TransactionV2DetailsViewState
   late final Contract? tokenContract;
   late final bool supportsRbf;
   late final bool hasTxKeyProbably;
+  late final bool isSlatepackWallet;
+  late final bool showOnChainNote;
 
   bool get isTokenTx => tokenContract != null;
 
   late final List<({List<String> addresses, Amount amount})> data;
 
   bool showFeePending = false;
+  bool _cancelling = false;
 
   String? _sparkMemo;
 
@@ -205,6 +206,9 @@ class _TransactionV2DetailsViewState
     walletId = widget.walletId;
 
     final wallet = ref.read(pWallets).getWallet(walletId);
+    isSlatepackWallet = wallet is SlatepackInterface;
+    showOnChainNote =
+        wallet is SlatepackInterface && wallet.supportsOnChainNote;
 
     hasTxKeyProbably =
         (wallet is CryptonoteWallet) &&
@@ -881,11 +885,11 @@ class _TransactionV2DetailsViewState
                                     ],
                                   ),
                                 ),
-                              if (coin is Epiccash || coin is Mimblewimblecoin)
+                              if (showOnChainNote)
                                 isDesktop
                                     ? const _Divider()
                                     : const SizedBox(height: 12),
-                              if (coin is Epiccash || coin is Mimblewimblecoin)
+                              if (showOnChainNote)
                                 RoundedWhiteContainer(
                                   padding: isDesktop
                                       ? const EdgeInsets.all(16)
@@ -935,8 +939,7 @@ class _TransactionV2DetailsViewState
                                           MainAxisAlignment.spaceBetween,
                                       children: [
                                         Text(
-                                          (coin is Epiccash ||
-                                                  coin is Mimblewimblecoin)
+                                          isSlatepackWallet
                                               ? "Local Note"
                                               : "Note ",
                                           style: labelStyle,
@@ -1406,11 +1409,11 @@ class _TransactionV2DetailsViewState
                               //       ],
                               //     ),
                               //   ),
-                              if (coin is Epiccash || coin is Mimblewimblecoin)
+                              if (isSlatepackWallet)
                                 isDesktop
                                     ? const _Divider()
                                     : const SizedBox(height: 12),
-                              if (coin is Epiccash || coin is Mimblewimblecoin)
+                              if (isSlatepackWallet)
                                 RoundedWhiteContainer(
                                   padding: isDesktop
                                       ? const EdgeInsets.all(16)
@@ -1465,9 +1468,14 @@ class _TransactionV2DetailsViewState
                     ),
                   ),
                 ),
-                if ((coin is Epiccash || coin is Mimblewimblecoin) &&
-                    _transaction.getConfirmations(currentHeight) < 1 &&
-                    _transaction.isCancelled == false)
+                if (isSlatepackWallet &&
+                    canCancelSlateTransaction(
+                      slateId: _transaction.slateId,
+                      isCancelled: _transaction.isCancelled,
+                      confirmations: _transaction.getConfirmations(
+                        currentHeight,
+                      ),
+                    ))
                   const SizedBox(height: 40),
               ],
             ),
@@ -1475,9 +1483,12 @@ class _TransactionV2DetailsViewState
         ),
         floatingActionButtonLocation: FloatingActionButtonLocation.centerFloat,
         floatingActionButton:
-            ((coin is Epiccash || coin is Mimblewimblecoin) &&
-                _transaction.getConfirmations(currentHeight) < 1 &&
-                _transaction.isCancelled == false)
+            (isSlatepackWallet &&
+                canCancelSlateTransaction(
+                  slateId: _transaction.slateId,
+                  isCancelled: _transaction.isCancelled,
+                  confirmations: _transaction.getConfirmations(currentHeight),
+                ))
             ? ConditionalParent(
                 condition: isDesktop,
                 builder: (child) => Padding(
@@ -1496,129 +1507,20 @@ class _TransactionV2DetailsViewState
                       ),
                     ),
                     onPressed: () async {
-                      final wallet = ref.read(pWallets).getWallet(walletId);
-
-                      if (wallet is EpiccashWallet) {
-                        final String? id = _transaction.slateId;
-                        if (id == null) {
-                          unawaited(
-                            showFloatingFlushBar(
-                              type: FlushBarType.warning,
-                              message: "Could not find Epic transaction ID",
-                              context: context,
-                            ),
-                          );
-                          return;
-                        }
-
-                        unawaited(
-                          showDialog<void>(
-                            barrierDismissible: false,
-                            context: context,
-                            builder: (_) =>
-                                const CancellingTransactionProgressDialog(),
-                          ),
+                      if (_cancelling) return;
+                      _cancelling = true;
+                      try {
+                        await cancelSlatepackTransaction(
+                          context: context,
+                          wallet: ref.read(pWallets).getWallet(walletId),
+                          slateId: _transaction.slateId,
                         );
-
-                        final result = await wallet
-                            .cancelPendingTransactionAndPost(id);
-                        if (context.mounted) {
-                          // Pop progress dialog.
-                          Navigator.of(context, rootNavigator: true).pop();
-
-                          if (result.isEmpty) {
-                            await showDialog<dynamic>(
-                              context: context,
-                              builder: (_) => StackOkDialog(
-                                title: "Transaction cancelled",
-                                onOkPressed: (_) {
-                                  Navigator.of(context).popUntil(
-                                    ModalRoute.withName(WalletView.routeName),
-                                  );
-                                },
-                                maxWidth: Util.isDesktop ? 400 : null,
-                              ),
-                            );
-                            unawaited(wallet.refresh());
-                          } else {
-                            await showDialog<dynamic>(
-                              context: context,
-                              builder: (_) => StackOkDialog(
-                                title: "Failed to cancel transaction",
-                                message: result,
-                                maxWidth: Util.isDesktop ? 400 : null,
-                              ),
-                            );
-                          }
-                        }
-                      } else if (wallet is MimblewimblecoinWallet) {
-                        final String? id = _transaction.slateId;
-                        if (id == null) {
-                          unawaited(
-                            showFloatingFlushBar(
-                              type: FlushBarType.warning,
-                              message: "Could not find MWC transaction ID",
-                              context: context,
-                            ),
-                          );
-                          return;
-                        }
-
-                        unawaited(
-                          showDialog<void>(
-                            barrierDismissible: false,
-                            context: context,
-                            builder: (_) =>
-                                const CancellingTransactionProgressDialog(),
-                          ),
-                        );
-
-                        final result = await wallet
-                            .cancelPendingTransactionAndPost(id);
-                        if (context.mounted) {
-                          // pop progress dialog
-                          Navigator.of(context, rootNavigator: true).pop();
-
-                          if (result.isEmpty) {
-                            await showDialog<dynamic>(
-                              context: context,
-                              builder: (_) => StackOkDialog(
-                                title: "Transaction cancelled",
-                                onOkPressed: (_) {
-                                  Navigator.of(context).popUntil(
-                                    ModalRoute.withName(WalletView.routeName),
-                                  );
-                                },
-                                maxWidth: Util.isDesktop ? 400 : null,
-                              ),
-                            );
-                            unawaited(wallet.refresh());
-                          } else {
-                            await showDialog<dynamic>(
-                              context: context,
-                              builder: (_) => StackOkDialog(
-                                title: "Failed to cancel transaction",
-                                message: result,
-                                maxWidth: Util.isDesktop ? 400 : null,
-                              ),
-                            );
-                          }
-                        }
-                      } else {
-                        unawaited(
-                          showFloatingFlushBar(
-                            type: FlushBarType.warning,
-                            message:
-                                "ERROR: Wallet type is not "
-                                "Epic Cash or MimbleWimbleCoin",
-                            context: context,
-                          ),
-                        );
-                        return;
+                      } finally {
+                        _cancelling = false;
                       }
                     },
                     child: Text(
-                      "Cancel Transaction",
+                      "Cancel transaction",
                       style: STextStyles.button(context),
                     ),
                   ),
