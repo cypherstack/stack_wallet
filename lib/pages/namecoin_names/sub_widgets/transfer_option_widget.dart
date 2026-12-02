@@ -9,7 +9,6 @@ import '../../../models/isar/models/blockchain_data/utxo.dart';
 import '../../../providers/providers.dart';
 import '../../../utilities/address_utils.dart';
 import '../../../utilities/amount/amount.dart';
-import '../../../utilities/barcode_scanner_interface.dart';
 import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/logger.dart';
@@ -228,59 +227,35 @@ class _TransferOptionWidgetState extends ConsumerState<TransferOptionWidget> {
   }
 
   Future<void> _scanQr() async {
-    try {
-      if (FocusScope.of(context).hasFocus) {
-        FocusScope.of(context).unfocus();
-        await Future<void>.delayed(const Duration(milliseconds: 75));
-      }
+    if (FocusScope.of(context).hasFocus) {
+      FocusScope.of(context).unfocus();
+      await Future<void>.delayed(const Duration(milliseconds: 75));
+    }
 
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-      if (qrResult.rawContent == null) return;
+    if (!mounted) return;
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    if (!mounted || qrResult.rawContent == null) return;
 
-      final coin = ref.read(pWalletCoin(walletId));
+    final coin = ref.read(pWalletCoin(walletId));
 
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult.rawContent!,
-        logging: Logging.instance,
-      );
+    final paymentData = AddressUtils.parsePaymentUri(
+      qrResult.rawContent!,
+      logging: Logging.instance,
+    );
 
-      if (paymentData != null &&
-          paymentData.coin?.uriScheme == coin.uriScheme) {
-        // auto fill address
-        _address = paymentData.address.trim();
-        _addressController.text = _address!;
+    if (paymentData != null && paymentData.coin?.uriScheme == coin.uriScheme) {
+      // auto fill address
+      _address = paymentData.address.trim();
+      _addressController.text = _address!;
 
-        _setValidAddressProviders(_address);
+      _setValidAddressProviders(_address);
 
-        // now check for non standard encoded basic address
-      } else {
-        _address = qrResult.rawContent!.split("\n").first.trim();
-        _addressController.text = _address ?? "";
+      // now check for non standard encoded basic address
+    } else {
+      _address = qrResult.rawContent!.split("\n").first.trim();
+      _addressController.text = _address ?? "";
 
-        _setValidAddressProviders(_address);
-      }
-    } on PlatformException catch (e, s) {
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.e(
-          "Failed to get camera permissions while trying to scan qr code in"
-          " $runtimeType",
-          error: e,
-          stackTrace: s,
-        );
-      }
+      _setValidAddressProviders(_address);
     }
   }
 

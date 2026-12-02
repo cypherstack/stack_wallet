@@ -34,7 +34,6 @@ import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_field_relocalization.dart';
 import '../../utilities/amount/amount_input_formatter.dart';
 import '../../utilities/assets.dart';
-import '../../utilities/barcode_scanner_interface.dart';
 import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/derive_path_type_enum.dart';
@@ -702,59 +701,37 @@ class _BuyFormState extends ConsumerState<BuyForm> {
   }
 
   void _onQrTapped() async {
-    try {
-      if (FocusScope.of(context).hasFocus) {
-        FocusScope.of(context).unfocus();
-        await Future<void>.delayed(const Duration(milliseconds: 75));
-      }
+    if (FocusScope.of(context).hasFocus) {
+      FocusScope.of(context).unfocus();
+      await Future<void>.delayed(const Duration(milliseconds: 75));
+    }
 
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-      if (qrResult.rawContent == null) return;
+    if (!mounted) return;
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    if (!mounted || qrResult.rawContent == null) return;
 
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult.rawContent!,
-        logging: Logging.instance,
-      );
+    final paymentData = AddressUtils.parsePaymentUri(
+      qrResult.rawContent!,
+      logging: Logging.instance,
+    );
 
-      if (paymentData != null) {
-        // auto fill address
-        _address = paymentData.address;
-        _receiveAddressController.text = _address!;
+    if (paymentData != null) {
+      // auto fill address
+      _address = paymentData.address;
+      _receiveAddressController.text = _address!;
 
-        setState(() {
-          _addressToggleFlag = _receiveAddressController.text.isNotEmpty;
-        });
+      setState(() {
+        _addressToggleFlag = _receiveAddressController.text.isNotEmpty;
+      });
 
-        // now check for non standard encoded basic address
-      } else {
-        _address = qrResult.rawContent;
-        _receiveAddressController.text = _address ?? "";
+      // now check for non standard encoded basic address
+    } else {
+      _address = qrResult.rawContent;
+      _receiveAddressController.text = _address ?? "";
 
-        setState(() {
-          _addressToggleFlag = _receiveAddressController.text.isNotEmpty;
-        });
-      }
-    } on PlatformException catch (e, s) {
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.e(
-          "Failed to get camera permissions while trying to scan qr code in $runtimeType: ",
-          error: e,
-          stackTrace: s,
-        );
-      }
+      setState(() {
+        _addressToggleFlag = _receiveAddressController.text.isNotEmpty;
+      });
     }
   }
 

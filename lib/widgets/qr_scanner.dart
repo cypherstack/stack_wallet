@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:qr_code_scanner_plus/qr_code_scanner_plus.dart';
 
+import '../models/scan_result.dart';
 import '../themes/stack_colors.dart';
-import '../utilities/if_not_already.dart';
 import '../utilities/text_styles.dart';
 import 'background.dart';
 import 'custom_buttons/app_bar_icon_button.dart';
@@ -24,18 +24,17 @@ class _QrScannerState extends State<QrScanner> {
 
   StreamSubscription<Barcode>? sub;
 
-  late final Future<void> Function(String?) _onScanned;
-
-  @override
-  void initState() {
-    super.initState();
-
-    _onScanned = IfNotAlreadyAsync<String>.withArgs((data) async {
-      await sub?.cancel();
-      if (mounted) {
-        Navigator.of(context).pop(data);
-      }
-    }).execute;
+  void _finish(ScanResult result) {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    final navigator = Navigator.of(context);
+    if (route.isCurrent) {
+      navigator.pop(result);
+    } else {
+      // A newer route (such as the app lock) can cover the camera.
+      navigator.removeRoute(route, result);
+    }
   }
 
   // In order to get hot reload to work we need to pause the camera if the platform
@@ -62,19 +61,26 @@ class _QrScannerState extends State<QrScanner> {
       child: Scaffold(
         backgroundColor: Theme.of(context).extension<StackColors>()!.background,
         appBar: AppBar(
-          backgroundColor: Theme.of(
-            context,
-          ).extension<StackColors>()!.backgroundAppBar,
+          backgroundColor: Theme.of(context)
+              .extension<StackColors>()!
+              .backgroundAppBar,
           leading: const AppBarBackButton(),
           title: Text("Scan QR code", style: STextStyles.navBarTitle(context)),
         ),
         body: QRView(
           key: qrKey,
+          onPermissionSet: (_, granted) {
+            if (!granted) {
+              _finish(
+                const ScanResult.failed(ScanFailure.cameraPermissionDenied),
+              );
+            }
+          },
           onQRViewCreated: (QRViewController p1) {
             sub?.cancel();
             controller = p1;
             sub = controller!.scannedDataStream.listen((data) {
-              _onScanned(data.code);
+              _finish(ScanResult(rawContent: data.code));
             });
           },
         ),

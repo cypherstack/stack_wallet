@@ -32,7 +32,6 @@ import '../../../services/wallets.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/address_utils.dart';
 import '../../../utilities/assets.dart';
-import '../../../utilities/barcode_scanner_interface.dart';
 import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/custom_text_selection_controls.dart';
@@ -41,8 +40,6 @@ import '../../../utilities/logger.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
-import '../../../wallets/crypto_currency/coins/ethereum.dart';
-import '../../../wallets/crypto_currency/coins/solana.dart';
 import '../../../wallets/isar/models/wallet_info.dart';
 import '../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
@@ -637,43 +634,20 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
   }
 
   Future<void> scanMnemonicQr() async {
-    try {
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
 
-      final results = AddressUtils.decodeQRSeedData(qrResult.rawContent ?? "");
+    if (!mounted || qrResult.rawContent == null) return;
+    final results = AddressUtils.decodeQRSeedData(qrResult.rawContent!);
 
-      if (results["mnemonic"] != null) {
-        final list = (results["mnemonic"] as List)
-            .map((value) => value as String)
-            .toList(growable: false);
-        if (list.isNotEmpty) {
-          _clearAndPopulateMnemonic(list);
-          Logging.instance.i("mnemonic populated");
-        } else {
-          Logging.instance.i("mnemonic failed to populate");
-        }
-      }
-    } on PlatformException catch (e, s) {
-      // likely failed to get camera permissions
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
+    if (results["mnemonic"] != null) {
+      final list = (results["mnemonic"] as List)
+          .map((value) => value as String)
+          .toList(growable: false);
+      if (list.isNotEmpty) {
+        _clearAndPopulateMnemonic(list);
+        Logging.instance.i("mnemonic populated");
       } else {
-        Logging.instance.e(
-          "Restore wallet qr scan failed: $e",
-          error: e,
-          stackTrace: s,
-        );
+        Logging.instance.i("mnemonic failed to populate");
       }
     }
   }

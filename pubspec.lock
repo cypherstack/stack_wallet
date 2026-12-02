@@ -1046,8 +1046,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "d4852f3ebaaef20d71a8954098634af8e25c3b50"
-      resolved-ref: "d4852f3ebaaef20d71a8954098634af8e25c3b50"
+      ref: d4852f3ebaaef20d71a8954098634af8e25c3b50
+      resolved-ref: d4852f3ebaaef20d71a8954098634af8e25c3b50
       url: "https://github.com/cypherstack/flutter_libmwc.git"
     source: git
     version: "0.1.0"

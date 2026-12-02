@@ -171,35 +171,24 @@ class _ExchangeViewState extends ConsumerState<ExchangeView> {
                               onTap: () async {
                                 final String tradeId = trades[index].tradeId;
 
-                                final lookup = ref
-                                    .read(tradeSentFromStackLookupProvider)
-                                    .all;
-
-                                //todo: check if print needed
-                                // debugPrint("ALL: $lookup");
-
                                 final String? txid = ref
                                     .read(tradeSentFromStackLookupProvider)
                                     .getTxidForTradeId(tradeId);
-                                final List<String>? walletIds = ref
+                                final String? walletId = ref
                                     .read(tradeSentFromStackLookupProvider)
-                                    .getWalletIdsForTradeId(tradeId);
+                                    .getWalletIdsForTradeId(tradeId)
+                                    ?.firstOrNull;
 
-                                if (txid != null &&
-                                    walletIds != null &&
-                                    walletIds.isNotEmpty) {
+                                if (txid != null && walletId != null) {
                                   final wallet = ref
                                       .read(pWallets)
-                                      .getWallet(walletIds.first);
+                                      .getWallet(walletId);
 
                                   //todo: check if print needed
                                   // debugPrint("name: ${manager.walletName}");
 
                                   final tx = await MainDB.instance
-                                      .getTradeTransaction(
-                                        walletIds.first,
-                                        txid,
-                                      );
+                                      .getTradeTransaction(walletId, txid);
 
                                   if (mounted) {
                                     unawaited(
@@ -208,7 +197,7 @@ class _ExchangeViewState extends ConsumerState<ExchangeView> {
                                         arguments: Tuple4(
                                           tradeId,
                                           tx,
-                                          walletIds.first,
+                                          walletId,
                                           wallet.info.name,
                                         ),
                                       ),
@@ -221,7 +210,7 @@ class _ExchangeViewState extends ConsumerState<ExchangeView> {
                                       arguments: Tuple4(
                                         tradeId,
                                         null,
-                                        walletIds?.first,
+                                        walletId,
                                         null,
                                       ),
                                     ),

@@ -17,6 +17,8 @@ import 'package:stackwallet/models/isar/models/contact_entry.dart';
 import 'package:stackwallet/models/isar/models/ethereum/eth_contract.dart';
 import 'package:stackwallet/models/isar/models/transaction_note.dart';
 import 'package:stackwallet/models/isar/stack_theme.dart';
+import 'package:stackwallet/models/trade_wallet_lookup.dart';
+import 'package:stackwallet/pages/exchange_view/exchange_view.dart';
 import 'package:stackwallet/pages/exchange_view/trade_details_view.dart';
 import 'package:stackwallet/pages/home_view/home_view.dart';
 import 'package:stackwallet/pages/pinpad_views/lock_screen_view.dart';
@@ -27,10 +29,13 @@ import 'package:stackwallet/pages/wallet_view/transaction_views/tx_v2/boost_tran
 import 'package:stackwallet/pages/wallet_view/transaction_views/tx_v2/transaction_v2_details_view.dart';
 import 'package:stackwallet/pages/wallet_view/transaction_views/tx_v2/transaction_v2_list_item.dart';
 import 'package:stackwallet/pages/wallet_view/wallet_view.dart';
+import 'package:stackwallet/pages_desktop_specific/desktop_exchange/desktop_all_trades_view.dart';
+import 'package:stackwallet/pages_desktop_specific/desktop_exchange/subwidgets/desktop_trade_history.dart';
 import 'package:stackwallet/pages_desktop_specific/desktop_home_view.dart';
 import 'package:stackwallet/providers/db/main_db_provider.dart';
 import 'package:stackwallet/providers/desktop/storage_crypto_handler_provider.dart';
 import 'package:stackwallet/providers/exchange/trade_note_service_provider.dart';
+import 'package:stackwallet/providers/exchange/trade_sent_from_stack_lookup_provider.dart';
 import 'package:stackwallet/providers/global/address_book_service_provider.dart';
 import 'package:stackwallet/providers/global/locale_provider.dart';
 import 'package:stackwallet/providers/global/prefs_provider.dart';
@@ -42,6 +47,7 @@ import 'package:stackwallet/services/address_book_service.dart';
 import 'package:stackwallet/services/exchange/exolix/exolix_exchange.dart';
 import 'package:stackwallet/services/locale_service.dart';
 import 'package:stackwallet/services/trade_notes_service.dart';
+import 'package:stackwallet/services/trade_sent_from_stack_service.dart';
 import 'package:stackwallet/services/trade_service.dart';
 import 'package:stackwallet/services/wallets.dart';
 import 'package:stackwallet/themes/coin_image_provider.dart';
@@ -71,7 +77,7 @@ import '../send_view/support/send_view_harness.dart' show loadButtonFont;
 class _ThemeService extends Mock implements ThemeService {}
 
 class _Prefs extends Mock implements Prefs {
-  _Prefs(this.unit);
+  _Prefs(this.unit, {this.externalCalls = false});
 
   final AmountUnit unit;
   int _lastUnlocked = 0;
@@ -80,7 +86,7 @@ class _Prefs extends Mock implements Prefs {
   bool get isInitialized => true;
 
   @override
-  bool get externalCalls => false;
+  final bool externalCalls;
 
   @override
   String get currency => 'USD';
@@ -193,6 +199,25 @@ class _Trades extends TradesService {
 
   @override
   List<Trade> get trades => _trades;
+
+  @override
+  Trade? get(String tradeId) =>
+      trades.where((t) => t.tradeId == tradeId).firstOrNull;
+}
+
+class _TradeLookup extends TradeSentFromStackService {
+  _TradeLookup(Trade trade)
+    : all = [
+        TradeWalletLookup(
+          uuid: 'lookup',
+          tradeId: trade.tradeId,
+          txid: 'pay-in',
+          walletIds: [],
+        ),
+      ];
+
+  @override
+  final List<TradeWalletLookup> all;
 }
 
 class _Notes extends TradeNotesService {
@@ -313,6 +338,7 @@ Future<void> _pump(
   RouteFactory? onGenerateRoute,
   Size surfaceSize = const Size(1400, 3000),
   Wallets? wallets,
+  bool externalCalls = false,
   List<Override> overrides = const [],
 }) async {
   tester.view.physicalSize = surfaceSize;
@@ -327,7 +353,9 @@ Future<void> _pump(
     ProviderScope(
       overrides: [
         pThemeService.overrideWithValue(themeService),
-        prefsChangeNotifierProvider.overrideWithValue(_Prefs(unit)),
+        prefsChangeNotifierProvider.overrideWithValue(
+          _Prefs(unit, externalCalls: externalCalls),
+        ),
         localeServiceChangeNotifierProvider.overrideWithValue(_LocaleService()),
         tradesServiceProvider.overrideWithValue(_Trades([trade])),
         tradeNoteServiceProvider.overrideWithValue(_Notes()),
@@ -356,6 +384,44 @@ Future<void> _pump(
 
 void main() {
   setUpAll(loadButtonFont);
+
+  for (final (name, desktop, home) in [
+    ('mobile history', false, const ExchangeView()),
+    ('desktop history', true, const DesktopTradeHistory()),
+    ('desktop all trades', true, const DesktopTradeRowCard(tradeId: 'trade-1')),
+  ]) {
+    testWidgets('$name opens a trade after its last wallet is deleted', (
+      tester,
+    ) async {
+      _setLayoutPlatform(isDesktop: desktop);
+      _useSampleThemesDir();
+      final trade = _trade(payInCurrency: 'BTC').copyWith(status: 'Finished');
+      await _pump(
+        tester,
+        trade,
+        home: Scaffold(body: home),
+        externalCalls: true,
+        overrides: [
+          tradeSentFromStackLookupProvider.overrideWithValue(
+            _TradeLookup(trade),
+          ),
+        ],
+      );
+      final card = home is DesktopTradeRowCard
+          ? find.byType(RawMaterialButton)
+          : find.byType(TradeCard);
+      await tester.ensureVisible(card);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      final details = tester.widget<TradeDetailsView>(
+        find.byType(TradeDetailsView),
+      );
+      expect(details.tradeId, trade.tradeId);
+      expect(details.walletId, isNull);
+      expect(details.transactionIfSentFromStack, isNull);
+      expect(find.text('View transaction'), findsNothing);
+    });
+  }
 
   testWidgets('mobile token trade card opens its linked V2 transaction', (
     tester,

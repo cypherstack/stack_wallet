@@ -8,10 +8,9 @@ import '../../../utilities/address_utils.dart';
 import '../../../utilities/amount/amount.dart';
 import '../../../utilities/amount/amount_field_relocalization.dart';
 import '../../../utilities/amount/amount_formatter.dart';
-import '../../../utilities/amount/amount_parser.dart';
 import '../../../utilities/amount/amount_input_formatter.dart';
+import '../../../utilities/amount/amount_parser.dart';
 import '../../../utilities/amount/amount_unit.dart';
-import '../../../utilities/barcode_scanner_interface.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/text_styles.dart';
@@ -217,41 +216,17 @@ class _RecipientState extends ConsumerState<Recipient> {
   }
 
   void _onQrTapped() async {
-    try {
-      if (FocusScope.of(context).hasFocus) {
-        FocusScope.of(context).unfocus();
-        await Future<void>.delayed(const Duration(milliseconds: 75));
-      }
-      if (!mounted) return;
-
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-
-      if (qrResult.rawContent == null || !mounted) return;
-
-      _applyAddressInput(qrResult.rawContent!.trim());
-    } on PlatformException catch (e, s) {
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.e(
-          "Failed to get camera permissions while "
-          "trying to scan qr code in SendView: $e\n$s",
-          error: e,
-          stackTrace: s,
-        );
-      }
+    if (FocusScope.of(context).hasFocus) {
+      FocusScope.of(context).unfocus();
+      await Future<void>.delayed(const Duration(milliseconds: 75));
     }
+    if (!mounted) return;
+
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+
+    if (qrResult.rawContent == null || !mounted) return;
+
+    _applyAddressInput(qrResult.rawContent!.trim());
   }
 
   @override

@@ -28,11 +28,10 @@ import '../../utilities/address_utils.dart';
 import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_field_relocalization.dart';
 import '../../utilities/amount/amount_formatter.dart';
-import '../../utilities/amount/amount_parser.dart';
 import '../../utilities/amount/amount_input_formatter.dart';
+import '../../utilities/amount/amount_parser.dart';
 import '../../utilities/amount/amount_unit.dart';
 import '../../utilities/assets.dart';
-import '../../utilities/barcode_scanner_interface.dart';
 import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/fee_rate_type_enum.dart';
@@ -135,108 +134,66 @@ class _TokenSendViewState extends ConsumerState<TokenSendView>
   }
 
   void _onTokenSendViewScanQrButtonPressed() async {
-    try {
-      // ref
-      //     .read(
-      //         shouldShowLockscreenOnResumeStateProvider
-      //             .state)
-      //     .state = false;
-      if (FocusScope.of(context).hasFocus) {
-        FocusScope.of(context).unfocus();
-        await Future<void>.delayed(const Duration(milliseconds: 75));
+    if (FocusScope.of(context).hasFocus) {
+      FocusScope.of(context).unfocus();
+      await Future<void>.delayed(const Duration(milliseconds: 75));
+    }
+
+    if (!mounted) return;
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+
+    if (!mounted || qrResult.rawContent == null) return;
+
+    final paymentData = AddressUtils.parsePaymentUri(
+      qrResult.rawContent!,
+      logging: Logging.instance,
+    );
+
+    if (paymentData != null && paymentData.coin?.uriScheme == coin.uriScheme) {
+      // auto fill address
+      _address = paymentData.address.trim();
+      sendToController.text = _address!;
+
+      // autofill notes field
+      if (paymentData.message != null) {
+        noteController.text = paymentData.message!;
+      } else if (paymentData.label != null) {
+        noteController.text = paymentData.label!;
       }
 
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-
-      // Future<void>.delayed(
-      //   const Duration(seconds: 2),
-      //   () => ref
-      //       .read(
-      //           shouldShowLockscreenOnResumeStateProvider
-      //               .state)
-      //       .state = true,
-      // );
-
-      if (qrResult.rawContent == null) return;
-
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult.rawContent!,
-        logging: Logging.instance,
-      );
-
-      if (paymentData != null &&
-          paymentData.coin?.uriScheme == coin.uriScheme) {
-        // auto fill address
-        _address = paymentData.address.trim();
-        sendToController.text = _address!;
-
-        // autofill notes field
-        if (paymentData.message != null) {
-          noteController.text = paymentData.message!;
-        } else if (paymentData.label != null) {
-          noteController.text = paymentData.label!;
-        }
-
-        // autofill amount field
-        if (paymentData.amount != null) {
-          final amount = Amount.tryParseCanonicalAmount(
-            paymentData.amount!,
-            fractionDigits: tokenContract.decimals,
-            truncateOverprecision: true,
-          );
-          if (amount != null) {
-            cryptoAmountController.text = ref
-                .read(pAmountFormatter(coin))
-                .formatEditable(amount);
-            _amountToSend = amount;
-          } else {
-            cryptoAmountController.clear();
-            _amountToSend = null;
-            _cachedAmountToSend = null;
-          }
-        }
-
-        _updatePreviewButtonState(_address, _amountToSend);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
-
-        // now check for non standard encoded basic address
-      } else {
-        _address = qrResult.rawContent!.split("\n").first.trim();
-        sendToController.text = _address ?? "";
-
-        _updatePreviewButtonState(_address, _amountToSend);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
-      }
-    } on PlatformException catch (e, s) {
-      // ref
-      //     .read(
-      //         shouldShowLockscreenOnResumeStateProvider
-      //             .state)
-      //     .state = true;
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.w(
-          "Failed to get camera permissions while trying to scan qr code in SendView: ",
-          error: e,
-          stackTrace: s,
+      // autofill amount field
+      if (paymentData.amount != null) {
+        final amount = Amount.tryParseCanonicalAmount(
+          paymentData.amount!,
+          fractionDigits: tokenContract.decimals,
+          truncateOverprecision: true,
         );
+        if (amount != null) {
+          cryptoAmountController.text = ref
+              .read(pAmountFormatter(coin))
+              .formatEditable(amount);
+          _amountToSend = amount;
+        } else {
+          cryptoAmountController.clear();
+          _amountToSend = null;
+          _cachedAmountToSend = null;
+        }
       }
+
+      _updatePreviewButtonState(_address, _amountToSend);
+      setState(() {
+        _addressToggleFlag = sendToController.text.isNotEmpty;
+      });
+
+      // now check for non standard encoded basic address
+    } else {
+      _address = qrResult.rawContent!.split("\n").first.trim();
+      sendToController.text = _address ?? "";
+
+      _updatePreviewButtonState(_address, _amountToSend);
+      setState(() {
+        _addressToggleFlag = sendToController.text.isNotEmpty;
+      });
     }
   }
 
