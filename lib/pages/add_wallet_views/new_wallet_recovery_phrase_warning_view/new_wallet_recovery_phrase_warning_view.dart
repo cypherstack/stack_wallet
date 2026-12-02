@@ -175,7 +175,7 @@ class _NewWalletRecoveryPhraseWarningViewState
       String? mnemonic;
       String? privateKey;
 
-      // set some sane default
+      final options = ref.read(pNewWalletOptions);
       int wordCount = info.coin.defaultSeedPhraseLength;
 
       // TODO: Refactor these to generate each coin in their respective classes
@@ -187,32 +187,13 @@ class _NewWalletRecoveryPhraseWarningViewState
         // currently a special case due to the
         // xmr/wow libraries handling their
         // own mnemonic generation
-        wordCount =
-            ref.read(pNewWalletOptions)?.mnemonicWordsCount ??
-            info.coin.defaultSeedPhraseLength;
+        wordCount = options?.mnemonicWordsCount ?? wordCount;
       } else if (wordCount > 0) {
-        if (ref.read(pNewWalletOptions.state).state != null) {
-          if (coin.hasMnemonicPassphraseSupport) {
-            mnemonicPassphrase = ref
-                .read(pNewWalletOptions.state)
-                .state!
-                .mnemonicPassphrase;
-          } else {
-            // this may not be epiccash and sol specific?
-            if (coin is Epiccash ||
-                coin is Mimblewimblecoin ||
-                coin is Solana) {
-              mnemonicPassphrase = "";
-            }
-          }
-
-          wordCount = ref
-              .read(pNewWalletOptions.state)
-              .state!
-              .mnemonicWordsCount;
-        } else {
-          mnemonicPassphrase = "";
-        }
+        wordCount = options?.mnemonicWordsCount ?? wordCount;
+        // Wallet.create requires a string even when the coin has no passphrase.
+        mnemonicPassphrase = coin.hasMnemonicPassphraseSupport
+            ? options?.mnemonicPassphrase ?? ""
+            : "";
 
         if (wordCount < 12 || 24 < wordCount || wordCount % 3 != 0) {
           throw Exception("Invalid word count");
@@ -287,15 +268,14 @@ class _NewWalletRecoveryPhraseWarningViewState
                     right: 10,
                   ),
                   child: AppBarIconButton(
-                    semanticsLabel:
-                        "Question Button. Opens A Dialog For Recovery Phrase Explanation.",
+                    semanticsLabel: "Question Button. Opens A Dialog For Recovery Phrase Explanation.",
                     icon: SvgPicture.asset(
                       Assets.svg.circleQuestion,
                       width: 20,
                       height: 20,
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.accentColorDark,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .accentColorDark,
                     ),
                     onPressed: () async {
                       await showDialog<void>(
@@ -331,9 +311,8 @@ class _NewWalletRecoveryPhraseWarningViewState
                       Text(
                         walletName,
                         textAlign: TextAlign.center,
-                        style: STextStyles.label(
-                          context,
-                        ).copyWith(fontSize: 12),
+                        style: STextStyles.label(context)
+                            .copyWith(fontSize: 12),
                       ),
                     if (!isDesktop) const SizedBox(height: 4),
                     Text(
@@ -362,9 +341,8 @@ class _NewWalletRecoveryPhraseWarningViewState
                                   ? STextStyles.desktopTextMediumRegular(
                                       context,
                                     )
-                                  : STextStyles.subtitle(
-                                      context,
-                                    ).copyWith(fontSize: 12),
+                                  : STextStyles.subtitle(context)
+                                        .copyWith(fontSize: 12),
                             )
                           : Column(
                               children: [
@@ -381,13 +359,11 @@ class _NewWalletRecoveryPhraseWarningViewState
                                 RichText(
                                   textAlign: TextAlign.center,
                                   text: TextSpan(
-                                    style: STextStyles.desktopH3(
-                                      context,
-                                    ).copyWith(fontSize: 18),
+                                    style: STextStyles.desktopH3(context)
+                                        .copyWith(fontSize: 18),
                                     children: [
                                       TextSpan(
-                                        text:
-                                            "On the next screen you will be given ",
+                                        text: "On the next screen you will be given ",
                                         style: STextStyles.desktopH3(context)
                                             .copyWith(
                                               color: Theme.of(context)
@@ -597,9 +573,8 @@ class _NewWalletRecoveryPhraseWarningViewState
                                               ? STextStyles.desktopTextMedium(
                                                   context,
                                                 )
-                                              : STextStyles.baseXS(
-                                                  context,
-                                                ).copyWith(height: 1.3),
+                                              : STextStyles.baseXS(context)
+                                                    .copyWith(height: 1.3),
                                         ),
                                       ),
                                     ],
