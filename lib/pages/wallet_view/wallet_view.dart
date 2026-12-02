@@ -93,6 +93,7 @@ import '../churning/churning_view.dart';
 import '../coin_control/coin_control_view.dart';
 import '../exchange_view/wallet_initiated_exchange_view.dart';
 import '../slatepack/slatepack_view.dart';
+import '../bip39_migration/bip39_migration_view.dart';
 import '../masternodes/masternodes_home_view.dart';
 import '../monkey/monkey_view.dart';
 import '../namecoin_names/namecoin_names_home_view.dart';
@@ -503,6 +504,7 @@ class _WalletViewState extends ConsumerState<WalletView> {
     final wallet = ref.watch(pWallets).getWallet(walletId);
 
     final viewOnly = wallet is ViewOnlyOptionInterface && wallet.isViewOnly;
+    final showBip39Migration = ref.watch(pShowBip39Migration(walletId));
 
     return ConditionalParent(
       condition: _rescanningOnOpen,
@@ -1183,6 +1185,27 @@ class _WalletViewState extends ConsumerState<WalletView> {
                         onTap: () {
                           Navigator.of(context).pushNamed(
                             SparkCoinsView.routeName,
+                            arguments: widget.walletId,
+                          );
+                        },
+                      ),
+                    if (showBip39Migration)
+                      WalletNavigationBarItemData(
+                        label: "Migrate",
+                        icon: SvgPicture.asset(
+                          Assets.svg.recycle,
+                          height: 20,
+                          width: 20,
+                          colorFilter: ColorFilter.mode(
+                            Theme.of(context)
+                                .extension<StackColors>()!
+                                .bottomNavIconIcon,
+                            BlendMode.srcIn,
+                          ),
+                        ),
+                        onTap: () {
+                          Navigator.of(context).pushNamed(
+                            Bip39MigrationView.routeName,
                             arguments: widget.walletId,
                           );
                         },
