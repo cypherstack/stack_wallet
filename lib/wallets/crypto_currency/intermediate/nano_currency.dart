@@ -24,8 +24,10 @@ abstract class NanoCurrency extends Bip39Currency {
   @override
   int get defaultSeedPhraseLength => 24;
 
+  // nanodart reads the mnemonic as the raw 32 byte seed, so only 24 words
+  // can derive keys.
   @override
-  List<int> get possibleMnemonicLengths => [defaultSeedPhraseLength, 12];
+  List<int> get possibleMnemonicLengths => [defaultSeedPhraseLength];
 
   @override
   bool validateAddress(String address) =>

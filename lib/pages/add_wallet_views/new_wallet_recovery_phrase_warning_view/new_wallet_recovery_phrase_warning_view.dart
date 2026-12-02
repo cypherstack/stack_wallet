@@ -43,6 +43,11 @@ import '../new_wallet_options/new_wallet_options_view.dart';
 import '../new_wallet_recovery_phrase_view/new_wallet_recovery_phrase_view.dart';
 import 'recovery_phrase_explanation_dialog.dart';
 
+/// The passphrase stored with a new wallet. A coin without passphrase support
+/// always gets an empty one, whichever options screen the user came through.
+String newWalletMnemonicPassphrase(CryptoCurrency coin, String? entered) =>
+    coin.hasMnemonicPassphraseSupport ? entered ?? "" : "";
+
 class NewWalletRecoveryPhraseWarningView extends ConsumerStatefulWidget {
   const NewWalletRecoveryPhraseWarningView({
     super.key,
@@ -191,27 +196,13 @@ class _NewWalletRecoveryPhraseWarningViewState
             ref.read(pNewWalletOptions)?.mnemonicWordsCount ??
             info.coin.defaultSeedPhraseLength;
       } else if (wordCount > 0) {
-        if (ref.read(pNewWalletOptions.state).state != null) {
-          if (coin.hasMnemonicPassphraseSupport) {
-            mnemonicPassphrase = ref
-                .read(pNewWalletOptions.state)
-                .state!
-                .mnemonicPassphrase;
-          } else {
-            // this may not be epiccash and sol specific?
-            if (coin is Epiccash ||
-                coin is Mimblewimblecoin ||
-                coin is Solana) {
-              mnemonicPassphrase = "";
-            }
-          }
-
-          wordCount = ref
-              .read(pNewWalletOptions.state)
-              .state!
-              .mnemonicWordsCount;
-        } else {
-          mnemonicPassphrase = "";
+        final options = ref.read(pNewWalletOptions.state).state;
+        mnemonicPassphrase = newWalletMnemonicPassphrase(
+          coin,
+          options?.mnemonicPassphrase,
+        );
+        if (options != null) {
+          wordCount = options.mnemonicWordsCount;
         }
 
         if (wordCount < 12 || 24 < wordCount || wordCount % 3 != 0) {

@@ -6,6 +6,7 @@ import 'package:nanodart/nanodart.dart' show NanoMnemomics;
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
+import 'package:stackwallet/pages/add_wallet_views/new_wallet_recovery_phrase_warning_view/new_wallet_recovery_phrase_warning_view.dart';
 import 'package:stackwallet/services/node_service.dart';
 import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
 import 'package:stackwallet/utilities/prefs.dart';
@@ -24,7 +25,6 @@ const _words24 =
     'abandon abandon abandon abandon abandon abandon '
     'abandon abandon abandon abandon abandon art';
 
-// Reproduces the Nano/Banano "advanced" create failure on staging.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Isar isar;
@@ -59,27 +59,40 @@ void main() {
     mnemonicPassphrase: passphrase,
   );
 
-  // NewWalletRecoveryPhraseWarningView leaves mnemonicPassphrase null when
-  // advanced options are set and the coin has no passphrase support, unless
-  // it is Epic, MWC or Solana.
-  for (final coin in [
-    Nano(CryptoCurrencyNetwork.main),
-    Banano(CryptoCurrencyNetwork.main),
-    Tezos(CryptoCurrencyNetwork.main),
+  // Nano, Banano and Tezos have no passphrase support but do reach the
+  // advanced options screen. It used to hand Wallet.create a null passphrase.
+  for (final (coin, words) in [
+    (Nano(CryptoCurrencyNetwork.main), _words24),
+    (Banano(CryptoCurrencyNetwork.main), _words24),
+    (Tezos(CryptoCurrencyNetwork.main), _words24),
+    (Tezos(CryptoCurrencyNetwork.main), _words12),
   ]) {
-    test('advanced create passes a null passphrase for ${coin.prettyName}', () {
-      expect(
-        create(coin, _words24, null),
-        throwsA(
-          isA<TypeError>().having(
-            (e) => e.toString(),
-            'message',
-            contains('Null check operator'),
-          ),
-        ),
-      );
-    });
+    final count = words.split(' ').length;
+    test(
+      'advanced create works for ${coin.prettyName} ($count words)',
+      () async {
+        final passphrase = newWalletMnemonicPassphrase(
+          coin,
+          'typed but unused',
+        );
+        expect(passphrase, '');
+        final wallet = await create(coin, words, passphrase);
+        await wallet.init();
+        expect(await wallet.getCurrentReceivingAddress(), isNotNull);
+      },
+    );
   }
+
+  test('passphrase coins keep what the user typed', () {
+    final btc = Bitcoin(CryptoCurrencyNetwork.main);
+    expect(newWalletMnemonicPassphrase(btc, 'hunter2'), 'hunter2');
+    expect(newWalletMnemonicPassphrase(btc, null), '');
+  });
+
+  test('Nano based coins only offer 24 words', () {
+    expect(Nano(CryptoCurrencyNetwork.main).possibleMnemonicLengths, [24]);
+    expect(Banano(CryptoCurrencyNetwork.main).possibleMnemonicLengths, [24]);
+  });
 
   test('default 24 word Nano wallet gets an address', () async {
     final wallet = await create(Nano(CryptoCurrencyNetwork.main), _words24, '');
@@ -88,13 +101,12 @@ void main() {
     expect(address?.value, startsWith('nano_'));
   });
 
-  test('12 word Nano wallet is created but has no address', () async {
+  // Why 12 words is off for Nano: init swallows the derivation error, so a
+  // 12 word wallet would open with a seed and no receiving address.
+  test('a 12 word Nano wallet cannot derive an address', () async {
     final wallet = await create(Nano(CryptoCurrencyNetwork.main), _words12, '');
-    // init swallows the derivation error, so the user lands in a wallet
-    // with a seed and no receiving address.
     await wallet.init();
     expect(await wallet.getCurrentReceivingAddress(), isNull);
-    // Restore derives through the same call, so it fails outright.
     expect(
       () => NanoMnemomics.mnemonicListToSeed(_words12.split(' ')),
       throwsA(
