@@ -21,6 +21,11 @@ case "$protoc" in
         exit 1 ;;
 esac
 
+if [ -L "$config" ] && [ ! -e "$config" ]; then
+    echo >&2 "[ERROR] $config is a symbolic link to a file that does not exist. Fix the link, or add this to the [env] table of your cargo config yourself:"
+    echo >&2 "        PROTOC = \"$protoc\""
+    exit 1
+fi
 if [ ! -e "$config" ]; then
     mkdir -p "$(dirname "$config")"
     printf '[env]\n%s\n' "$line" > "$config"
@@ -39,12 +44,15 @@ fi
 state="$(awk -v marker="$marker" '
     function show(v) { return v == "" ? "-" : v }
     { sub(/\r$/, "") }
+    NR == 1 { sub(/^\357\273\277/, "") }
     /"""|'"'''"'/ { unsure = 1 }
     /^[ \t]*\[\[[ \t]*["'"'"']?env/ { unsure = 1 }
     /^[ \t]*\[\[/ { cur = "[[array]]"; next }
     /^[ \t]*\[[^],=[]*\][ \t]*(#.*)?$/ {
-        h = $0; sub(/^[ \t]*\[[ \t]*/, "", h); sub(/[ \t]*\][ \t]*(#.*)?$/, "", h); cur = h
-        if (h ~ /^["'"'"']/ && h ~ /env/) unsure = 1
+        h = $0; sub(/^[ \t]*\[[ \t]*/, "", h); sub(/[ \t]*\][ \t]*(#.*)?$/, "", h)
+        # A quote anywhere in a header that mentions env ("env", env."PROTOC", ...) is not read.
+        if (h ~ /["'"'"']/ && h ~ /env/) unsure = 1
+        gsub(/[ \t]/, "", h); cur = h
         if (cur == "env" && !envline) envline = NR
         if (cur == "env.PROTOC") own = "table"
         next
@@ -102,6 +110,11 @@ else
     { cat "$config"; printf '\n[env]\n%s\n' "$line"; } > "$tmp"
 fi
 
+if [ ! -w "$config" ]; then
+    echo >&2 "[ERROR] $config is not writable. Make it writable, or add this to its [env] table yourself:"
+    echo >&2 "        PROTOC = \"$protoc\""
+    exit 1
+fi
 # Write into the existing file, so that a symlink and the permissions stay as they are.
 cat "$tmp" > "$config"
 echo "[OK] Set PROTOC=$protoc in $config; the other settings are unchanged."

@@ -217,6 +217,22 @@ jobs:
           make -n bootstrap-xcode-download PLATFORM=Darwin STACK_XCODE_VERSION= | grep -qF -- "-v $pin"
           if out="$(make -n build-android VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Darwin ANDROID_FHS=1 2>&1)"; then echo 'ANDROID_FHS=1 on macOS must be refused' >&2; exit 1; fi
           echo "$out" | grep -q 'ANDROID_FHS=1 needs Linux' || { echo "wrong reason: $out" >&2; exit 1; }
+          # build_app.sh must refuse with a failing exit code when make runs it (a refusal at its
+          # confirmation prompt would otherwise let the build go on): every call carries it.
+          for t in 'build-macos PLATFORM=Darwin' 'build-linux PLATFORM=Linux' 'build-windows PLATFORM=MINGW64_NT-10.0' 'build-ios PLATFORM=Darwin' 'build-android PLATFORM=Darwin'; do
+            out="$(make -n $t VERSION=0.0.0 BUILD_NUM=1)" || { echo "make -n $t failed" >&2; exit 1; }
+            calls="$(printf '%s\n' "$out" | grep -c '\./build_app\.sh -' || true)"
+            marked="$(printf '%s\n' "$out" | grep '\./build_app\.sh -' | grep -c 'BUILD_APP_DECLINE_EXIT=1' || true)"
+            if [ "$calls" -lt 1 ] || [ "$calls" != "$marked" ]; then echo "make $t: $marked of $calls build_app.sh calls set BUILD_APP_DECLINE_EXIT=1" >&2; exit 1; fi
+          done
+          # build-linux writes the cargo config only where cargo needs it: a pub cache inside the
+          # checkout (NixOS has /etc/NIXOS, which the runner lacks), and not with the default one.
+          out="$(make -n build-linux VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Linux PUB_CACHE="$PWD/.pub-cache-probe")" || { echo 'make -n build-linux with a PUB_CACHE in the checkout failed' >&2; exit 1; }
+          echo "$out" | grep -q 'set_cargo_protoc\.sh' || { echo 'a PUB_CACHE inside the checkout must run set_cargo_protoc.sh' >&2; exit 1; }
+          if [ ! -e /etc/NIXOS ]; then
+            out="$(make -n build-linux VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Linux)" || { echo 'make -n build-linux failed' >&2; exit 1; }
+            if echo "$out" | grep -q 'set_cargo_protoc\.sh'; then echo 'the default pub cache must not touch .cargo/config.toml' >&2; exit 1; fi
+          fi
       # build-linux edits a developer's .cargo/config.toml: check what it keeps and what it writes.
       - name: set_cargo_protoc keeps the other settings
         run: |
@@ -242,6 +258,8 @@ jobs:
           printf '[env]\nPROTOC = "/nix/store/gone/bin/protoc"\nA = "1"\n' > dead.toml
           ok run dead.toml /new/protoc
           ok grep -q '/new/protoc' dead.toml; no grep -q gone dead.toml; ok grep -qx 'A = "1"' dead.toml
+          printf '[env . PROTOC]\nvalue = "/bin/sh"\n' > tab.toml; cp tab.toml tab.before
+          ok run tab.toml /new/protoc; ok cmp tab.toml tab.before
           # PROTOC under another table does not count
           printf '[other]\nPROTOC = "/bin/sh"\n' > oth.toml; ok run oth.toml /new/protoc
           ok test "$(grep -c '^\[env\]' oth.toml)" = 1; ok grep -qx 'PROTOC = "/bin/sh"' oth.toml
@@ -255,7 +273,8 @@ jobs:
           printf '["env"]\nA = "1"\n' > t2.toml
           printf '[env]\n"PROTOC" = "/bin/sh"\n' > t3.toml
           printf 'x = """\n[env]\n"""\n' > t4.toml
-          for t in t1 t2 t3 t4; do cp $t.toml $t.before; no run $t.toml /new/protoc; ok cmp $t.toml $t.before; done
+          printf '[env."PROTOC"]\nvalue = "/bin/sh"\n' > t5.toml
+          for t in t1 t2 t3 t4 t5; do cp $t.toml $t.before; no run $t.toml /new/protoc; ok cmp $t.toml $t.before; done
           # a symlink stays a symlink
           ln -s a.toml link.toml; ok run link.toml /link/protoc
           ok test -L link.toml; ok grep -q '/link/protoc' a.toml
@@ -288,3 +307,22 @@ jobs:
             echo 'require-version accepted a multi-line BUILD_NUM' >&2
             exit 1
           fi
+          # A $(shell ...) inside VERSION or BUILD_NUM must never run, in make or in a recipe.
+          d="$(mktemp -d)"
+          make require-version 'VERSION=$(shell touch '"$d"'/ran)' BUILD_NUM=1 >/dev/null 2>&1 || true
+          make require-version VERSION=0.0.0 'BUILD_NUM=$(shell touch '"$d"'/ran2)' >/dev/null 2>&1 || true
+          if ls "$d"/ran* >/dev/null 2>&1; then echo 'a $(shell ...) in VERSION/BUILD_NUM was executed' >&2; exit 1; fi
+          # The release-tag rule: only tags behind HEAD count, and BUILD_NUM may not be below the latest.
+          repo="$(mktemp -d)"; cp Makefile "$repo/"
+          (
+            cd "$repo"
+            git init -q
+            git -c user.name=t -c user.email=t@t commit -q --allow-empty -m a; git tag build_300
+            git -c user.name=t -c user.email=t@t commit -q --allow-empty -m b; git tag build_316
+            git checkout -q build_300
+            make require-version VERSION=0.0.0 BUILD_NUM=300 >/dev/null 2>&1 || { echo 'at build_300, BUILD_NUM=300 must pass' >&2; exit 1; }
+            if make require-version VERSION=0.0.0 BUILD_NUM=299 >/dev/null 2>&1; then echo 'at build_300, BUILD_NUM=299 must be refused' >&2; exit 1; fi
+            make require-version VERSION=0.0.0 BUILD_NUM=316 >/dev/null 2>&1 || { echo 'a newer BUILD_NUM must pass' >&2; exit 1; }
+            git checkout -q build_316
+            if make require-version VERSION=0.0.0 BUILD_NUM=300 >/dev/null 2>&1; then echo 'at build_316, BUILD_NUM=300 must be refused' >&2; exit 1; fi
+          )
