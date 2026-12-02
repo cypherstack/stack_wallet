@@ -9,6 +9,7 @@ import 'package:logger/logger.dart' show Level;
 import 'package:mockito/mockito.dart';
 import 'package:mutex/mutex.dart';
 import 'package:platform/platform.dart';
+import 'package:stackwallet/widgets/icon_widgets/x_icon.dart';
 import 'package:stackwallet/db/hive/db.dart';
 import 'package:stackwallet/models/isar/stack_theme.dart';
 import 'package:stackwallet/models/node_model.dart';
@@ -26,6 +27,7 @@ import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
 import 'package:stackwallet/utilities/logger.dart';
 import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/utilities/test_node_connection.dart';
+import 'package:stackwallet/utilities/tor_plain_net_option_enum.dart';
 import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
@@ -403,6 +405,292 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(node().trustedCertificatePem, pem);
+  });
+
+  testWidgets('Grin onion nodes stay Tor-only with plain HTTP', (tester) async {
+    coin = Grin(CryptoCurrencyNetwork.main);
+    final data = NodeFormData();
+    await pump(
+      tester,
+      Scaffold(
+        body: SingleChildScrollView(
+          child: NodeForm(
+            data: data,
+            secureStore: storage,
+            readOnly: false,
+            coin: coin,
+          ),
+        ),
+      ),
+    );
+
+    await tester.enterText(
+      find.byKey(const Key('addCustomNodeNodeAddressFieldKey')),
+      'http://wallet.example.onion',
+    );
+    await tester.pump();
+
+    Finder option(String label) => find.byWidgetPredicate(
+      (widget) =>
+          widget is RadioTextButton<TorPlainNetworkOption> &&
+          widget.label == label,
+    );
+    final clear = option('Only non-TOR traffic');
+    final both = option('Allow both');
+    expect(data.netOption, TorPlainNetworkOption.tor);
+    expect(data.useSSL, false);
+    expect(find.text('API secret (optional)'), findsOneWidget);
+    expect(
+      tester.widget<RadioTextButton<TorPlainNetworkOption>>(clear).enabled,
+      false,
+    );
+    expect(
+      tester.widget<RadioTextButton<TorPlainNetworkOption>>(both).enabled,
+      false,
+    );
+
+    // RadioTextButton's label gesture also calls onChanged, so the form-level
+    // policy must reject this path as well as disabling the Radio itself.
+    await tester.tap(find.text('Only non-TOR traffic'));
+    await tester.pump();
+    expect(data.netOption, TorPlainNetworkOption.tor);
+
+    await tester.enterText(
+      find.byKey(const Key('addCustomNodeNodeAddressFieldKey')),
+      'https://node.example',
+    );
+    await tester.pump();
+    expect(
+      tester.widget<RadioTextButton<TorPlainNetworkOption>>(clear).enabled,
+      true,
+    );
+    await tester.tap(find.text('Only non-TOR traffic'));
+    await tester.pump();
+    expect(data.netOption, TorPlainNetworkOption.clear);
+    expect(data.useSSL, true);
+  });
+
+  testWidgets('a Grin host that stops being an onion host gets its earlier '
+      'network and SSL settings back', (tester) async {
+    coin = Grin(CryptoCurrencyNetwork.main);
+    final data = NodeFormData();
+    await pump(
+      tester,
+      Scaffold(
+        body: SingleChildScrollView(
+          child: NodeForm(
+            data: data,
+            secureStore: storage,
+            readOnly: false,
+            coin: coin,
+          ),
+        ),
+      ),
+    );
+    final field = find.byKey(const Key('addCustomNodeNodeAddressFieldKey'));
+    await tester.enterText(field, 'node.example');
+    await tester.pump();
+    await tester.tap(find.text('Use SSL'));
+    await tester.pump();
+    await tester.tap(find.text('Only non-TOR traffic'));
+    await tester.pump();
+    expect(data.useSSL, true);
+    expect(data.netOption, TorPlainNetworkOption.clear);
+
+    await tester.enterText(field, 'wallet.example.onion');
+    await tester.pump();
+    expect(data.netOption, TorPlainNetworkOption.tor);
+    expect(data.useSSL, false);
+
+    await tester.enterText(field, 'other.example');
+    await tester.pump();
+    expect(data.netOption, TorPlainNetworkOption.clear);
+    expect(data.useSSL, true);
+  });
+
+  testWidgets('clearing a Grin onion host with X puts back the earlier '
+      'settings, and a network option picked after it stays', (tester) async {
+    coin = Grin(CryptoCurrencyNetwork.main);
+    final data = NodeFormData();
+    await pump(
+      tester,
+      Scaffold(
+        body: SingleChildScrollView(
+          child: NodeForm(
+            data: data,
+            secureStore: storage,
+            readOnly: false,
+            coin: coin,
+          ),
+        ),
+      ),
+    );
+    final field = find.byKey(const Key('addCustomNodeNodeAddressFieldKey'));
+    await tester.enterText(field, 'node.example');
+    await tester.pump();
+    await tester.tap(find.text('Use SSL'));
+    await tester.pump();
+    expect(data.useSSL, true);
+    await tester.enterText(field, 'wallet.example.onion');
+    await tester.pump();
+    expect(data.netOption, TorPlainNetworkOption.tor);
+    expect(data.useSSL, false);
+
+    await tester.tap(find.descendant(of: field, matching: find.byType(XIcon)));
+    await tester.pump();
+    expect(data.netOption, TorPlainNetworkOption.both);
+    expect(data.useSSL, true);
+
+    await tester.tap(find.text('Only non-TOR traffic'));
+    await tester.pump();
+    await tester.enterText(field, 'n');
+    await tester.pump();
+    expect(data.netOption, TorPlainNetworkOption.clear);
+    expect(data.useSSL, true);
+  });
+
+  testWidgets('a Grin host without a scheme pasted over an http:// onion '
+      'host leaves the SSL box usable', (tester) async {
+    coin = Grin(CryptoCurrencyNetwork.main);
+    final data = NodeFormData();
+    await pump(
+      tester,
+      Scaffold(
+        body: SingleChildScrollView(
+          child: NodeForm(
+            data: data,
+            secureStore: storage,
+            readOnly: false,
+            coin: coin,
+          ),
+        ),
+      ),
+    );
+    final field = find.byKey(const Key('addCustomNodeNodeAddressFieldKey'));
+    await tester.enterText(field, 'http://');
+    await tester.pump();
+    await tester.enterText(field, 'http://wallet.example.onion');
+    await tester.pump();
+    expect(data.netOption, TorPlainNetworkOption.tor);
+    await tester.enterText(field, 'grinnode.live');
+    await tester.pump();
+    expect(data.netOption, TorPlainNetworkOption.both);
+    expect(data.useSSL, false);
+    await tester.tap(find.text('Use SSL'));
+    await tester.pump();
+    expect(data.useSSL, true);
+  });
+
+  testWidgets('a saved Grin onion node changed to a clearnet host gets the '
+      'public node defaults', (tester) async {
+    coin = Grin(CryptoCurrencyNetwork.main);
+    final data = NodeFormData();
+    await pump(
+      tester,
+      Scaffold(
+        body: SingleChildScrollView(
+          child: NodeForm(
+            node: NodeModel(
+              host: 'http://wallet.example.onion',
+              port: 3413,
+              name: 'onion',
+              id: 'onion-node',
+              useSSL: false,
+              enabled: true,
+              coinName: coin.identifier,
+              isFailover: false,
+              isDown: false,
+              torEnabled: true,
+              clearnetEnabled: false,
+              isPrimary: false,
+            ),
+            data: data,
+            secureStore: storage,
+            readOnly: false,
+            coin: coin,
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const Key('addCustomNodeNodeAddressFieldKey')),
+      'node.example',
+    );
+    await tester.pump();
+    expect(data.netOption, TorPlainNetworkOption.both);
+    expect(data.useSSL, true);
+  });
+
+  testWidgets('a saved Grin onion node opens with SSL off and its box '
+      'disabled', (tester) async {
+    coin = Grin(CryptoCurrencyNetwork.main);
+    final data = NodeFormData();
+    await pump(
+      tester,
+      Scaffold(
+        body: SingleChildScrollView(
+          child: NodeForm(
+            node: NodeModel(
+              host: 'wallet.example.onion',
+              port: 3413,
+              name: 'onion',
+              id: 'onion-node',
+              useSSL: true,
+              enabled: true,
+              coinName: coin.identifier,
+              isFailover: false,
+              isDown: false,
+              torEnabled: true,
+              clearnetEnabled: false,
+              isPrimary: false,
+            ),
+            data: data,
+            secureStore: storage,
+            readOnly: false,
+            coin: coin,
+          ),
+        ),
+      ),
+    );
+    expect(data.useSSL, false);
+    await tester.tap(find.text('Use SSL'));
+    await tester.pump();
+    expect(data.useSSL, false);
+  });
+
+  testWidgets('a Grin onion node typed with https:// says why it cannot be '
+      'tested', (tester) async {
+    coin = Grin(CryptoCurrencyNetwork.main);
+    bool? canTest;
+    await pump(
+      tester,
+      Scaffold(
+        body: SingleChildScrollView(
+          child: NodeForm(
+            data: NodeFormData(),
+            secureStore: storage,
+            readOnly: false,
+            coin: coin,
+            onChanged: (_, test) => canTest = test,
+          ),
+        ),
+      ),
+    );
+    final field = find.byKey(const Key('addCustomNodeNodeAddressFieldKey'));
+    await tester.enterText(
+      find.byKey(const Key('addCustomNodeNodePortFieldKey')),
+      '3413',
+    );
+
+    await tester.enterText(field, 'https://wallet.example.onion');
+    await tester.pump();
+    expect(find.text('Onion nodes must use http://.'), findsOneWidget);
+    expect(canTest, isFalse);
+
+    await tester.enterText(field, 'http://wallet.example.onion');
+    await tester.pump();
+    expect(find.text('Onion nodes must use http://.'), findsNothing);
+    expect(canTest, isTrue);
   });
 
   testWidgets(

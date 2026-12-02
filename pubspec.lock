@@ -1317,6 +1317,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.3.2"
+  grin_native:
+    dependency: "direct main"
+    description:
+      name: grin_native
+      sha256: "1d4cdaead41773a47d49ee86389d6ca807fa22e09240322df1ecdfd873db357c"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.0.1"
   grpc:
     dependency: transitive
     description:

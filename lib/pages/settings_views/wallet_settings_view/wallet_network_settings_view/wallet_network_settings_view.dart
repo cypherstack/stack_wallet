@@ -34,16 +34,21 @@ import '../../../../utilities/constants.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/crypto_currency/coins/epiccash.dart';
+import '../../../../wallets/crypto_currency/coins/grin.dart';
 import '../../../../wallets/crypto_currency/coins/litecoin.dart';
 import '../../../../wallets/crypto_currency/coins/mimblewimblecoin.dart';
 import '../../../../wallets/crypto_currency/coins/monero.dart';
 import '../../../../wallets/crypto_currency/coins/salvium.dart';
+import '../../../../wallets/crypto_currency/crypto_currency.dart'
+    show CryptoCurrency;
 import '../../../../wallets/crypto_currency/coins/wownero.dart';
 import '../../../../wallets/crypto_currency/intermediate/cryptonote_currency.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../wallets/wallet/impl/epiccash_wallet.dart';
+import '../../../../wallets/wallet/impl/grin_wallet.dart';
 import '../../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
+import '../../../../wallets/wallet/wallet.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/electrumx_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../../../widgets/animated_text.dart';
@@ -63,6 +68,23 @@ import '../../global_settings_view/tor_settings/tor_settings_view.dart';
 import '../../sub_widgets/nodes_list.dart';
 import 'sub_widgets/confirm_full_rescan.dart';
 import 'sub_widgets/rescanning_dialog.dart';
+
+/// Whether the sync line shows the blocks still to go for [wallet]. Grin
+/// counts blocks only while a scan is pending; a refresh has none to count.
+@visibleForTesting
+bool showsBlocksRemaining(
+  CryptoCurrency coin,
+  Wallet wallet, {
+  required bool mwebEnabled,
+}) {
+  if (wallet is GrinWallet) return wallet.isScanPending;
+  return coin is Monero ||
+      coin is Wownero ||
+      coin is Epiccash ||
+      coin is Salvium ||
+      coin is Mimblewimblecoin ||
+      (coin is Litecoin && mwebEnabled);
+}
 
 /// [eventBus] should only be set during testing
 class WalletNetworkSettingsView extends ConsumerStatefulWidget {
@@ -155,7 +177,9 @@ class _WalletNetworkSettingsViewState
             Navigator.of(context, rootNavigator: isDesktop).pop();
 
             final String message;
-            if (wallet is CryptonoteWallet || wallet is EpiccashWallet) {
+            if (wallet is CryptonoteWallet ||
+                wallet is EpiccashWallet ||
+                wallet is GrinWallet) {
               message = "Rescan started";
             } else {
               message = "Rescan completed";
@@ -280,6 +304,7 @@ class _WalletNetworkSettingsViewState
         coin is Epiccash ||
         coin is Salvium ||
         coin is Mimblewimblecoin ||
+        coin is Grin ||
         (coin is Litecoin &&
             ref.read(pWalletInfo(widget.walletId)).isMwebEnabled)) {
       _blocksRemainingSubscription = eventBus.on<BlocksRemainingEvent>().listen(
@@ -369,7 +394,23 @@ class _WalletNetworkSettingsViewState
       if (_percent < highestPercent) {
         _percent = highestPercent.clamp(0.0, 1.0);
       }
+    } else if (coin is Grin) {
+      final double highestPercent =
+          (ref.watch(pWallets).getWallet(widget.walletId) as GrinWallet)
+              .restoreProgress;
+      if (_percent < highestPercent) {
+        _percent = highestPercent.clamp(0.0, 1.0);
+      }
     }
+    final showBlocksRemaining = showsBlocksRemaining(
+      coin,
+      ref.watch(pWallets).getWallet(widget.walletId),
+      mwebEnabled:
+          coin is Litecoin &&
+          ref.watch(
+            pWalletInfo(widget.walletId).select((s) => s.isMwebEnabled),
+          ),
+    );
 
     return ConditionalParent(
       condition: !isDesktop,
@@ -642,16 +683,7 @@ class _WalletNetworkSettingsViewState
                                             .accentColorYellow,
                                       ),
                                 ),
-                                if (coin is Monero ||
-                                    coin is Wownero ||
-                                    coin is Epiccash ||
-                                    coin is Salvium ||
-                                    coin is Mimblewimblecoin ||
-                                    (coin is Litecoin &&
-                                        ref.watch(
-                                          pWalletInfo(widget.walletId)
-                                              .select((s) => s.isMwebEnabled),
-                                        )))
+                                if (showBlocksRemaining)
                                   Text(
                                     " (Blocks to go: ${_blocksRemaining == -1 ? "?" : _blocksRemaining})",
                                     style: STextStyles.syncPercent(context)

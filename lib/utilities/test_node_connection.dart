@@ -26,6 +26,7 @@ import 'connection_check/electrum_connection_check.dart';
 import 'logger.dart';
 import 'test_epic_box_connection.dart';
 import 'test_eth_node_connection.dart';
+import 'test_grin_node_connection.dart';
 import 'test_monero_node_connection.dart';
 import 'test_mwcmqs_connection.dart';
 import 'test_stellar_node_connection.dart';
@@ -166,6 +167,19 @@ Future<bool> testNodeConnection({
         }
       } catch (e, s) {
         Logging.instance.w("$e\n$s");
+      }
+      break;
+
+    case final Grin grin:
+      final data = await testGrinNodeConnection(
+        formData,
+        network: grin.grinNetwork,
+        prefs: read(prefsChangeNotifierProvider),
+        torService: () => read(pTorService),
+      );
+      if (data != null) {
+        testPassed = true;
+        onSuccess?.call(data);
       }
       break;
 
