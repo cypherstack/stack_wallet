@@ -9,8 +9,12 @@ abstract class NanoCurrency extends Bip39Currency {
 
   int get nanoAccountType;
 
+  /// SLIP-0044 coin type for the BIP39 path m/44'/coin'/index'.
+  int get bip44CoinType;
+
+  // Only BIP39 derivation uses it. See NanoDerivation.
   @override
-  bool get hasMnemonicPassphraseSupport => false;
+  bool get hasMnemonicPassphraseSupport => true;
 
   @override
   int get targetBlockTimeSeconds => 1; // TODO: Verify this
@@ -24,8 +28,15 @@ abstract class NanoCurrency extends Bip39Currency {
   @override
   int get defaultSeedPhraseLength => 24;
 
+  // 24 words can be either scheme; every other length is BIP39.
   @override
-  List<int> get possibleMnemonicLengths => [defaultSeedPhraseLength];
+  List<int> get possibleMnemonicLengths => [
+    defaultSeedPhraseLength,
+    12,
+    15,
+    18,
+    21,
+  ];
 
   @override
   bool validateAddress(String address) =>

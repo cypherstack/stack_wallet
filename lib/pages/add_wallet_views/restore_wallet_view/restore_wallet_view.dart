@@ -50,6 +50,7 @@ import '../../../wallets/wallet/supporting/epiccash_wallet_info_extension.dart';
 import '../../../wallets/wallet/supporting/mimblewimblecoin_wallet_info_extension.dart';
 import '../../../wallets/wallet/wallet.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/electrumx_interface.dart';
+import '../../../wallets/wallet/wallet_mixin_interfaces/nano_interface.dart';
 import '../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../widgets/desktop/desktop_app_bar.dart';
 import '../../../widgets/desktop/desktop_scaffold.dart';
@@ -68,6 +69,7 @@ import '../select_wallet_for_sol_token_view.dart';
 import '../select_wallet_for_token_view.dart';
 import '../verify_recovery_phrase_view/verify_recovery_phrase_view.dart';
 import 'confirm_recovery_dialog.dart';
+import 'sub_widgets/nano_derivation_dialog.dart';
 import 'sub_widgets/restore_failed_dialog.dart';
 import 'sub_widgets/restore_succeeded_dialog.dart';
 import 'sub_widgets/restoring_dialog.dart';
@@ -349,6 +351,23 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
             mnemonicPassphrase: widget.mnemonicPassphrase,
             mnemonic: mnemonic,
           );
+
+          // A 24 word Nano or Banano phrase is valid under two derivations.
+          // Settle it before init derives the first address.
+          if (wallet is NanoInterface &&
+              await wallet.hasAmbiguousNanoDerivation()) {
+            final derivation = mounted && isRestoring
+                ? await chooseNanoRestoreDerivation(
+                    context: context,
+                    wallet: wallet,
+                    isCancelled: () => !isRestoring,
+                  )
+                : null;
+            if (derivation == null || !isRestoring) {
+              throw Exception("Restore cancelled");
+            }
+            await wallet.setNanoDerivation(derivation);
+          }
 
           // TODO: extract interface with isRestore param
           switch (wallet) {

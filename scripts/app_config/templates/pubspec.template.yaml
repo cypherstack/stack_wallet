@@ -139,6 +139,7 @@ dependencies:
     git:
       url: https://github.com/cypherstack/stack-bip39.git
       ref: 20bc8ca0bf0a30c6965977a26c41475a9e862020
+  ed25519_hd_key: ^2.3.0
   bitbox:
     git:
       url: https://github.com/cypherstack/bitbox-flutter.git

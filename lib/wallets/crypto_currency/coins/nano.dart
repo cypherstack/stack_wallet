@@ -61,6 +61,9 @@ class Nano extends NanoCurrency {
   int get nanoAccountType => NanoAccountType.NANO;
 
   @override
+  int get bip44CoinType => 165;
+
+  @override
   NodeModel defaultNode({required bool isPrimary}) {
     switch (network) {
       case CryptoCurrencyNetwork.main:
@@ -86,10 +89,9 @@ class Nano extends NanoCurrency {
   }
 
   @override
-  DerivePathType get defaultDerivePathType =>
-      throw UnsupportedError(
-        "$runtimeType does not use bitcoin style derivation paths",
-      );
+  DerivePathType get defaultDerivePathType => throw UnsupportedError(
+    "$runtimeType does not use bitcoin style derivation paths",
+  );
 
   @override
   Uri defaultBlockExplorer(String txid) {

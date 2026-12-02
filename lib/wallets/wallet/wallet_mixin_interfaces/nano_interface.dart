@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:bip39/bip39.dart' as bip39;
+import 'package:ed25519_hd_key/ed25519_hd_key.dart';
 import 'package:isar_community/isar.dart';
 import 'package:nanodart/nanodart.dart';
 import 'package:tuple/tuple.dart';
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import '../../../app_config.dart';
 import '../../../exceptions/wallet/node_tor_mismatch_config_exception.dart';
@@ -22,6 +26,7 @@ import '../../../utilities/extensions/impl/string.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/tor_plain_net_option_enum.dart';
 import '../../crypto_currency/intermediate/nano_currency.dart';
+import '../../isar/models/wallet_info.dart';
 import '../../models/tx_data.dart';
 import '../intermediate/bip39_wallet.dart';
 
@@ -54,6 +59,70 @@ parseNanoSendState(Map<String, dynamic> accountInfo, BigInt sendAmount) {
     representative: accountInfo["representative"].toString(),
     balanceAfterSend: liveBalance - sendAmount,
   );
+}
+
+/// How a Nano or Banano phrase becomes keys. The same 24 words are valid
+/// under both, with different addresses.
+enum NanoDerivation {
+  /// The 24 words encode the 32 byte seed itself; key i is
+  /// blake2b(seed || i). Natrium, Nautilus "Import Standard", Nault "Nano
+  /// Mnemonic", Kalium, Banano Vault, and every 24 word wallet Stack made
+  /// before BIP39 support.
+  legacy,
+
+  /// BIP39 seed (with the passphrase), then SLIP-0010 ed25519 along
+  /// m/44'/coin'/i'. Ledger, Trust Wallet, Nault "BIP39 Mnemonic", Nautilus
+  /// "Import HD", Cake Wallet's default seed type.
+  bip39,
+}
+
+/// The scheme a wallet uses when none is stored: only a 24 word phrase
+/// without a passphrase can be legacy, and stays legacy so existing wallets
+/// keep their addresses.
+NanoDerivation defaultNanoDerivation({
+  required int wordCount,
+  required String passphrase,
+}) => wordCount == 24 && passphrase.isEmpty
+    ? NanoDerivation.legacy
+    : NanoDerivation.bip39;
+
+/// Private key for [index] of a BIP39 phrase, by SLIP-0010 ed25519 along
+/// m/44'/[coinType]'/[index]'. Nano expands the key with blake2b, which
+/// NanoKeys.createPublicKey handles. The passphrase is NFKD normalized as
+/// BIP39 requires, which the bip39 package doesn't do itself.
+Future<String> nanoBip39PrivateKey({
+  required String mnemonic,
+  required String passphrase,
+  required int coinType,
+  int index = 0,
+}) async {
+  final seed = bip39.mnemonicToSeed(
+    mnemonic,
+    passphrase: unorm.nfkd(passphrase),
+  );
+  final key = await ED25519_HD_KEY.derivePath("m/44'/$coinType'/$index'", seed);
+  return NanoHelpers.byteToHex(Uint8List.fromList(key.key)).toUpperCase();
+}
+
+/// Whether an account_info response shows an opened account.
+bool nanoAccountInfoIsOpen(Map<String, dynamic> response) =>
+    response["error"] == null && response["frontier"] != null;
+
+/// Whether a receivable response lists any blocks waiting for the account.
+bool nanoReceivableHasBlocks(Map<String, dynamic> response) {
+  final blocks = response["blocks"];
+  return (blocks is Map && blocks.isNotEmpty) ||
+      (blocks is List && blocks.isNotEmpty);
+}
+
+/// The scheme to restore with when exactly one has been used on chain.
+/// Null when both or neither have, so the user has to pick.
+NanoDerivation? pickNanoDerivation({
+  required bool legacyUsed,
+  required bool bip39Used,
+}) {
+  if (legacyUsed == bip39Used) return null;
+  return legacyUsed ? NanoDerivation.legacy : NanoDerivation.bip39;
 }
 
 mixin NanoInterface<T extends NanoCurrency> on Bip39Wallet<T> {
@@ -91,10 +160,89 @@ mixin NanoInterface<T extends NanoCurrency> on Bip39Wallet<T> {
         });
   }
 
-  Future<String> _getPrivateKeyFromMnemonic() async {
+  /// The scheme this wallet derives keys with.
+  Future<NanoDerivation> getNanoDerivation() async {
+    final stored = info.otherData[WalletInfoKeys.nanoDerivation] as String?;
+    if (stored != null) return NanoDerivation.values.byName(stored);
+    return defaultNanoDerivation(
+      wordCount: (await getMnemonicAsWords()).length,
+      passphrase: await getMnemonicPassphrase(),
+    );
+  }
+
+  /// Stores the scheme. Call before init on restore, since init derives the
+  /// first address.
+  Future<void> setNanoDerivation(NanoDerivation derivation) =>
+      info.updateOtherData(
+        newEntries: {WalletInfoKeys.nanoDerivation: derivation.name},
+        isar: mainDB.isar,
+      );
+
+  /// Whether the phrase is valid under both schemes, so a restore has to
+  /// pick one. A passphrase only exists under BIP39.
+  Future<bool> hasAmbiguousNanoDerivation() async =>
+      (await getMnemonicAsWords()).length == 24 &&
+      (await getMnemonicPassphrase()).isEmpty;
+
+  Future<String> _getPrivateKeyFromMnemonic([
+    NanoDerivation? derivation,
+  ]) async {
     final mnemonicList = await getMnemonicAsWords();
-    final seed = NanoMnemomics.mnemonicListToSeed(mnemonicList);
-    return NanoKeys.seedToPrivate(seed, 0);
+    switch (derivation ?? await getNanoDerivation()) {
+      case NanoDerivation.legacy:
+        final seed = NanoMnemomics.mnemonicListToSeed(mnemonicList);
+        return NanoKeys.seedToPrivate(seed, 0);
+      case NanoDerivation.bip39:
+        return nanoBip39PrivateKey(
+          mnemonic: mnemonicList.join(" "),
+          passphrase: await getMnemonicPassphrase(),
+          coinType: cryptoCurrency.bip44CoinType,
+        );
+    }
+  }
+
+  /// The first address under [derivation], whichever the wallet uses.
+  Future<String> nanoAddressFor(NanoDerivation derivation) async =>
+      NanoAccounts.createAccount(
+        cryptoCurrency.nanoAccountType,
+        NanoKeys.createPublicKey(await _getPrivateKeyFromMnemonic(derivation)),
+      );
+
+  /// Asks the node whether [address] has been used: opened, or with funds
+  /// waiting to be received. Throws if the node can't be reached.
+  Future<bool> nanoAccountIsUsed(String address) async {
+    _hackedCheckTorNodePrefs();
+    final node = getCurrentNode();
+    Future<Map<String, dynamic>> call(Map<String, String> body) async {
+      final response = await _httpClient.post(
+        url: Uri.parse(node.host),
+        headers: _buildHeaders(node.host),
+        body: jsonEncode(body),
+        proxyInfo: AppConfig.hasFeature(AppFeature.tor) && prefs.useTor
+            ? TorService.sharedInstance.getProxyInfo()
+            : null,
+      );
+      if (response.code != 200) {
+        throw Exception("Node returned ${response.code}");
+      }
+      return Map<String, dynamic>.from(jsonDecode(response.body) as Map);
+    }
+
+    final accountInfo = await call({
+      "action": "account_info",
+      "account": address,
+    });
+    if (nanoAccountInfoIsOpen(accountInfo)) return true;
+    final error = accountInfo["error"]?.toString();
+    if (error != null && error != "Account not found") {
+      throw Exception("account_info error: $error");
+    }
+    final receivable = await call({
+      "action": "receivable",
+      "account": address,
+      "count": "1",
+    });
+    return nanoReceivableHasBlocks(receivable);
   }
 
   Future<Address> _getAddressFromMnemonic() async {
