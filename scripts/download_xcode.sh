@@ -146,7 +146,8 @@ finish_install() {
         echo "[SUCCESS] ${TARGET_DIR} is Xcode ${XCODE_VERSION} (${BUILD_NUM}). Once, accept its license and set it up:"
         echo "  sudo \"${tool}\" -license        # read and accept"
         echo "  sudo \"${tool}\" -runFirstLaunch"
-        echo "It need not be selected: dnix source builds find it in /Applications. Only to build with it by default:"
+        echo "dnix source builds find it in /Applications, so it need not be selected, as long as a full Xcode is selected (the"
+        echo "Command Line Tools alone are not enough for make build-macos). To build with this one by default:"
         echo "  sudo xcode-select -s \"${TARGET_DIR}/Contents/Developer\""
     fi
 }
@@ -165,7 +166,7 @@ verify_apple_xcode() {
 }
 
 echo "================================================================="
-echo " Xcode from archive.org (hash + signature verified)"
+echo " Xcode from archive.org (SHA-1 and codesign verified)"
 echo "================================================================="
 echo " Xcode version : ${XCODE_VERSION} (build ${BUILD_NUM})"
 echo " Target        : ${TARGET_DIR}"
@@ -202,6 +203,7 @@ if [[ -e "$TARGET_DIR" ]]; then
         exit 0
     fi
     echo "[WARN] ${TARGET_DIR} exists with build '${CURRENT_BUILD}', expected '${BUILD_NUM}'. It will be replaced."
+    REPLACING=1
 fi
 
 if [[ $DRY_RUN -eq 1 ]]; then
@@ -215,6 +217,7 @@ mkdir -p "$(dirname "$TARGET_DIR")" 2>/dev/null || true
 
 if [[ $ASSUME_YES -eq 0 ]]; then
     echo "This downloads ~2 GB, needs ~20 GB free while extracting, and uses sudo only if ${TARGET_DIR} is not writable."
+    [[ ${REPLACING:-0} -eq 1 ]] && echo "It REPLACES the existing ${TARGET_DIR} (build '${CURRENT_BUILD}'), which is deleted first."
     echo "Redistribution of Xcode by third parties may conflict with Apple's license terms."
     if ! read -r -p "Continue? (yes/no): " ANSWER; then
         ANSWER=""
@@ -275,12 +278,12 @@ fi
 echo "[OK] SHA-1 matches."
 
 # 3. Authenticity: Apple's signature on the .xip
-echo "Verifying Apple signature..."
+echo "Checking the archive signature (pkgutil)..."
 if ! pkgutil --check-signature "$XIP_PATH"; then
     echo "[ERROR] Apple signature check failed. Not installing." >&2
     exit 1
 fi
-echo "[OK] Apple signature valid."
+echo "[OK] The archive is signed. Apple's code signature on the extracted app is checked below."
 
 # Remove the quarantine flag from the archive so that it is not copied to the extracted files.
 xattr -d com.apple.quarantine "$XIP_PATH" 2>/dev/null || true

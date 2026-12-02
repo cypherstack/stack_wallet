@@ -133,7 +133,8 @@ else
 endif
 
 # Right after the installer, this terminal does not have nix on PATH yet.
-NIX_DEFAULT_BINS ?= /nix/var/nix/profiles/default/bin/nix $(HOME)/.nix-profile/bin/nix
+# The shell reads the list: quote a path that has spaces.
+NIX_DEFAULT_BINS ?= /nix/var/nix/profiles/default/bin/nix "$$HOME/.nix-profile/bin/nix"
 
 bootstrap: ## Enter the Nix dev shell (primary toolchain; no-op when already inside)
 	@if [ -n "$$STACK_DEV_SHELL" ]; then \
@@ -147,7 +148,7 @@ bootstrap: ## Enter the Nix dev shell (primary toolchain; no-op when already ins
 			if [ -z "$$nix_bin" ] && [ -x "$$candidate" ]; then nix_bin="$$candidate"; fi; \
 		done; \
 		if [ -z "$$nix_bin" ]; then \
-			echo >&2 "[ERROR] Nix is not installed. Every build needs Nix: run '"'"'make bootstrap-nix'"'"' (or see https://nixos.org/download/)."; \
+			echo >&2 "[ERROR] Nix is not installed. Every build needs Nix: run 'make bootstrap-nix' (or see https://nixos.org/download/)."; \
 			exit 1; \
 		fi; \
 		echo "Entering the Nix dev shell. Run 'make build-$(if $(filter Darwin,$(PLATFORM)),macos,linux) VERSION=... BUILD_NUM=...' inside it."; \
@@ -190,8 +191,8 @@ require-version: ## Fail unless VERSION/BUILD_NUM are valid and BUILD_NUM is not
 	@# build recipes insert it into shell commands, where a newline would start a second one.
 	@case "$$RV_VERSION" in *[!0-9A-Za-z.-]*) echo >&2 "[ERROR] VERSION may contain only digits, letters, dots and hyphens."; exit 1;; esac
 	@case "$$RV_BUILD_NUM" in *[!0-9]*) echo >&2 "[ERROR] BUILD_NUM may contain only digits."; exit 1;; esac
-	@printf '%s' "$$RV_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$$' || { echo >&2 "[ERROR] VERSION must be x.y.z or x.y.z-suffix (got '$$RV_VERSION'; latest release tag: $$(git tag -l 'build_*' --sort=-v:refname 2>/dev/null | head -n1))."; exit 1; }
-	@printf '%s' "$$RV_BUILD_NUM" | grep -Eq '^(0|[1-9][0-9]{0,8})$$' || { echo >&2 "[ERROR] BUILD_NUM must be a plain number without leading zeros, at most 9 digits (got '$$RV_BUILD_NUM'; latest release tag: $$(git tag -l 'build_*' --sort=-v:refname 2>/dev/null | head -n1))."; exit 1; }
+	@printf '%s' "$$RV_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$$' || { echo >&2 "[ERROR] VERSION must be x.y.z or x.y.z-suffix (got '$$RV_VERSION'; latest release tag behind this commit: $$(git tag --merged HEAD -l 'build_*' --sort=-v:refname 2>/dev/null | head -n1))."; exit 1; }
+	@printf '%s' "$$RV_BUILD_NUM" | grep -Eq '^(0|[1-9][0-9]{0,8})$$' || { echo >&2 "[ERROR] BUILD_NUM must be a plain number without leading zeros, at most 9 digits (got '$$RV_BUILD_NUM'; latest release tag behind this commit: $$(git tag --merged HEAD -l 'build_*' --sort=-v:refname 2>/dev/null | head -n1))."; exit 1; }
 	@# Only tags contained in HEAD count, so an older release can still be rebuilt.
 	@latest="$$(git tag --merged HEAD -l 'build_*' --sort=-v:refname 2>/dev/null | sed -n 's/^build_\([0-9][0-9]*\)$$/\1/p' | head -n1)"; \
 	if [ -n "$$latest" ]; then \
@@ -316,20 +317,24 @@ SCCACHE_CARGO_CONFIG ?= $(HOME)/.cargo/config.toml
 
 # That file also applies outside the Nix shell, where sccache is not on PATH: cargo gets a small
 # wrapper instead. Its name has to be "sccache", or the cc crate does not use it for C code.
-SCCACHE_WRAPPER = $(abspath $(dir $(SCCACHE_CARGO_CONFIG))stack-sccache/sccache)
-
+# The shell works out the paths, not make: they may contain spaces.
 sccache-setup: ## Opt-in: use sccache for the Rust/C builds run by native-asset hooks (writes ~/.cargo/config.toml if absent)
 	@command -v sccache >/dev/null 2>&1 || { echo >&2 "[ERROR] sccache is not installed (it is part of the Nix dev shell: make bootstrap)."; exit 1; }
-	@mkdir -p "$(dir $(SCCACHE_WRAPPER))"
-	@printf '%s\n' '#!/bin/sh' '# Written by make sccache-setup. Without sccache on PATH the compiler runs directly.' \
-		'if command -v sccache >/dev/null 2>&1; then exec sccache "$$@"; fi' 'exec "$$@"' > "$(SCCACHE_WRAPPER)"
-	@chmod +x "$(SCCACHE_WRAPPER)"
-	@if [ -e "$(SCCACHE_CARGO_CONFIG)" ]; then \
-		echo "[INFO] $(SCCACHE_CARGO_CONFIG) already exists, not touching it. To use sccache, it needs:"; \
-		printf '  [build]\n  rustc-wrapper = "%s"\n' "$(SCCACHE_WRAPPER)"; \
+	@cfg="$(SCCACHE_CARGO_CONFIG)"; case "$$cfg" in /*) ;; *) cfg="$$PWD/$$cfg" ;; esac; \
+	wrapper="$$(dirname "$$cfg")/stack-sccache/sccache"; \
+	mkdir -p "$$(dirname "$$wrapper")" || exit 1; \
+	printf '%s\n' '#!/bin/sh' '# Written by make sccache-setup. Without sccache on PATH the compiler runs directly.' \
+		'if command -v sccache >/dev/null 2>&1; then exec sccache "$$@"; fi' 'exec "$$@"' > "$$wrapper" || exit 1; \
+	chmod +x "$$wrapper" || exit 1; \
+	if [ -e "$$cfg" ]; then \
+		echo "[INFO] $$cfg already exists, not touching it. To use sccache, it needs:"; \
+		printf '  [build]\n  rustc-wrapper = "%s"\n' "$$wrapper"; \
+		if grep -Eq 'rustc-wrapper[[:space:]]*=[[:space:]]*"sccache"' "$$cfg"; then \
+			echo "[WARN] It has rustc-wrapper = \"sccache\" (an earlier version of this target wrote that): cargo fails with it outside the Nix shell. Replace it with the line above."; \
+		fi; \
 	else \
-		printf '[build]\nrustc-wrapper = "%s"\n' "$(SCCACHE_WRAPPER)" > "$(SCCACHE_CARGO_CONFIG)"; \
-		echo "[OK] Wrote $(SCCACHE_CARGO_CONFIG). Remove the file to turn sccache off."; \
+		printf '[build]\nrustc-wrapper = "%s"\n' "$$wrapper" > "$$cfg" || exit 1; \
+		echo "[OK] Wrote $$cfg. Remove the file to turn sccache off."; \
 	fi
 	@echo "Flutter's build hooks only see this file, not RUSTC_WRAPPER or CARGO_HOME. Hit rate: make cache-stats."
 
@@ -349,6 +354,12 @@ clean: ## Remove artifacts and fix permissions
 	@echo "[OK] Removed the Flutter build output and local caches."
 
 # --- PLATFORM BUILDS ---
+
+# An earlier draft had SYSTEM_DEPS=1 for builds without Nix. Every build needs the Nix shell now,
+# so say so instead of ignoring the variable.
+ifneq ($(strip $(SYSTEM_DEPS)),)
+  $(error SYSTEM_DEPS is gone: every build uses the Nix shell, which provides the tools. See docs/building/make.md)
+endif
 
 # dnix mode: PREBUILTS=0 compiles the four dnix packages from source and verifies their
 # hashes; PREBUILTS=1 passes -d and takes the verified prebuilts. Source is the default in the

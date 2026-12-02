@@ -52,8 +52,9 @@ host.
 The two Rust toolchains and the Xcode version for dnix source builds are set at the top of
 `flake.nix`. The shell exports them as `STACK_RUST_VERSION`, `STACK_DNSSEC_RUST_VERSION` and
 `STACK_XCODE_VERSION`, which `make` reads. `make toolchain` shows them. Flutter and Go come
-from the pinned nixpkgs: change its revision in `flake.nix`, then run `nix flake lock`. The
-shell has Flutter 3.47.4; upstream CI uses 3.47.2.
+from the pinned nixpkgs: change its revision in `flake.nix`, then run `nix flake lock`.
+`flutter --version` in the shell shows its Flutter; upstream CI's is in the `Dockerfile`, and
+the two can differ.
 
 ## Reproducibility
 
@@ -62,8 +63,10 @@ both modes. Compiled files contain absolute paths and the commit hash. **To comp
 builds, use the same commit, `VERSION`, `BUILD_NUM`, checkout path, home directory and, on
 Linux, `PUB_CACHE`** (it defaults to `<checkout>/.pub-cache` on NixOS and to `~/.pub-cache`
 elsewhere). On NixOS, or with a `PUB_CACHE` inside the checkout, `make build-linux` also puts
-the flake's `PROTOC` into `.cargo/config.toml` in the checkout and leaves your other settings
-there alone.
+the flake's `PROTOC` into the `[env]` table of `.cargo/config.toml` in the checkout. It marks the
+line it wrote with a comment and only ever replaces that one. Every other setting stays, and so
+does a `PROTOC` of your own, unless it points to a program that does not exist. If the file
+defines `env` without an `[env]` table, the build stops and tells you what to add.
 
 Measured under these conditions at commit `6e7e57b1a`, two clean builds from fresh clones each:
 
@@ -103,8 +106,9 @@ another checkout path alone changed 17.
 | `bootstrap-xcode-download` | opt-in: downloads the Xcode pinned in `flake.nix` from archive.org and checks its SHA-1; only Apple's `xip` extracts it. Before installing, and before it runs or selects an Xcode that is already there, `codesign` must confirm Apple's unmodified Xcode of the pinned build. Needs 20 GB free, refuses to run in CI. `ARGS=-y` skips the question **and** selects that Xcode, accepts its licence and runs the first-launch setup |
 | `check-reqs`, `check-reqs-macos`, `check-sdk-macos`, `diagnose-env-macos` | check the shell, tools, Rust toolchains, Xcode and SDK; print the environment |
 
-`PREBUILTS=0` (the default) needs Xcode 27.0 in `/Applications`, next to the one you use if
-that is another version. It need not be selected.
+`PREBUILTS=0` (the default) needs the Xcode pinned in `flake.nix` (`make toolchain` shows it)
+in `/Applications`, next to the one you use if that is another version. It need not be
+selected, but a full Xcode has to be: the Command Line Tools alone are not enough.
 
 ## Linux
 
@@ -154,8 +158,7 @@ on one run also the Wownero DLL (`Trojan:Win32/Wacatac.A!ml`). The build then fa
 `MSB3073` in `INSTALL.vcxproj`, and the output does not mention the antivirus; the protection
 history in Windows Security does.
 
-It is not established whether these are false positives: the publisher of the binaries has not
-confirmed them. Until then, do not add antivirus exclusions for this build, and do not put DLLs
+We have not established whether these are false positives. Until that is clear, do not add antivirus exclusions for this build, and do not put DLLs
 from another source in their place (`pub` checks a package archive against `pubspec.lock` when it downloads it, not
 files copied into the cache later).
 
@@ -175,10 +178,11 @@ Android Studio route.
 
 ```sh
 make android-dev-key                 # once: a throw-away signing key, never for releases
-make build-android VERSION=x.y.z BUILD_NUM=nnn PREBUILTS=1
+make build-android VERSION=x.y.z BUILD_NUM=nnn
 ```
 
-`PREBUILTS=0` for Android needs an x86_64 Linux host.
+Android uses the verified prebuilts (`-d`) unless the Nix shell runs on x86_64 Linux, where it
+follows `PREBUILTS`. `ANDROID_PREBUILTS=0` asks for the source build and needs exactly that host.
 
 Two things differ from a normal Flutter setup:
 
@@ -198,7 +202,7 @@ Two things differ from a normal Flutter setup:
 | `build-macos`, `build-ios`, `build-linux` | configure the app (`build_app.sh`), fetch packages, `flutter build` (iOS without code signing). Linux also prepares the release bundle |
 | `build-windows`, `build-android` | see [Windows](#windows) and [Android](#android) |
 | `bootstrap`, `toolchain` | enter the Nix shell; show whether it is active, the pinned versions and tool paths |
-| `clean` | `flutter clean`, Pods, `build/` and native build folders in the Linux pub cache. The running Nix shell keeps working |
+| `clean` | `flutter clean`, Pods, `build/` and native build folders in the Linux pub cache. The running Nix shell keeps working: it keeps its helper files in `.nix-shell/`, which `make clean` leaves alone (`git clean -fdx` deletes them; then leave and re-enter the shell) |
 | `clean-app`, `clean-native` | remove build output but keep the native libraries; remove only the native libraries |
 | `sccache-setup`, `cache-stats` | opt-in sccache for the native builds; its statistics |
 

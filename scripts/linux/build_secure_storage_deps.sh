@@ -19,7 +19,7 @@ if ! [ -x "$(command -v git)" ]; then
 fi
 # Clone only when the checkout is missing. A failed fetch (offline) is fine when the tag is there:
 # the checkout below fails if it is not.
-if [ -d jsoncpp/.git ]; then
+if [ -e jsoncpp/.git ]; then
   git -C jsoncpp fetch origin tag "$JSONCPP_TAG" || echo "[WARN] jsoncpp: fetch failed; using the local checkout."
 else
   git clone https://github.com/open-source-parsers/jsoncpp.git jsoncpp
@@ -38,7 +38,7 @@ cd "$LINUX_DIRECTORY" || exit 1
 #pip3 install --user meson markdown tomli --upgrade
 # pip3 install --user gi-docgen
 cd build || exit 1
-if [ -d libsecret/.git ]; then
+if [ -e libsecret/.git ]; then
   git -C libsecret fetch origin tag "$LIBSECRET_TAG" || echo "[WARN] libsecret: fetch failed; using the local checkout."
 else
   git clone https://git.cypherstack.com/Cypher_Stack/libsecret.git libsecret

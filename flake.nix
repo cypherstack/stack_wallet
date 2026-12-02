@@ -18,7 +18,7 @@
         # The versions this repository builds with. This is the only place they are
         # written down: the dev shell installs the Rust toolchains and exports all of
         # them as STACK_* variables, which the Makefile reads. Flutter and Go come from
-        # the pinned nixpkgs above: the Nix shell has Flutter 3.47.4, upstream CI uses 3.47.2.
+        # the pinned nixpkgs above: `flutter --version` shows what the shell has.
         rustVersion = "1.99.1";        # Xelis and the other native-asset crates
         dnssecRustVersion = "1.90.0";  # OpenAlias/DNSSEC resolver, built from source in every app
         xcodeVersion = "27.0";         # dnix source builds need exactly this Xcode installed (side by side is fine)

@@ -44,7 +44,10 @@ exit 91
   Future<ProcessResult> runBuild({
     required bool fromScripts,
     required String confirmation,
+    // False: end the answer at end of input, as `printf yes |` or `yes -n` does.
+    bool newline = true,
     Map<String, String> overrides = const {},
+    Map<String, String> environment = const {},
   }) async {
     final options = {
       'v': '1.2.3',
@@ -53,14 +56,22 @@ exit 91
       'a': 'stack_wallet',
       ...overrides,
     };
-    final process = await Process.start('bash', [
-      fromScripts ? 'build_app.sh' : 'scripts/build_app.sh',
-      for (final option in options.entries) ...['-${option.key}', option.value],
-    ], workingDirectory: fromScripts ? scripts.path : root.path);
+    final process = await Process.start(
+      'bash',
+      [
+        fromScripts ? 'build_app.sh' : 'scripts/build_app.sh',
+        for (final option in options.entries) ...[
+          '-${option.key}',
+          option.value,
+        ],
+      ],
+      workingDirectory: fromScripts ? scripts.path : root.path,
+      environment: environment,
+    );
     final output = process.stdout.transform(utf8.decoder).join();
     final errors = process.stderr.transform(utf8.decoder).join();
     try {
-      process.stdin.writeln(confirmation);
+      process.stdin.write(newline ? '$confirmation\n' : confirmation);
       await process.stdin.close();
     } on IOException {
       // Invalid inputs can terminate before bash reads its confirmation input.
@@ -119,6 +130,40 @@ exit 91
         );
       }
     }
+
+    // `printf yes | build_app.sh` ends the answer without a newline.
+    test('reads "yes" that ends without a newline', () async {
+      final result = await runBuild(
+        fromScripts: false,
+        confirmation: 'yes',
+        newline: false,
+      );
+      expect(result.stdout, isNot(contains('No answer received')));
+      expect(result.stderr, isNot(contains('No answer received')));
+      expect(result.stdout, contains('Continuing...'));
+    });
+
+    test('reads "no" that ends without a newline as a refusal', () async {
+      final result = await runBuild(
+        fromScripts: false,
+        confirmation: 'no',
+        newline: false,
+      );
+      expect(result.exitCode, 0, reason: result.stderr as String);
+      expect(result.stderr, contains('Aborted.'));
+      expect(result.stdout, isNot(contains('Continuing...')));
+      expect(await pubspec.readAsString(), originalConfiguration);
+    });
+
+    test('BUILD_APP_DECLINE_EXIT=1 makes a refusal fail', () async {
+      final result = await runBuild(
+        fromScripts: false,
+        confirmation: 'no',
+        environment: {'BUILD_APP_DECLINE_EXIT': '1'},
+      );
+      expect(result.exitCode, 1);
+      expect(result.stderr, contains('Aborted.'));
+    });
   }, skip: Platform.isWindows ? 'Requires POSIX bash' : false);
 
   for (final toolchainStatus in [0, 42]) {

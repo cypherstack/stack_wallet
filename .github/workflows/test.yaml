@@ -178,7 +178,9 @@ jobs:
           expect_fail 'ANDROID_FHS must be 0 or 1' build-android PLATFORM=Linux ANDROID_FHS=2
           # The FHS environment is for NixOS only: it wraps the APK build when selected.
           make -n build-android VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Linux ANDROID_FHS=1 | grep -q 'stack-android-fhs.*build apk' || { echo 'ANDROID_FHS=1 must wrap the APK build' >&2; exit 1; }
-          if make -n build-android VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Linux ANDROID_FHS=0 | grep -q 'android-fhs'; then echo 'ANDROID_FHS=0 must not use the FHS environment' >&2; exit 1; fi
+          # (in two steps: a failing make would otherwise print nothing and pass the grep)
+          out="$(make -n build-android VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Linux ANDROID_FHS=0)" || { echo 'make -n build-android ANDROID_FHS=0 failed' >&2; exit 1; }
+          if echo "$out" | grep -q 'android-fhs'; then echo 'ANDROID_FHS=0 must not use the FHS environment' >&2; exit 1; fi
           # Every build needs Nix: without the flake's shell toolchain-check stops with an
           # explanation, inside it (STACK_DEV_SHELL) it passes, and Windows (Git Bash) is exempt.
           for plat in Linux Darwin; do
@@ -192,6 +194,7 @@ jobs:
           echo "$out" | grep -q 'supports x86_64 only' || { echo "wrong reason on ARM: $out" >&2; exit 1; }
           make check-linux PLATFORM=Linux UNAME_M=x86_64 >/dev/null
           if out="$(make toolchain-check PLATFORM=Darwin UNAME_M=x86_64 STACK_DEV_SHELL=1 2>&1)"; then echo 'Intel macOS has no Nix shell' >&2; exit 1; fi
+          echo "$out" | grep -q 'Intel macOS has no Nix shell' || { echo "wrong reason on Intel macOS: $out" >&2; exit 1; }
           # Mode selection: source only inside a Nix shell on a supported host.
           # The line has to exist: a failing make would otherwise count as "no -d".
           build_line() {
@@ -207,12 +210,36 @@ jobs:
           make -n clean PREBUILTS=0 STACK_DEV_SHELL= >/dev/null
           # Only this flake's shell counts, and bootstrap does not take another one for it.
           if out="$(make toolchain-check PLATFORM=Linux STACK_DEV_SHELL= IN_NIX_SHELL=impure NIX_STORE=/nix/store 2>&1)"; then echo 'another Nix shell must not count' >&2; exit 1; fi
+          echo "$out" | grep -q 'Nix shell is not active' || { echo "wrong reason for another Nix shell: $out" >&2; exit 1; }
           # The Xcode pin is known without the shell.
           pin="$(sed -n 's/^ *xcodeVersion = "\([^"]*\)";.*/\1/p' flake.nix)"
           [ -n "$pin" ]
           make -n bootstrap-xcode-download PLATFORM=Darwin STACK_XCODE_VERSION= | grep -qF -- "-v $pin"
           if out="$(make -n build-android VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Darwin ANDROID_FHS=1 2>&1)"; then echo 'ANDROID_FHS=1 on macOS must be refused' >&2; exit 1; fi
           echo "$out" | grep -q 'ANDROID_FHS=1 needs Linux' || { echo "wrong reason: $out" >&2; exit 1; }
+      # build-linux edits a developer's .cargo/config.toml: check what it keeps and what it writes.
+      - name: set_cargo_protoc keeps the other settings
+        run: |
+          set -eu
+          s="$PWD/scripts/linux/set_cargo_protoc.sh"; d="$(mktemp -d)"; cd "$d"
+          printf '[build]\njobs = 4\n\n[net]\nretry = 3\n' > a.toml
+          bash "$s" a.toml /new/protoc >/dev/null
+          grep -qx 'jobs = 4' a.toml && grep -qx 'retry = 3' a.toml && grep -qx '\[net\]' a.toml
+          grep -qx 'PROTOC = "/new/protoc" # set by make build-linux' a.toml
+          cp a.toml before.toml; bash "$s" a.toml /new/protoc >/dev/null; cmp a.toml before.toml
+          bash "$s" a.toml /newer/protoc >/dev/null
+          [ "$(grep -c PROTOC a.toml)" = 1 ] && grep -q '/newer/protoc' a.toml && grep -qx 'retry = 3' a.toml
+          printf '[env]\nPROTOC = "/bin/sh"\n' > own.toml; bash "$s" own.toml /new/protoc >/dev/null
+          [ "$(cat own.toml)" = "$(printf '[env]\nPROTOC = "/bin/sh"')" ]
+          printf '[env]\nPROTOC = "/nix/store/gone/bin/protoc"\n' > dead.toml; bash "$s" dead.toml /new/protoc >/dev/null
+          grep -q '/new/protoc' dead.toml && ! grep -q gone dead.toml
+          printf '[ env ]\nA = "1"\n' > sp.toml; bash "$s" sp.toml /new/protoc >/dev/null
+          [ "$(grep -c '^\[' sp.toml)" = 1 ] && grep -q '/new/protoc' sp.toml
+          printf 'env = { A = "1" }\n' > inl.toml
+          if bash "$s" inl.toml /new/protoc 2>/dev/null; then echo 'inline env must stop the script' >&2; exit 1; fi
+          [ "$(cat inl.toml)" = 'env = { A = "1" }' ]
+          ln -s a.toml link.toml; bash "$s" link.toml /link/protoc >/dev/null
+          [ -L link.toml ] && grep -q '/link/protoc' a.toml
       # `make -n` never executes recipes, so a shell parse error in the
       # require-version recipe is invisible to the dry-runs above. Run it for real.
       # This is a bash step, not a Makefile recipe: use single `$`.
