@@ -56,6 +56,7 @@ class _Wallet extends EpiccashWallet {
   int created = 0;
   int refreshed = 0;
   final cancelled = <String>[];
+  String? requestedRecipient;
 
   @override
   String get walletId => 'wallet-1';
@@ -75,6 +76,7 @@ class _Wallet extends EpiccashWallet {
     String? message,
   }) async {
     created++;
+    requestedRecipient = recipientAddress;
     await gate?.future;
     if (createError != null) {
       return SlatepackResult(
@@ -160,6 +162,7 @@ Future<ValueNotifier<bool>> _pumpSend(
   SlatepackInterface wallet, {
   MainDB? db,
   bool nestedNavigator = false,
+  String? recipientAddress,
 }) async {
   tester.view.physicalSize = const Size(1400, 2400);
   tester.view.devicePixelRatio = 1;
@@ -182,6 +185,7 @@ Future<ValueNotifier<bool>> _pumpSend(
               context: context,
               wallet: wallet,
               amount: _amount(100),
+              recipientAddress: recipientAddress,
               message: 'on-chain note',
               localNote: 'local note',
               db: db ?? _Notes(),
@@ -215,6 +219,16 @@ Future<ValueNotifier<bool>> _pumpSend(
 }
 
 void main() {
+  testWidgets('the recipient address is forwarded', (tester) async {
+    final wallet = _Wallet(createdAmount: 100, createdFee: 1);
+
+    await _pumpSend(tester, wallet, recipientAddress: 'grin1recipient');
+    await tester.pumpAndSettle();
+
+    expect(wallet.requestedRecipient, 'grin1recipient');
+    expect(find.byType(SlatepackDialog), findsOneWidget);
+  });
+
   testWidgets('native creation starts after the progress route is visible', (
     tester,
   ) async {

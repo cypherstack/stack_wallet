@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../models/balance.dart';
+import '../../../providers/global/wallets_provider.dart';
 import '../../../providers/wallet/public_private_balance_state_provider.dart';
 import '../../../providers/wallet/wallet_balance_toggle_state_provider.dart';
 import '../../../themes/stack_colors.dart';
@@ -22,6 +23,7 @@ import '../../../utilities/enums/wallet_balance_toggle_state.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
+import '../../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 
 enum _BalanceType { available, full, privateAvailable, privateFull }
 
@@ -41,6 +43,10 @@ class WalletBalanceToggleSheet extends ConsumerWidget {
     final hasPrivate = isMweb || coin is Firo;
 
     final balance = ref.watch(pWalletBalance(walletId));
+
+    // Funds held by unfinished slatepack sends, not in either balance.
+    final wallet = ref.watch(pWallets).getWallet(walletId);
+    final locked = wallet is SlatepackInterface ? wallet.amountLocked : null;
 
     _BalanceType _bal =
         ref.watch(walletBalanceToggleStateProvider.state).state ==
@@ -193,6 +199,17 @@ class WalletBalanceToggleSheet extends ConsumerWidget {
                   value: _BalanceType.privateFull,
                   groupValue: _bal,
                 ),
+              if (locked != null && locked.raw > BigInt.zero) ...[
+                const SizedBox(height: 16),
+                Padding(
+                  padding: const EdgeInsets.only(left: 8.0),
+                  child: Text(
+                    "Locked in unfinished transactions: "
+                    "${ref.watch(pAmountFormatter(coin)).format(locked)}",
+                    style: STextStyles.label(context),
+                  ),
+                ),
+              ],
               const SizedBox(height: 40),
             ],
           ),

@@ -37,6 +37,14 @@ class _Wallet extends EpiccashWallet {
   WalletInfo get info => _info;
 }
 
+/// As a Grin wallet: its receive QR is the bare address.
+class _RawQrWallet extends _Wallet {
+  _RawQrWallet(super._info);
+
+  @override
+  bool get receiveQrIsRawAddress => true;
+}
+
 class _Wallets extends Fake implements Wallets {
   _Wallets(this.wallet);
 
@@ -188,4 +196,72 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final raw in [false, true]) {
+    testWidgets(
+      raw
+          ? 'a bare address QR offers no payment URI QR codes'
+          : 'a URI QR offers more payment URI QR codes',
+      (tester) async {
+        final previousPlatform = Util.layoutPlatform;
+        final previousWidth = Util.screenWidth;
+        Util.layoutPlatform = platform.FakePlatform(operatingSystem: 'linux');
+        Util.screenWidth = 1400;
+        addTearDown(() {
+          Util.layoutPlatform = previousPlatform;
+          Util.screenWidth = previousWidth;
+        });
+        tester.view.physicalSize = const Size(1400, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final info = WalletInfo.createNew(
+          coin: Epiccash(CryptoCurrencyNetwork.main),
+          name: 'Epic Cash',
+          walletIdOverride: _walletId,
+        ).copyWith(cachedReceivingAddress: _address);
+        final wallet = raw ? _RawQrWallet(info) : _Wallet(info);
+        final theme = StackTheme.fromJson(json: lightThemeJsonMap);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              pWallets.overrideWithValue(_Wallets(wallet)),
+              pWalletInfo(_walletId).overrideWithValue(info),
+              pWalletReceivingAddress(_walletId).overrideWithValue(_address),
+              pSelectedSlatepackMethod(_walletId).overrideWithProvider(
+                StateProvider<SlatepackMethod?>((ref) => null),
+              ),
+              themeProvider.overrideWithProvider(
+                StateProvider<StackTheme>((ref) => theme),
+              ),
+            ],
+            child: MaterialApp(
+              theme: ThemeData(
+                extensions: [StackColors.fromStackColorTheme(theme)],
+              ),
+              home: const Scaffold(
+                body: SingleChildScrollView(
+                  child: SizedBox(
+                    width: 520,
+                    child: DesktopReceive(walletId: _walletId),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final qr = tester.widget<QR>(find.byType(QR));
+        expect(qr.data == _address, raw);
+        expect(
+          find.text('Create new QR code'),
+          raw ? findsNothing : findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }
