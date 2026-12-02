@@ -171,7 +171,7 @@ jobs:
           }
           expect_fail 'requires the Nix dev shell' build-macos PLATFORM=Darwin UNAME_M=arm64 PREBUILTS=0
           expect_fail 'requires the Nix dev shell' build-linux PLATFORM=Linux PREBUILTS=0
-          expect_fail 'build-windows uses verified' build-windows PLATFORM=MINGW64_NT-10.0 PREBUILTS=0
+          expect_fail 'build-windows uses the verified' build-windows PLATFORM=MINGW64_NT-10.0 PREBUILTS=0
           expect_fail 'ANDROID_PREBUILTS=0 requires' build-android PLATFORM=Linux UNAME_M=x86_64 ANDROID_PREBUILTS=0
           # Without $ORIGIN on the Nix Flutter engine the Linux app cannot load its own libraries.
           make -n build-linux VERSION=0.0.0 BUILD_NUM=1 PLATFORM=Linux | grep -qF "patchelf --add-rpath '\$ORIGIN'" || { echo 'build-linux must add $ORIGIN to the Flutter engine' >&2; exit 1; }
@@ -220,26 +220,45 @@ jobs:
       # build-linux edits a developer's .cargo/config.toml: check what it keeps and what it writes.
       - name: set_cargo_protoc keeps the other settings
         run: |
-          set -eu
+          # GitHub runs `bash -e`, which ignores a failing command inside `a && b` and after `!`:
+          # every check goes through ok/no, which stop on their own.
           s="$PWD/scripts/linux/set_cargo_protoc.sh"; d="$(mktemp -d)"; cd "$d"
+          ok() { "$@" || { echo "check failed: $*" >&2; exit 1; }; }
+          no() { if "$@"; then echo "must not hold: $*" >&2; exit 1; fi; }
+          run() { f="$1"; shift; bash "$s" "$f" "$@" >/dev/null 2>&1; }
+          # other settings stay; the line is marked; a second run changes nothing
           printf '[build]\njobs = 4\n\n[net]\nretry = 3\n' > a.toml
-          bash "$s" a.toml /new/protoc >/dev/null
-          grep -qx 'jobs = 4' a.toml && grep -qx 'retry = 3' a.toml && grep -qx '\[net\]' a.toml
-          grep -qx 'PROTOC = "/new/protoc" # set by make build-linux' a.toml
-          cp a.toml before.toml; bash "$s" a.toml /new/protoc >/dev/null; cmp a.toml before.toml
-          bash "$s" a.toml /newer/protoc >/dev/null
-          [ "$(grep -c PROTOC a.toml)" = 1 ] && grep -q '/newer/protoc' a.toml && grep -qx 'retry = 3' a.toml
-          printf '[env]\nPROTOC = "/bin/sh"\n' > own.toml; bash "$s" own.toml /new/protoc >/dev/null
-          [ "$(cat own.toml)" = "$(printf '[env]\nPROTOC = "/bin/sh"')" ]
-          printf '[env]\nPROTOC = "/nix/store/gone/bin/protoc"\n' > dead.toml; bash "$s" dead.toml /new/protoc >/dev/null
-          grep -q '/new/protoc' dead.toml && ! grep -q gone dead.toml
-          printf '[ env ]\nA = "1"\n' > sp.toml; bash "$s" sp.toml /new/protoc >/dev/null
-          [ "$(grep -c '^\[' sp.toml)" = 1 ] && grep -q '/new/protoc' sp.toml
-          printf 'env = { A = "1" }\n' > inl.toml
-          if bash "$s" inl.toml /new/protoc 2>/dev/null; then echo 'inline env must stop the script' >&2; exit 1; fi
-          [ "$(cat inl.toml)" = 'env = { A = "1" }' ]
-          ln -s a.toml link.toml; bash "$s" link.toml /link/protoc >/dev/null
-          [ -L link.toml ] && grep -q '/link/protoc' a.toml
+          ok run a.toml /new/protoc
+          ok grep -qx 'jobs = 4' a.toml; ok grep -qx 'retry = 3' a.toml; ok grep -qx '\[net\]' a.toml
+          ok grep -qx 'PROTOC = "/new/protoc" # set by make build-linux' a.toml
+          cp a.toml before.toml; ok run a.toml /new/protoc; ok cmp a.toml before.toml
+          ok run a.toml /newer/protoc
+          ok test "$(grep -c PROTOC a.toml)" = 1; ok grep -q '/newer/protoc' a.toml; ok grep -qx 'retry = 3' a.toml
+          # a PROTOC of your own stays, in every spelling; only a missing absolute path is replaced
+          for own in 'PROTOC = "/bin/sh"' "PROTOC = '/bin/sh'" 'PROTOC = { value = "/bin/sh", force = true }' 'PROTOC = "protoc"'; do
+            printf '[env]\n%s\n' "$own" > own.toml; cp own.toml own.before
+            ok run own.toml /new/protoc; ok cmp own.toml own.before
+          done
+          printf '[env]\nPROTOC = "/nix/store/gone/bin/protoc"\nA = "1"\n' > dead.toml
+          ok run dead.toml /new/protoc
+          ok grep -q '/new/protoc' dead.toml; no grep -q gone dead.toml; ok grep -qx 'A = "1"' dead.toml
+          # PROTOC under another table does not count
+          printf '[other]\nPROTOC = "/bin/sh"\n' > oth.toml; ok run oth.toml /new/protoc
+          ok test "$(grep -c '^\[env\]' oth.toml)" = 1; ok grep -qx 'PROTOC = "/bin/sh"' oth.toml
+          # header spellings and line endings must not produce a second [env]
+          printf '[ env ]\nA = "1"\n' > sp.toml; ok run sp.toml /new/protoc
+          ok test "$(grep -c '^\[' sp.toml)" = 1; ok grep -q '/new/protoc' sp.toml
+          printf '[build]\r\njobs = 4\r\n[env]\r\nA = "1"\r\n' > crlf.toml; ok run crlf.toml /new/protoc
+          ok test "$(grep -c 'env' crlf.toml)" = 1; ok grep -q '/new/protoc' crlf.toml
+          # TOML it does not read: the script stops and the file stays as it is
+          printf 'env = { A = "1" }\n' > t1.toml
+          printf '["env"]\nA = "1"\n' > t2.toml
+          printf '[env]\n"PROTOC" = "/bin/sh"\n' > t3.toml
+          printf 'x = """\n[env]\n"""\n' > t4.toml
+          for t in t1 t2 t3 t4; do cp $t.toml $t.before; no run $t.toml /new/protoc; ok cmp $t.toml $t.before; done
+          # a symlink stays a symlink
+          ln -s a.toml link.toml; ok run link.toml /link/protoc
+          ok test -L link.toml; ok grep -q '/link/protoc' a.toml
       # `make -n` never executes recipes, so a shell parse error in the
       # require-version recipe is invisible to the dry-runs above. Run it for real.
       # This is a bash step, not a Makefile recipe: use single `$`.

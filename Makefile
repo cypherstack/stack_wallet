@@ -67,7 +67,7 @@ endif
 # STACK_DEV_SHELL is exported by this flake only: another project's Nix shell does not count.
 NIX_ACTIVE   := $(if $(STACK_DEV_SHELL),1,)
 NIX_REQUIRED := $(if $(filter MINGW% MSYS%,$(PLATFORM)),,1)
-# Linux builds use a project-local pub cache so cargo finds the repo-local
+# On NixOS, build-linux uses a project-local pub cache so cargo finds the repo-local
 # .cargo/config.toml that carries PROTOC through Flutter's filtered hook environment.
 # Other targets leave PUB_CACHE unset, so Flutter uses its normal per-user cache
 # and `make` and the IDE share native-asset outputs instead of rebuilding them.
@@ -122,7 +122,7 @@ endif
 toolchain-check: ## Fail unless the Nix dev shell is active (Windows/Git Bash is exempt)
 ifeq ($(NIX_REQUIRED),1)
 ifeq ($(PLATFORM)$(filter arm64 aarch64,$(UNAME_M)),Darwin)
-	@echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell."; exit 1
+	@echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell. Use an Apple Silicon Mac or Linux."; exit 1
 endif
 	@[ -n "$$STACK_DEV_SHELL" ] || { \
 		echo >&2 "[ERROR] This repository's Nix shell is not active. Builds need it: run 'make bootstrap' (or 'direnv allow')."; \
@@ -140,7 +140,7 @@ bootstrap: ## Enter the Nix dev shell (primary toolchain; no-op when already ins
 	@if [ -n "$$STACK_DEV_SHELL" ]; then \
 		echo "[OK] Already inside this repository's Nix dev shell."; \
 	elif [ "$(PLATFORM)" = "Darwin" ] && [ "$(UNAME_M)" != "arm64" ] && [ "$(UNAME_M)" != "aarch64" ]; then \
-		echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell."; \
+		echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell. Use an Apple Silicon Mac or Linux."; \
 		exit 1; \
 	else \
 		nix_bin="$$(command -v nix || true)"; \
@@ -159,7 +159,7 @@ check-linux: ## Fail unless the host is x86_64 Linux
 ifeq ($(PLATFORM),Linux)
 ifneq ($(filter aarch64 arm64,$(UNAME_M)),)
 	@echo >&2 "[ERROR] build-linux supports x86_64 only. The app cannot run on ARM Linux: its database (Isar) and"
-	@echo >&2 "        the published Monero, Wownero and Salvium libraries have no linux_arm64 build."
+	@echo >&2 "        the published wallet libraries have no linux_arm64 build."
 	@exit 1
 else
 	@:
@@ -186,7 +186,7 @@ endif
 # not expanded by make either.
 require-version: export RV_VERSION := $(value VERSION)
 require-version: export RV_BUILD_NUM := $(value BUILD_NUM)
-require-version: ## Fail unless VERSION/BUILD_NUM are valid and BUILD_NUM is not below this checkout's latest release tag
+require-version: ## Fail unless VERSION/BUILD_NUM are valid and BUILD_NUM is not below the latest build_* tag contained in HEAD
 	@# grep matches line by line, so first reject any other character in the whole value: the
 	@# build recipes insert it into shell commands, where a newline would start a second one.
 	@case "$$RV_VERSION" in *[!0-9A-Za-z.-]*) echo >&2 "[ERROR] VERSION may contain only digits, letters, dots and hyphens."; exit 1;; esac
@@ -206,8 +206,8 @@ require-version: ## Fail unless VERSION/BUILD_NUM are valid and BUILD_NUM is not
 
 check-reqs: toolchain-check ## Verify essential build tools
 	@echo "Checking core prerequisites..."
-	@[ -n "$(FLUTTER)" ] && command -v "$(FLUTTER)" >/dev/null 2>&1 || { echo >&2 "[ERROR] Flutter not installed. Use 'nix develop' (recommended) or add Flutter to PATH."; exit 1; }
-	@command -v rustup >/dev/null 2>&1 || { echo >&2 "[ERROR] rustup not installed."; exit 1; }
+	@[ -n "$(FLUTTER)" ] && command -v "$(FLUTTER)" >/dev/null 2>&1 || { echo >&2 "[ERROR] Flutter is not on PATH although the Nix shell is active: leave it and run make bootstrap again."; exit 1; }
+	@command -v rustup >/dev/null 2>&1 || { echo >&2 "[ERROR] rustup not found; the Nix dev shell provides it (make bootstrap)."; exit 1; }
 	@rustup run $(DNSSEC_RUST_VERSION) rustc --version >/dev/null || { echo >&2 "[ERROR] Rust $(DNSSEC_RUST_VERSION) (DNSSEC) does not run via rustup (see rustup's message above)."; exit 1; }
 	@rustup run $(RUST_VERSION) rustc --version >/dev/null || { echo >&2 "[ERROR] Rust $(RUST_VERSION) does not run via rustup (see rustup's message above)."; exit 1; }
 	@# `rustup which cargo` resolves a toolchain path even when no shim is on PATH,
@@ -233,8 +233,8 @@ endif
 ifeq ($(PLATFORM),Linux)
 	@command -v python3 >/dev/null 2>&1 || { echo >&2 "[ERROR] python3 not installed (needed to prepare the Linux release bundle)."; exit 1; }
 	@command -v patchelf >/dev/null 2>&1 || { echo >&2 "[ERROR] patchelf not found; the Nix dev shell provides it (make bootstrap)."; exit 1; }
-	@patchelf --help 2>&1 | grep -q -- '--clear-execstack' || { echo >&2 "[ERROR] patchelf >= 0.18 is required (--clear-execstack). Use 'nix develop' or install a newer patchelf."; exit 1; }
-	@command -v readelf >/dev/null 2>&1 || { echo >&2 "[ERROR] readelf not installed (apt-get install binutils)."; exit 1; }
+	@patchelf --help 2>&1 | grep -q -- '--clear-execstack' || { echo >&2 "[ERROR] patchelf >= 0.18 is required (--clear-execstack); the Nix dev shell provides it (make bootstrap)."; exit 1; }
+	@command -v readelf >/dev/null 2>&1 || { echo >&2 "[ERROR] readelf not found; the Nix dev shell provides it (make bootstrap)."; exit 1; }
 endif
 	@echo "[OK] All core CLI requirements found!"
 
@@ -244,10 +244,10 @@ ifeq ($(PLATFORM),Darwin)
 	@dev="$${DEVELOPER_DIR:-$$(xcode-select -p 2>/dev/null || true)}"; \
 	 case "$$dev" in \
 	   *.app/Contents/Developer) ;; \
-	   *) echo >&2 "[ERROR] Full Xcode is required (DEVELOPER_DIR or xcode-select -p = $$dev). Install Xcode and select it with: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer"; exit 1 ;; \
+	   *) echo >&2 "[ERROR] Full Xcode is required (DEVELOPER_DIR or xcode-select -p = $$dev). Install Xcode and select it: make bootstrap-xcode, or sudo xcode-select -s /Applications/<your Xcode>.app/Contents/Developer"; exit 1 ;; \
 	 esac
 	@xcrun --sdk macosx --show-sdk-path >/dev/null 2>&1 || ( \
-		echo "[ERROR] macOS SDK not available. Install Xcode or run: sudo xcode-select --switch /Applications/Xcode.app"; \
+		echo "[ERROR] macOS SDK not available. Install Xcode and select it: make bootstrap-xcode, or sudo xcode-select -s /Applications/<your Xcode>.app/Contents/Developer"; \
 		exit 1)
 	@echo "[OK] macOS SDK available at: $$(xcrun --sdk macosx --show-sdk-path)"
 	@if [ "$(PREBUILTS)" = "0" ]; then \
@@ -267,16 +267,18 @@ endif
 check-reqs-macos: check-reqs ## Verify macOS-specific tools are available in PATH
 ifeq ($(PLATFORM),Darwin)
 	@echo "Checking macOS-specific tools in PATH..."
-	@rustup run $(RUST_VERSION) rustc -vV >/dev/null 2>&1 || { echo >&2 "[ERROR] Rust $(RUST_VERSION) toolchain not available. Run 'rustup toolchain install $(RUST_VERSION)', or use 'nix develop'."; exit 1; }
+	@rustup run $(RUST_VERSION) rustc -vV >/dev/null 2>&1 || { echo >&2 "[ERROR] Rust $(RUST_VERSION) toolchain not available. Run 'rustup toolchain install $(RUST_VERSION)' (the Nix shell does this on entry: make bootstrap)."; exit 1; }
 	@command -v pod >/dev/null 2>&1 || { echo >&2 "[ERROR] CocoaPods (pod) not installed."; exit 1; }
 	@command -v xcodebuild >/dev/null 2>&1 || { echo >&2 "[ERROR] xcodebuild not available."; exit 1; }
 	@echo "[OK] macOS-specific toolchain is available."
 else
-	@echo "[ERROR] check-reqs-macos is macOS-only."
+	@echo >&2 "[ERROR] check-reqs-macos is macOS-only."
 	@exit 1
 endif
 
 bootstrap-nix: ## Install Nix (macOS or Linux; asks before running the downloaded installer as root)
+	@if [ "$(PLATFORM)" = "Darwin" ] && [ "$(UNAME_M)" != "arm64" ] && [ "$(UNAME_M)" != "aarch64" ]; then \
+		echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell. Use an Apple Silicon Mac or Linux."; exit 1; fi
 	@bash scripts/install_nix.sh
 
 bootstrap-macos: ## Install Nix + check/select the full Xcode.app (source-build bootstrap)
@@ -288,10 +290,12 @@ ifeq ($(PLATFORM),Darwin)
 # Go and the dnix libraries); install Nix if it is missing. Xcode itself is
 # never provided by Nix (Apple's license forbids redistributing it), so it is
 # checked/selected too. Both installers are idempotent.
+	@if [ "$(UNAME_M)" != "arm64" ] && [ "$(UNAME_M)" != "aarch64" ]; then \
+		echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell. Use an Apple Silicon Mac or Linux."; exit 1; fi
 	@bash scripts/install_nix.sh
 	@bash scripts/install_xcode.sh
 else
-	@echo "[ERROR] bootstrap-macos is macOS-only."
+	@echo >&2 "[ERROR] bootstrap-macos is macOS-only."
 	@exit 1
 endif
 
@@ -299,7 +303,7 @@ bootstrap-xcode: ## Check/select an installed full Xcode.app (may ask for sudo t
 ifeq ($(PLATFORM),Darwin)
 	@bash scripts/install_xcode.sh
 else
-	@echo "[ERROR] bootstrap-xcode is macOS-only."
+	@echo >&2 "[ERROR] bootstrap-xcode is macOS-only."
 	@exit 1
 endif
 
@@ -307,21 +311,23 @@ bootstrap-xcode-download: ## Opt-in: download Xcode from archive.org (SHA-1 + Ap
 ifeq ($(PLATFORM),Darwin)
 	@bash scripts/download_xcode.sh $(if $(XCODE_VERSION),-v $(XCODE_VERSION)) $(ARGS)
 else
-	@echo "[ERROR] bootstrap-xcode-download is macOS-only."
+	@echo >&2 "[ERROR] bootstrap-xcode-download is macOS-only."
 	@exit 1
 endif
 
-# Flutter 3.47.x runs the build hooks with a filtered environment: RUSTC_WRAPPER and CARGO_HOME
+# Flutter runs the build hooks with a filtered environment: RUSTC_WRAPPER and CARGO_HOME
 # never reach them, so cargo reads its config from $HOME/.cargo there.
 SCCACHE_CARGO_CONFIG ?= $(HOME)/.cargo/config.toml
 
 # That file also applies outside the Nix shell, where sccache is not on PATH: cargo gets a small
 # wrapper instead. Its name has to be "sccache", or the cc crate does not use it for C code.
-# The shell works out the paths, not make: they may contain spaces.
+# SCCACHE_CARGO_CONFIG (default $HOME/.cargo/config.toml) is read from the environment by the
+# shell, so that a path with spaces or quotes is not pasted into the command.
 sccache-setup: ## Opt-in: use sccache for the Rust/C builds run by native-asset hooks (writes ~/.cargo/config.toml if absent)
 	@command -v sccache >/dev/null 2>&1 || { echo >&2 "[ERROR] sccache is not installed (it is part of the Nix dev shell: make bootstrap)."; exit 1; }
-	@cfg="$(SCCACHE_CARGO_CONFIG)"; case "$$cfg" in /*) ;; *) cfg="$$PWD/$$cfg" ;; esac; \
+	@cfg="$${SCCACHE_CARGO_CONFIG:-$$HOME/.cargo/config.toml}"; case "$$cfg" in /*) ;; *) cfg="$$PWD/$$cfg" ;; esac; \
 	wrapper="$$(dirname "$$cfg")/stack-sccache/sccache"; \
+	case "$$wrapper" in *\"*|*\\*) echo >&2 "[ERROR] The path has a quote or a backslash: $$wrapper"; exit 1 ;; esac; \
 	mkdir -p "$$(dirname "$$wrapper")" || exit 1; \
 	printf '%s\n' '#!/bin/sh' '# Written by make sccache-setup. Without sccache on PATH the compiler runs directly.' \
 		'if command -v sccache >/dev/null 2>&1; then exec sccache "$$@"; fi' 'exec "$$@"' > "$$wrapper" || exit 1; \
@@ -355,12 +361,6 @@ clean: ## Remove artifacts and fix permissions
 
 # --- PLATFORM BUILDS ---
 
-# An earlier draft had SYSTEM_DEPS=1 for builds without Nix. Every build needs the Nix shell now,
-# so say so instead of ignoring the variable.
-ifneq ($(strip $(SYSTEM_DEPS)),)
-  $(error SYSTEM_DEPS is gone: every build uses the Nix shell, which provides the tools. See docs/building/make.md)
-endif
-
 # dnix mode: PREBUILTS=0 compiles the four dnix packages from source and verifies their
 # hashes; PREBUILTS=1 passes -d and takes the verified prebuilts. Source is the default in the
 # flake's shell on macOS and Linux; without it (Windows) the default is the prebuilts.
@@ -387,7 +387,7 @@ ifneq ($(filter build-macos build-linux build-ios,$(MAKECMDGOALS)),)
 ifeq ($(PREBUILTS),0)
 ifneq ($(filter Darwin Linux,$(PLATFORM)),)
 ifeq ($(strip $(NIX_ACTIVE)),)
-  $(error PREBUILTS=0 (dnix source) requires the Nix dev shell; run 'make bootstrap')
+  $(error PREBUILTS=0 (dnix source) requires the Nix dev shell; run 'make bootstrap' or use PREBUILTS=1)
 endif
 endif
 endif
@@ -395,7 +395,7 @@ endif
 ifneq ($(filter build-windows,$(MAKECMDGOALS)),)
 ifneq ($(filter MINGW% MSYS%,$(PLATFORM)),)
 ifeq ($(PREBUILTS),0)
-  $(error build-windows uses verified dnix prebuilts; run build_app.sh for source mode)
+  $(error build-windows uses the verified dnix prebuilts: drop PREBUILTS=0, or build in WSL2 with Nix for source mode)
 endif
 endif
 endif
@@ -418,7 +418,7 @@ endif
 ifneq ($(filter build-android,$(MAKECMDGOALS)),)
 ifeq ($(ANDROID_PREBUILTS),0)
 ifeq ($(strip $(ANDROID_SOURCE_OK)),)
-  $(error ANDROID_PREBUILTS=0 requires the Nix dev shell on x86_64 Linux; use the prebuilt mode)
+  $(error ANDROID_PREBUILTS=0 requires the Nix dev shell on x86_64 Linux; drop it or set ANDROID_PREBUILTS=1)
 endif
 endif
 endif
@@ -501,7 +501,7 @@ build-linux: require-version check-linux toolchain-check check-reqs ## Build Lin
 	@echo "--- Generating config..."
 	@if [ -z "$(PROTOC_PATH)" ]; then echo "[ERROR] protoc not found!"; exit 1; fi
 	@cd scripts && $(if $(filter 1,$(CONFIRM)),yes yes |,) BUILD_APP_DECLINE_EXIT=1 BUILD_ISAR_FROM_SOURCE=0 PROTOC="$(PROTOC_PATH)" ./build_app.sh -a "$(APP_NAME)" -p linux -v $(VERSION) -b $(BUILD_NUM) $(if $(filter 1,$(PREBUILTS)),-d)
-	@# Flutter 3.47.x hooks only see a filtered environment, so PROTOC (exported by the flake) never
+	@# Flutter build hooks only see a filtered environment, so PROTOC (exported by the flake) never
 	@# reaches cargo build scripts. Some crates (prost-build 0.7) ship a generic-Linux protoc that cannot
 	@# run on NixOS. cargo reads [env] from .cargo/config.toml found from the package dir upwards, so the
 	@# file matters on NixOS (project-local PUB_CACHE) or with a PUB_CACHE inside the checkout.
@@ -553,7 +553,7 @@ android-dev-key: ## Create a throw-away debug signing key if android/key.propert
 	fi
 	@chmod 600 android/key.properties android/dev-keystore.jks 2>/dev/null || true
 
-build-android: require-version toolchain-check ## Build Android APKs (requires android/key.properties; prebuilt unless x86_64 Linux in Nix/direnv follows PREBUILTS)
+build-android: require-version toolchain-check ## Build Android APKs (needs android/key.properties; prebuilts, except on x86_64 Linux in the Nix shell, where ANDROID_PREBUILTS follows PREBUILTS)
 	@[ -n "$(FLUTTER)" ] && command -v "$(FLUTTER)" >/dev/null 2>&1 || { echo >&2 "[ERROR] Flutter not installed."; exit 1; }
 	@[ -f android/key.properties ] || { echo >&2 "[ERROR] android/key.properties is missing. Run 'make android-dev-key' for a local throw-away key; never distribute APKs signed with it."; exit 1; }
 	@if grep -q '^keyAlias=devkey$$' android/key.properties 2>/dev/null; then \

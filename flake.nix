@@ -262,22 +262,25 @@ LIPO_EOF
               # xcrun wrapper: `xcrun -f lipo` must resolve to the wrapper above.
               # Everything else passes straight through, so an iOS build keeps
               # its deployment target and SDK.
-              cat > "$NIX_BIN/xcrun" <<XCRUN_EOF
-#!/bin/bash
-case "\$1" in
+              # (The path goes in with %q, like above: a quote or $ in it must not reach the script.)
+              {
+                printf '#!/bin/bash\nNIX_BIN=%q\n' "$NIX_BIN"
+                cat <<'XCRUN_EOF'
+case "$1" in
   -f|--find)
-    if [ "\$2" = "lipo" ]; then
+    if [ "$2" = "lipo" ]; then
       echo "$NIX_BIN/lipo"
       exit 0
     fi
     ;;
   lipo)
     shift
-    exec "$NIX_BIN/lipo" "\$@"
+    exec "$NIX_BIN/lipo" "$@"
     ;;
 esac
-exec /usr/bin/xcrun "\$@"
+exec /usr/bin/xcrun "$@"
 XCRUN_EOF
+              } > "$NIX_BIN/xcrun"
               chmod +x "$NIX_BIN/xcrun"
 
               if [ -x "$NIX_BIN/lipo" ] && [ -x "$NIX_BIN/xcrun" ]; then

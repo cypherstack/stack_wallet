@@ -66,7 +66,8 @@ exit 91
         ],
       ],
       workingDirectory: fromScripts ? scripts.path : root.path,
-      environment: environment,
+      // A BUILD_APP_DECLINE_EXIT inherited from `make` must not change what is tested.
+      environment: {'BUILD_APP_DECLINE_EXIT': '', ...environment},
     );
     final output = process.stdout.transform(utf8.decoder).join();
     final errors = process.stderr.transform(utf8.decoder).join();

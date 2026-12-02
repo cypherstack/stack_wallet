@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the standard cache comparison one scenario after another and print the report.
-# These are several full builds (about 40 minutes with PREBUILTS=1 on the NixOS test machine).
+# These are several full builds (tens of minutes with PREBUILTS=1).
 # Extra arguments go to every run, for example `bash bm/matrix.sh PREBUILTS=1`.
 #
 #   1  cold, no sccache        the baseline

@@ -48,7 +48,7 @@ case " $flags " in
 esac
 case " $flags " in *" CONFIRM="*) ;; *) extra="$extra CONFIRM=1" ;; esac
 
-# --- sccache on/off. Flutter 3.47.x hooks only see sccache through the rustc-wrapper
+# --- sccache on/off. Flutter hooks only see sccache through the rustc-wrapper
 # line in the cargo config, so "off" runs with a copy that lacks that line. Your own file, or the
 # symlink in its place, is moved aside untouched and moved back by a trap, also when the build
 # crashes.
@@ -71,7 +71,12 @@ if [ "$sccache" = off ] && has_wrapper; then
   # grep exits 1 when the wrapper line is the only line: the copy is then empty, which is fine.
   # cp -p first: the copy then has the owner and permissions of your file, not the umask's.
   cp -p "$backup" "$cargo_cfg"
+  chmod u+w "$cargo_cfg"   # a read-only original must not stop the copy from being written
   grep -v 'rustc-wrapper' "$backup" > "$cargo_cfg" || [ $? -eq 1 ]
+  if grep -q 'rustc-wrapper' "$cargo_cfg"; then
+    echo "[bench] could not remove the wrapper line from the copy of $cargo_cfg; your file is restored." >&2
+    exit 1
+  fi
   echo "[bench] sccache disabled for this run (your config is at $backup meanwhile)"
 elif [ "$sccache" = on ] && ! has_wrapper; then
   echo "[bench] --sccache on, but $cargo_cfg has no rustc-wrapper; run: make sccache-setup" >&2
@@ -112,5 +117,5 @@ fi
 
 echo "$(date -u +%Y-%m-%dT%H:%M:%SZ),$label,$(git rev-parse --short HEAD 2>/dev/null || echo unknown),$host,$(uname -m),$(uname -s),$clean,$sccache,${flags:--},$wall,$((status == 0)),$(( $(disk_kb) - disk_before )),$hits,$misses" >> "$out"
 
-if [ "$status" = 0 ]; then echo "[bench] ok in ${wall}s (sccache hits/misses: $hits/$misses)"; else echo "[bench] build FAILED after ${wall}s" >&2; fi
+if [ "$status" = 0 ]; then echo "[bench] ok in ${wall}s (sccache hits/misses: $hits/$misses)"; else echo "[bench] build FAILED after ${wall}s; run make $target directly for the full output" >&2; fi
 exit "$status"
