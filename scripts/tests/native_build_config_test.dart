@@ -221,6 +221,11 @@ void main(List<String> args) {
       ) as YamlMap;
       final dependencies = (pubspec['dependencies'] as YamlMap).keys.toSet();
       expect(dependencies.intersection(allPackages), enabledDnixPackages(app));
+      final defines = (pubspec['hooks'] as YamlMap)['user_defines'] as YamlMap;
+      expect(dependencies, contains('grin_native'));
+      expect(defines['grin_native'], {
+        'enabled': app == 'stack_wallet',
+      }, reason: 'only an app configured with GRIN builds grin-ffi');
     }
   }
 
@@ -228,7 +233,7 @@ void main(List<String> args) {
     final text = File(p.join(root.path, 'pubspec.yaml')).readAsStringSync();
     final pubspec = loadYaml(text) as YamlMap;
     final defines = (pubspec['hooks'] as YamlMap)['user_defines'] as YamlMap;
-    expect(defines.keys.toSet(), allPackages);
+    expect(defines.keys.toSet(), {...allPackages, 'grin_native'});
     for (final package in allPackages) {
       expect(defines[package], {
         'build': mode,
@@ -236,6 +241,7 @@ void main(List<String> args) {
       });
     }
     expect(text, isNot(contains('PLACEHOLDER_DNIX_BUILD_MODE')));
+    expect(text, isNot(contains('PLACEHOLDER_IF_')));
     expect(text, isNot(contains('native_build:')));
     expect(text, isNot(contains('prebuilt_manifest_')));
     expect(text, isNot(contains('PLACEHOLDER_DNIX_WSL_DISTRIBUTION')));

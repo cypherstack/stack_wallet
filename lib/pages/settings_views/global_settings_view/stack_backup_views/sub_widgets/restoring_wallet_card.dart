@@ -26,6 +26,7 @@ import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/text_styles.dart';
 import '../../../../../utilities/util.dart';
 import '../../../../../wallets/wallet/impl/epiccash_wallet.dart';
+import '../../../../../wallets/wallet/impl/grin_wallet.dart';
 import '../../../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../../../wallets/wallet/impl/xelis_wallet.dart';
 import '../../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
@@ -75,10 +76,16 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
           await wallet.init(isRestore: true);
           break;
 
+        case GrinWallet():
+          await wallet.init(isRestore: true);
+          break;
+
         default:
           await wallet.init();
       }
 
+      // A Grin wallet scans when it is next opened or synced, as after the
+      // restore itself.
       await wallet.recover(isRescan: true);
 
       final address = await wallet.getCurrentReceivingAddress();
