@@ -20,7 +20,6 @@ import '../../utilities/logger.dart';
 import '../../utilities/slatepack_terms.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
-import '../../widgets/desktop/qr_code_scanner_dialog.dart';
 import '../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../widgets/icon_widgets/x_icon.dart';
@@ -106,25 +105,16 @@ class _SlatepackInputFieldState extends ConsumerState<SlatepackInputField> {
     if (_busy) return;
     _busy = true;
     try {
-      if (Util.layoutPlatform.isAndroid || Util.layoutPlatform.isIOS) {
-        if (_focusNode.hasFocus) {
-          _focusNode.unfocus();
-          await Future<void>.delayed(const Duration(milliseconds: 75));
-        }
-        if (!mounted) return;
-        final result = await ref.read(pBarcodeScanner).scan(context: context);
-        final text = result.rawContent?.trim();
-        if (text != null && text.isNotEmpty) {
-          _set(text);
-        }
-      } else {
-        final text = await showDialog<String>(
-          context: context,
-          builder: (context) => const QrCodeScannerDialog(),
-        );
-        if (text != null && text.trim().isNotEmpty) {
-          _set(text.trim());
-        }
+      if ((Util.layoutPlatform.isAndroid || Util.layoutPlatform.isIOS) &&
+          _focusNode.hasFocus) {
+        _focusNode.unfocus();
+        await Future<void>.delayed(const Duration(milliseconds: 75));
+      }
+      if (!mounted) return;
+      final result = await ref.read(pBarcodeScanner).scan(context: context);
+      final text = result.rawContent?.trim();
+      if (text != null && text.isNotEmpty) {
+        _set(text);
       }
     } on PlatformException catch (e, s) {
       Logging.instance.w(

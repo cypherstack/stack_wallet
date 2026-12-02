@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:platform/platform.dart' as platform;
 import 'package:stackwallet/models/isar/stack_theme.dart';
 import 'package:stackwallet/pages/slatepack/slatepack_input_field.dart';
+import 'package:stackwallet/providers/global/barcode_scanner_provider.dart';
 import 'package:stackwallet/themes/stack_colors.dart';
 import 'package:stackwallet/themes/theme_providers.dart';
 import 'package:stackwallet/utilities/clipboard_interface.dart';
@@ -16,6 +17,7 @@ import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/utilities/util.dart';
 
 import '../../sample_data/theme_json.dart';
+import '../../utilities/fake_scanner.dart';
 
 class _Clipboard extends Fake implements ClipboardInterface {
   final response = Completer<ClipboardData?>();
@@ -80,6 +82,52 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'desktop scan uses the shared scanner and cancel preserves the input',
+    (tester) async {
+      final previousPlatform = Util.layoutPlatform;
+      Util.layoutPlatform = platform.FakePlatform(operatingSystem: 'linux');
+      addTearDown(() => Util.layoutPlatform = previousPlatform);
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      final changes = <String>[];
+      final scanner = FakeScanner();
+      final theme = StackTheme.fromJson(json: lightThemeJsonMap);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            themeProvider.overrideWithProvider(StateProvider((ref) => theme)),
+            pBarcodeScanner.overrideWithValue(scanner),
+          ],
+          child: MaterialApp(
+            theme: ThemeData(
+              extensions: [StackColors.fromStackColorTheme(theme)],
+            ),
+            home: Scaffold(
+              body: SlatepackInputField(
+                controller: controller,
+                hint: 'Slatepack',
+                terms: SlatepackTerms.slatepack,
+                onChanged: changes.add,
+              ),
+            ),
+          ),
+        ),
+      );
+      final button = find.byKey(const Key('slatepackScanButton'));
+      await tester.tap(button);
+      await tester.pump();
+      expect(controller.text, isEmpty);
+      expect(changes, isEmpty);
+      scanner.rawContent = '  scanned slatepack  ';
+      await tester.tap(button);
+      await tester.pump();
+      expect(scanner.scans, 2);
+      expect(controller.text, 'scanned slatepack');
+      expect(changes, ['scanned slatepack']);
+    },
+  );
 
   testWidgets('paste completes after the input closes', (tester) async {
     final previousThemes = StackFileSystem.themesDir;
