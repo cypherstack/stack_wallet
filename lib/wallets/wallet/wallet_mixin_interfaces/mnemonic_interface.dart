@@ -1,4 +1,5 @@
 import '../../../exceptions/sw_exception.dart';
+import '../../../utilities/bip39_passphrase.dart';
 import '../../crypto_currency/crypto_currency.dart';
 import '../wallet.dart';
 
@@ -34,4 +35,11 @@ mixin MnemonicInterface<T extends CryptoCurrency> on Wallet<T> {
 
     return mnemonicPassphrase;
   }
+
+  /// The passphrase as hashed into this wallet's BIP39 seed. See
+  /// bip39SeedPassphrase.
+  Future<String> getBip39SeedPassphrase() async => bip39SeedPassphrase(
+    await getMnemonicPassphrase(),
+    nfkd: info.usesNfkdBip39Passphrase,
+  );
 }
