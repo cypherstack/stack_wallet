@@ -6,9 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/providers.dart';
 import '../../themes/stack_colors.dart';
-import '../../utilities/barcode_scanner_interface.dart';
 import '../../utilities/constants.dart';
-import '../../utilities/logger.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../conditional_parent.dart';
@@ -71,43 +69,21 @@ class _FrostStepFieldState extends ConsumerState<FrostStepField> {
   }
 
   Future<void> scanQr() async {
-    try {
-      if (Platform.isAndroid || Platform.isIOS) {
-        if (FocusScope.of(context).hasFocus) {
-          FocusScope.of(context).unfocus();
-          await Future<void>.delayed(const Duration(milliseconds: 75));
-        }
-      }
-
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-      if (qrResult.rawContent == null) return;
-
-      // TODO [prio=low]: Validate QR code data.
-      widget.controller.text = qrResult.rawContent!;
-
-      _changed(widget.controller.text);
-    } on PlatformException catch (e, s) {
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.w(
-          "Failed to get camera permissions while trying to scan qr code: ",
-          error: e,
-          stackTrace: s,
-        );
+    if (Platform.isAndroid || Platform.isIOS) {
+      if (FocusScope.of(context).hasFocus) {
+        FocusScope.of(context).unfocus();
+        await Future<void>.delayed(const Duration(milliseconds: 75));
       }
     }
+
+    if (!mounted) return;
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    if (!mounted || qrResult.rawContent == null) return;
+
+    // TODO [prio=low]: Validate QR code data.
+    widget.controller.text = qrResult.rawContent!;
+
+    _changed(widget.controller.text);
   }
 
   @override

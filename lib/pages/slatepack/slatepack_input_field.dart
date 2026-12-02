@@ -12,7 +12,6 @@ import '../../notifications/show_flush_bar.dart';
 import '../../providers/global/barcode_scanner_provider.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
-import '../../utilities/barcode_scanner_interface.dart';
 import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/exception_message.dart';
@@ -115,30 +114,6 @@ class _SlatepackInputFieldState extends ConsumerState<SlatepackInputField> {
       final text = result.rawContent?.trim();
       if (text != null && text.isNotEmpty) {
         _set(text);
-      }
-    } on PlatformException catch (e, s) {
-      Logging.instance.w(
-        "Camera scan failed while scanning a ${widget.terms.noun}",
-        error: e,
-        stackTrace: s,
-      );
-      if (Util.layoutPlatform.isAndroid || Util.layoutPlatform.isIOS) {
-        if (mounted) {
-          try {
-            await checkCamPermDeniedMobileAndOpenAppSettings(
-              context,
-              logging: Logging.instance,
-            );
-          } catch (e, s) {
-            Logging.instance.e(
-              "Failed to check cam permissions",
-              error: e,
-              stackTrace: s,
-            );
-          }
-        }
-      } else {
-        _showError(stripExceptionPrefixes(e));
       }
     } catch (e, s) {
       Logging.instance.w(

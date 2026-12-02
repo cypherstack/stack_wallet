@@ -13,7 +13,6 @@ import '../../../../providers/global/secure_store_provider.dart';
 import '../../../../providers/providers.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/assets.dart';
-import '../../../../utilities/barcode_scanner_interface.dart';
 import '../../../../utilities/constants.dart';
 import '../../../../utilities/logger.dart';
 import '../../../../utilities/show_loading.dart';
@@ -204,45 +203,23 @@ class _RestoreFrostMsWalletViewState
   }
 
   Future<void> scanQr() async {
-    try {
-      if (Platform.isAndroid || Platform.isIOS) {
-        if (FocusScope.of(context).hasFocus) {
-          FocusScope.of(context).unfocus();
-          await Future<void>.delayed(const Duration(milliseconds: 75));
-        }
-      }
-
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-      if (qrResult.rawContent == null) return;
-
-      // TODO [prio=low]: Validate QR code data.
-      configFieldController.text = qrResult.rawContent!;
-
-      setState(() {
-        _configEmpty = configFieldController.text.isEmpty;
-      });
-    } on PlatformException catch (e, s) {
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.w(
-          "Failed to get camera permissions while trying to scan qr code: ",
-          error: e,
-          stackTrace: s,
-        );
+    if (Platform.isAndroid || Platform.isIOS) {
+      if (FocusScope.of(context).hasFocus) {
+        FocusScope.of(context).unfocus();
+        await Future<void>.delayed(const Duration(milliseconds: 75));
       }
     }
+
+    if (!mounted) return;
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    if (!mounted || qrResult.rawContent == null) return;
+
+    // TODO [prio=low]: Validate QR code data.
+    configFieldController.text = qrResult.rawContent!;
+
+    setState(() {
+      _configEmpty = configFieldController.text.isEmpty;
+    });
   }
 
   @override

@@ -38,11 +38,10 @@ import '../../utilities/address_utils.dart';
 import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_field_relocalization.dart';
 import '../../utilities/amount/amount_formatter.dart';
-import '../../utilities/amount/amount_parser.dart';
 import '../../utilities/amount/amount_input_formatter.dart';
+import '../../utilities/amount/amount_parser.dart';
 import '../../utilities/amount/amount_unit.dart';
 import '../../utilities/assets.dart';
-import '../../utilities/barcode_scanner_interface.dart';
 import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/fee_rate_type_enum.dart';
@@ -74,8 +73,8 @@ import '../../widgets/icon_widgets/addressbook_icon.dart';
 import '../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../widgets/icon_widgets/x_icon.dart';
-import '../../widgets/slatepack_method_toggle.dart';
 import '../../widgets/rounded_white_container.dart';
+import '../../widgets/slatepack_method_toggle.dart';
 import '../../widgets/stack_dialog.dart';
 import '../../widgets/stack_text_field.dart';
 import '../../widgets/textfield_icon_button.dart';
@@ -480,77 +479,33 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
   }
 
   Future<void> _scanQr() async {
-    try {
-      // ref
-      //     .read(
-      //         shouldShowLockscreenOnResumeStateProvider
-      //             .state)
-      //     .state = false;
-      if (FocusScope.of(context).hasFocus) {
-        FocusScope.of(context).unfocus();
-        await Future<void>.delayed(const Duration(milliseconds: 75));
-      }
-      if (!mounted) return;
+    if (FocusScope.of(context).hasFocus) {
+      FocusScope.of(context).unfocus();
+      await Future<void>.delayed(const Duration(milliseconds: 75));
+    }
+    if (!mounted) return;
 
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
 
-      // Future<void>.delayed(
-      //   const Duration(seconds: 2),
-      //   () => ref
-      //       .read(
-      //           shouldShowLockscreenOnResumeStateProvider
-      //               .state)
-      //       .state = true,
-      // );
+    if (qrResult.rawContent == null || !mounted) return;
 
-      if (qrResult.rawContent == null || !mounted) return;
+    final paymentData = AddressUtils.parsePaymentUri(
+      qrResult.rawContent!,
+      logging: Logging.instance,
+      allowMultipleRecipients: _supportsMultiRecipient,
+    );
 
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult.rawContent!,
-        logging: Logging.instance,
-        allowMultipleRecipients: _supportsMultiRecipient,
-      );
+    if (paymentData != null && paymentData.coin?.uriScheme == coin.uriScheme) {
+      _applyUri(paymentData);
+    } else {
+      _setOpReturnData(null);
+      _address = qrResult.rawContent!.split("\n").first.trim();
+      sendToController.text = _address ?? "";
 
-      if (paymentData != null &&
-          paymentData.coin?.uriScheme == coin.uriScheme) {
-        _applyUri(paymentData);
-      } else {
-        _setOpReturnData(null);
-        _address = qrResult.rawContent!.split("\n").first.trim();
-        sendToController.text = _address ?? "";
-
-        _setValidAddressProviders(_address);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
-      }
-    } on PlatformException catch (e, s) {
-      // ref
-      //     .read(
-      //         shouldShowLockscreenOnResumeStateProvider
-      //             .state)
-      //     .state = true;
-
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.e(
-          "Failed to get camera permissions while trying to scan qr code in SendView: ",
-          error: e,
-          stackTrace: s,
-        );
-      }
+      _setValidAddressProviders(_address);
+      setState(() {
+        _addressToggleFlag = sendToController.text.isNotEmpty;
+      });
     }
   }
 

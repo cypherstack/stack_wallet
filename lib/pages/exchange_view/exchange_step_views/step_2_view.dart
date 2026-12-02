@@ -17,7 +17,6 @@ import '../../../models/exchange/incomplete_exchange.dart';
 import '../../../providers/providers.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/address_utils.dart';
-import '../../../utilities/barcode_scanner_interface.dart';
 import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/extra_id_currency_support.dart';
@@ -99,114 +98,66 @@ class _Step2ViewState extends ConsumerState<Step2View> {
   }
 
   void _onRefundQrTapped() async {
-    try {
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-      if (qrResult.rawContent == null) return;
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    if (!mounted || qrResult.rawContent == null) return;
 
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult.rawContent!,
-        logging: Logging.instance,
-      );
+    final paymentData = AddressUtils.parsePaymentUri(
+      qrResult.rawContent!,
+      logging: Logging.instance,
+    );
 
-      if (paymentData != null) {
-        // auto fill address
-        _refundController.text = paymentData.address;
-        model.refundAddress = _refundController.text;
-        _setRefundMemo(paymentData.memo);
+    if (paymentData != null) {
+      // auto fill address
+      _refundController.text = paymentData.address;
+      model.refundAddress = _refundController.text;
+      _setRefundMemo(paymentData.memo);
 
-        setState(() {
-          enableNext =
-              _toController.text.isNotEmpty &&
-              _refundController.text.isNotEmpty;
-        });
-      } else {
-        _refundController.text = qrResult.rawContent!;
-        model.refundAddress = _refundController.text;
+      setState(() {
+        enableNext =
+            _toController.text.isNotEmpty && _refundController.text.isNotEmpty;
+      });
+    } else {
+      _refundController.text = qrResult.rawContent!;
+      model.refundAddress = _refundController.text;
 
-        setState(() {
-          enableNext =
-              _toController.text.isNotEmpty &&
-              _refundController.text.isNotEmpty;
-        });
-      }
-    } on PlatformException catch (e, s) {
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.w(
-          "Failed to get camera permissions while trying to scan qr code in $runtimeType: ",
-          error: e,
-          stackTrace: s,
-        );
-      }
+      setState(() {
+        enableNext =
+            _toController.text.isNotEmpty && _refundController.text.isNotEmpty;
+      });
     }
   }
 
   void _onToQrTapped() async {
-    try {
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-      if (qrResult.rawContent == null) return;
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    if (!mounted || qrResult.rawContent == null) return;
 
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult.rawContent!,
-        logging: Logging.instance,
-      );
+    final paymentData = AddressUtils.parsePaymentUri(
+      qrResult.rawContent!,
+      logging: Logging.instance,
+    );
 
-      if (paymentData != null) {
-        // auto fill address
-        _toController.text = paymentData.address;
-        model.recipientAddress = _toController.text;
-        _setRecipientMemo(paymentData.memo);
+    if (paymentData != null) {
+      // auto fill address
+      _toController.text = paymentData.address;
+      model.recipientAddress = _toController.text;
+      _setRecipientMemo(paymentData.memo);
 
-        setState(() {
-          enableNext =
-              _toController.text.isNotEmpty &&
-              (_refundController.text.isNotEmpty ||
-                  !ref.read(efExchangeProvider).supportsRefundAddress);
-        });
-      } else {
-        _toController.text = qrResult.rawContent!;
-        model.recipientAddress = _toController.text;
+      setState(() {
+        enableNext =
+            _toController.text.isNotEmpty &&
+            (_refundController.text.isNotEmpty ||
+                !ref.read(efExchangeProvider).supportsRefundAddress);
+      });
+    } else {
+      _toController.text = qrResult.rawContent!;
+      model.recipientAddress = _toController.text;
 
-        setState(() {
-          enableNext =
-              _toController.text.isNotEmpty &&
-              (_refundController.text.isNotEmpty ||
-                  !ref.read(efExchangeProvider).supportsRefundAddress);
-        });
-      }
-    } on PlatformException catch (e, s) {
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.w(
-          "Failed to get camera permissions while trying to scan qr code in $runtimeType: ",
-          error: e,
-          stackTrace: s,
-        );
-      }
+      setState(() {
+        enableNext =
+            _toController.text.isNotEmpty &&
+            (_refundController.text.isNotEmpty ||
+                !ref.read(efExchangeProvider).supportsRefundAddress);
+      });
     }
   }
 

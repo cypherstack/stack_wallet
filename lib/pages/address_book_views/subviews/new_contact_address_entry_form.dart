@@ -24,7 +24,6 @@ import '../../../themes/coin_icon_provider.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/address_utils.dart';
 import '../../../utilities/assets.dart';
-import '../../../utilities/barcode_scanner_interface.dart';
 import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/logger.dart';
@@ -65,77 +64,36 @@ class _NewContactAddressEntryFormState
   List<CryptoCurrency> coins = [];
 
   void _onQrTapped() async {
-    try {
-      // ref
-      //     .read(shouldShowLockscreenOnResumeStateProvider
-      //         .state)
-      //     .state = false;
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-      if (qrResult.rawContent == null) return;
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    if (!mounted || qrResult.rawContent == null) return;
 
-      // Future<void>.delayed(
-      //   const Duration(seconds: 2),
-      //   () => ref
-      //       .read(
-      //           shouldShowLockscreenOnResumeStateProvider
-      //               .state)
-      //       .state = true,
-      // );
+    final paymentData = AddressUtils.parsePaymentUri(
+      qrResult.rawContent!,
+      logging: Logging.instance,
+    );
 
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult.rawContent!,
-        logging: Logging.instance,
-      );
+    if (paymentData != null) {
+      addressController.text = paymentData.address;
+      ref.read(addressEntryDataProvider(widget.id)).address =
+          addressController.text.isEmpty ? null : addressController.text;
 
-      if (paymentData != null) {
-        addressController.text = paymentData.address;
+      addressLabelController.text =
+          paymentData.label ?? addressLabelController.text;
+      ref
+          .read(addressEntryDataProvider(widget.id))
+          .addressLabel = addressLabelController.text.isEmpty
+          ? null
+          : addressLabelController.text;
+
+      // now check for non standard encoded basic address
+    } else if (ref.read(addressEntryDataProvider(widget.id)).coin != null) {
+      if (ref
+          .read(addressEntryDataProvider(widget.id))
+          .coin!
+          .validateAddress(qrResult.rawContent!)) {
+        addressController.text = qrResult.rawContent!;
         ref.read(addressEntryDataProvider(widget.id)).address =
-            addressController.text.isEmpty ? null : addressController.text;
-
-        addressLabelController.text =
-            paymentData.label ?? addressLabelController.text;
-        ref
-            .read(addressEntryDataProvider(widget.id))
-            .addressLabel = addressLabelController.text.isEmpty
-            ? null
-            : addressLabelController.text;
-
-        // now check for non standard encoded basic address
-      } else if (ref.read(addressEntryDataProvider(widget.id)).coin != null) {
-        if (ref
-            .read(addressEntryDataProvider(widget.id))
-            .coin!
-            .validateAddress(qrResult.rawContent!)) {
-          addressController.text = qrResult.rawContent!;
-          ref.read(addressEntryDataProvider(widget.id)).address =
-              qrResult.rawContent;
-        }
-      }
-    } on PlatformException catch (e, s) {
-      // ref
-      //     .read(shouldShowLockscreenOnResumeStateProvider
-      //         .state)
-      //     .state = true;
-
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.w(
-          "Failed to get camera permissions to scan address qr code: ",
-          error: e,
-          stackTrace: s,
-        );
+            qrResult.rawContent;
       }
     }
   }
@@ -201,9 +159,9 @@ class _NewContactAddressEntryFormState
                 offset: const Offset(0, -10),
                 elevation: 0,
                 decoration: BoxDecoration(
-                  color: Theme.of(
-                    context,
-                  ).extension<StackColors>()!.textFieldDefaultBG,
+                  color: Theme.of(context)
+                      .extension<StackColors>()!
+                      .textFieldDefaultBG,
                   borderRadius: BorderRadius.circular(
                     Constants.size.circularBorderRadius,
                   ),
@@ -214,9 +172,8 @@ class _NewContactAddressEntryFormState
               ),
               isExpanded: true,
               value: ref.watch(
-                addressEntryDataProvider(
-                  widget.id,
-                ).select((value) => value.coin),
+                addressEntryDataProvider(widget.id)
+                    .select((value) => value.coin),
               ),
               onChanged: (value) {
                 if (value is CryptoCurrency) {
@@ -248,13 +205,12 @@ class _NewContactAddressEntryFormState
                           Text(
                             coin.prettyName,
                             style:
-                                STextStyles.desktopTextExtraExtraSmall(
-                                  context,
-                                ).copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.textDark,
-                                ),
+                                STextStyles.desktopTextExtraExtraSmall(context)
+                                    .copyWith(
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textDark,
+                                    ),
                           ),
                         ],
                       ),
@@ -277,9 +233,9 @@ class _NewContactAddressEntryFormState
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: RawMaterialButton(
-                    splashColor: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.highlight,
+                    splashColor: Theme.of(context)
+                        .extension<StackColors>()!
+                        .highlight,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(
                         Constants.size.circularBorderRadius,
@@ -301,9 +257,8 @@ class _NewContactAddressEntryFormState
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         ref.watch(
-                                  addressEntryDataProvider(
-                                    widget.id,
-                                  ).select((value) => value.coin),
+                                  addressEntryDataProvider(widget.id)
+                                      .select((value) => value.coin),
                                 ) ==
                                 null
                             ? Text(
@@ -317,9 +272,8 @@ class _NewContactAddressEntryFormState
                                       ref.watch(
                                         coinIconProvider(
                                           ref.watch(
-                                            addressEntryDataProvider(
-                                              widget.id,
-                                            ).select((value) => value.coin),
+                                            addressEntryDataProvider(widget.id)
+                                                .select((value) => value.coin),
                                           )!,
                                         ),
                                       ),
@@ -331,9 +285,8 @@ class _NewContactAddressEntryFormState
                                   Text(
                                     ref
                                         .watch(
-                                          addressEntryDataProvider(
-                                            widget.id,
-                                          ).select((value) => value.coin),
+                                          addressEntryDataProvider(widget.id)
+                                              .select((value) => value.coin),
                                         )!
                                         .prettyName,
                                     style: STextStyles.itemSubtitle12(context),
@@ -345,9 +298,9 @@ class _NewContactAddressEntryFormState
                             Assets.svg.chevronDown,
                             width: 8,
                             height: 4,
-                            color: Theme.of(
-                              context,
-                            ).extension<StackColors>()!.textSubtitle2,
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .textSubtitle2,
                           ),
                       ],
                     ),
@@ -426,9 +379,8 @@ class _NewContactAddressEntryFormState
                     child: Row(
                       children: [
                         if (ref.watch(
-                              addressEntryDataProvider(
-                                widget.id,
-                              ).select((value) => value.address),
+                              addressEntryDataProvider(widget.id)
+                                  .select((value) => value.address),
                             ) !=
                             null)
                           TextFieldIconButton(
@@ -445,9 +397,8 @@ class _NewContactAddressEntryFormState
                             child: const XIcon(),
                           ),
                         if (ref.watch(
-                              addressEntryDataProvider(
-                                widget.id,
-                              ).select((value) => value.address),
+                              addressEntryDataProvider(widget.id)
+                                  .select((value) => value.address),
                             ) ==
                             null)
                           TextFieldIconButton(
@@ -477,9 +428,8 @@ class _NewContactAddressEntryFormState
                           ),
                         if (!Util.isDesktop &&
                             ref.watch(
-                                  addressEntryDataProvider(
-                                    widget.id,
-                                  ).select((value) => value.address),
+                                  addressEntryDataProvider(widget.id)
+                                      .select((value) => value.address),
                                 ) ==
                                 null)
                           TextFieldIconButton(
@@ -512,9 +462,8 @@ class _NewContactAddressEntryFormState
           ),
         ),
         if (!ref.watch(
-              addressEntryDataProvider(
-                widget.id,
-              ).select((value) => value.isValidAddress),
+              addressEntryDataProvider(widget.id)
+                  .select((value) => value.isValidAddress),
             ) &&
             addressController.text.isNotEmpty)
           Row(
@@ -528,9 +477,9 @@ class _NewContactAddressEntryFormState
                     "Invalid address",
                     textAlign: TextAlign.left,
                     style: STextStyles.label(context).copyWith(
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.textError,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .textError,
                     ),
                   ),
                 ],
