@@ -13,20 +13,23 @@
 # With sccache installed, its hit/miss counters are reset before and read after the build.
 set -euo pipefail
 
-clean=full; sccache=keep; label=""; flags=""
+clean=full; sccache=keep; label=""; flags=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --warm) clean=none ;;
-    --clean) clean="$2"; shift ;;
-    --sccache) sccache="$2"; shift ;;
-    --label) label="$2"; shift ;;
-    *) flags="${flags:+$flags }$1" ;;
+    --clean|--sccache|--label)
+      [ $# -ge 2 ] || { echo "$1 needs a value (see the top of this file)" >&2; exit 2; }
+      case "$1" in --clean) clean="$2" ;; --sccache) sccache="$2" ;; *) label="$2" ;; esac
+      shift ;;
+    *) flags+=("$1") ;;
   esac
   shift
 done
+flags_text="${flags[*]:-}"
 case "$clean" in full|app|native|none) ;; *) echo "--clean: full|app|native|none" >&2; exit 2 ;; esac
 case "$sccache" in keep|on|off) ;; *) echo "--sccache: on|off|keep" >&2; exit 2 ;; esac
 [ -n "$label" ] || label="$clean-sccache-$sccache"
+label="$(printf '%s' "$label" | tr -c 'A-Za-z0-9._-' '_')"   # the label goes into a CSV column
 
 case "$(uname -s)" in
   Darwin) target=build-macos ;;
@@ -37,8 +40,8 @@ esac
 # The Makefile needs VERSION and a BUILD_NUM that is not below the latest release
 # tag, and build_app.sh asks a question unless CONFIRM=1.
 extra=""
-case " $flags " in *" VERSION="*) ;; *) extra="$extra VERSION=0.0.0" ;; esac
-case " $flags " in
+case " $flags_text " in *" VERSION="*) ;; *) extra="$extra VERSION=0.0.0" ;; esac
+case " $flags_text " in
   *" BUILD_NUM="*) ;;
   *)
     # Like the Makefile: only the tags behind this commit count. Outside a git repository there are none.
@@ -46,7 +49,7 @@ case " $flags " in
     extra="$extra BUILD_NUM=${tag_num:-1}"
     ;;
 esac
-case " $flags " in *" CONFIRM="*) ;; *) extra="$extra CONFIRM=1" ;; esac
+case " $flags_text " in *" CONFIRM="*) ;; *) extra="$extra CONFIRM=1" ;; esac
 
 # --- sccache on/off. Flutter hooks only see sccache through the rustc-wrapper
 # line in the cargo config, so "off" runs with a copy that lacks that line. Your own file, or the
@@ -95,14 +98,15 @@ case "$clean" in
   app) make clean-app >/dev/null 2>&1 ;;
   native) make clean-native >/dev/null 2>&1 ;;
 esac
-disk_kb() { du -sk . 2>/dev/null | cut -f1; }
+disk_kb() { du -sk . 2>/dev/null | cut -f1 || true; }
 disk_before="$(disk_kb)"
 start="$(date +%s)"
 
 # A failed build is a result too: keep going so the row is written.
 set +e
+# $extra holds only words made here (no spaces inside a word); your own arguments stay intact.
 # shellcheck disable=SC2086
-make "$target" $flags $extra 2>&1 | tail -n 5
+make "$target" ${flags[@]+"${flags[@]}"} $extra 2>&1 | tail -n 5
 status=${PIPESTATUS[0]}
 set -e
 wall=$(( $(date +%s) - start ))
@@ -115,7 +119,7 @@ if [ "$have_sccache" = 1 ]; then
   hits="${hits:--}"; misses="${misses:--}"
 fi
 
-echo "$(date -u +%Y-%m-%dT%H:%M:%SZ),$label,$(git rev-parse --short HEAD 2>/dev/null || echo unknown),$host,$(uname -m),$(uname -s),$clean,$sccache,${flags:--},$wall,$((status == 0)),$(( $(disk_kb) - disk_before )),$hits,$misses" >> "$out"
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ),$label,$(git rev-parse --short HEAD 2>/dev/null || echo unknown),$host,$(uname -m),$(uname -s),$clean,$sccache,${flags_text:--},$wall,$((status == 0)),$(( $(disk_kb) - disk_before )),$hits,$misses" >> "$out"
 
 if [ "$status" = 0 ]; then echo "[bench] ok in ${wall}s (sccache hits/misses: $hits/$misses)"; else echo "[bench] build FAILED after ${wall}s; run make $target directly for the full output" >&2; fi
 exit "$status"

@@ -249,6 +249,7 @@ for arg in "$@"; do
     if [[ "$arg" == *"FlutterMacOS.framework"* ]]; then
         framework="''${arg%%FlutterMacOS.framework*}FlutterMacOS.framework"
         case "$framework" in
+          *..*) ;;
           "$APP_ROOT"/*|"''${TMPDIR:-/tmp}"/*) chmod -R u+w "$framework" 2>/dev/null || true ;;
           *) ;;
         esac

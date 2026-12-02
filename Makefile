@@ -26,7 +26,7 @@ unexport VERSION BUILD_NUM
 FLUTTER      ?=
 FLUTTER_USER := $(strip $(FLUTTER))
 FLUTTER_BIN  := $(if $(FLUTTER),$(if $(findstring /,$(FLUTTER)),$(abspath $(FLUTTER)),$(FLUTTER)),$(shell command -v flutter 2>/dev/null))
-FLUTTER      := $(FLUTTER_BIN)
+override FLUTTER := $(FLUTTER_BIN)
 # A Flutter found on PATH under a directory such as "Application Support" would
 # be split by make on the space and resolve to a different path.
 ifneq ($(strip $(FLUTTER_BIN)),)
@@ -122,7 +122,7 @@ endif
 toolchain-check: ## Fail unless the Nix dev shell is active (Windows/Git Bash is exempt)
 ifeq ($(NIX_REQUIRED),1)
 ifeq ($(PLATFORM)$(filter arm64 aarch64,$(UNAME_M)),Darwin)
-	@echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell. Use an Apple Silicon Mac or Linux."; exit 1
+	@echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell. Use an Apple Silicon Mac (a terminal under Rosetta needs 'arch -arm64 make ...') or Linux."; exit 1
 endif
 	@[ -n "$$STACK_DEV_SHELL" ] || { \
 		echo >&2 "[ERROR] This repository's Nix shell is not active. Builds need it: run 'make bootstrap' (or 'direnv allow')."; \
@@ -139,8 +139,10 @@ NIX_DEFAULT_BINS ?= /nix/var/nix/profiles/default/bin/nix "$$HOME/.nix-profile/b
 bootstrap: ## Enter the Nix dev shell (primary toolchain; no-op when already inside)
 	@if [ -n "$$STACK_DEV_SHELL" ]; then \
 		echo "[OK] Already inside this repository's Nix dev shell."; \
+	elif [ "$(NIX_REQUIRED)" != "1" ]; then \
+		echo "[INFO] Windows (Git Bash) has no Nix shell; the tools on PATH are used. Run 'make build-windows VERSION=... BUILD_NUM=...' directly."; \
 	elif [ "$(PLATFORM)" = "Darwin" ] && [ "$(UNAME_M)" != "arm64" ] && [ "$(UNAME_M)" != "aarch64" ]; then \
-		echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell. Use an Apple Silicon Mac or Linux."; \
+		echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell. Use an Apple Silicon Mac (a terminal under Rosetta needs 'arch -arm64 make ...') or Linux."; \
 		exit 1; \
 	else \
 		nix_bin="$$(command -v nix || true)"; \
@@ -191,7 +193,7 @@ require-version: ## Fail unless VERSION/BUILD_NUM are valid and BUILD_NUM is not
 	@# build recipes insert it into shell commands, where a newline would start a second one.
 	@case "$$RV_VERSION" in *[!0-9A-Za-z.-]*) echo >&2 "[ERROR] VERSION may contain only digits, letters, dots and hyphens."; exit 1;; esac
 	@case "$$RV_BUILD_NUM" in *[!0-9]*) echo >&2 "[ERROR] BUILD_NUM may contain only digits."; exit 1;; esac
-	@printf '%s' "$$RV_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$$' || { echo >&2 "[ERROR] VERSION must be x.y.z or x.y.z-suffix (got '$$RV_VERSION'; latest release tag behind this commit: $$(git tag --merged HEAD -l 'build_*' --sort=-v:refname 2>/dev/null | head -n1))."; exit 1; }
+	@printf '%s' "$$RV_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$$' || { echo >&2 "[ERROR] VERSION must be x.y.z or x.y.z-suffix (got '$$RV_VERSION'; latest release tag behind this commit: $$(git tag --merged HEAD -l 'build_*' --sort=-v:refname 2>/dev/null | head -n1))."; exit 1; }
 	@printf '%s' "$$RV_BUILD_NUM" | grep -Eq '^(0|[1-9][0-9]{0,8})$$' || { echo >&2 "[ERROR] BUILD_NUM must be a plain number without leading zeros, at most 9 digits (got '$$RV_BUILD_NUM'; latest release tag behind this commit: $$(git tag --merged HEAD -l 'build_*' --sort=-v:refname 2>/dev/null | head -n1))."; exit 1; }
 	@# Only tags contained in HEAD count, so an older release can still be rebuilt.
 	@latest="$$(git tag --merged HEAD -l 'build_*' --sort=-v:refname 2>/dev/null | sed -n 's/^build_\([0-9][0-9]*\)$$/\1/p' | head -n1)"; \
@@ -278,7 +280,7 @@ endif
 
 bootstrap-nix: ## Install Nix (macOS or Linux; asks before running the downloaded installer as root)
 	@if [ "$(PLATFORM)" = "Darwin" ] && [ "$(UNAME_M)" != "arm64" ] && [ "$(UNAME_M)" != "aarch64" ]; then \
-		echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell. Use an Apple Silicon Mac or Linux."; exit 1; fi
+		echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell. Use an Apple Silicon Mac (a terminal under Rosetta needs 'arch -arm64 make ...') or Linux."; exit 1; fi
 	@bash scripts/install_nix.sh
 
 bootstrap-macos: ## Install Nix + check/select the full Xcode.app (source-build bootstrap)
@@ -291,7 +293,7 @@ ifeq ($(PLATFORM),Darwin)
 # never provided by Nix (Apple's license forbids redistributing it), so it is
 # checked/selected too. Both installers are idempotent.
 	@if [ "$(UNAME_M)" != "arm64" ] && [ "$(UNAME_M)" != "aarch64" ]; then \
-		echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell. Use an Apple Silicon Mac or Linux."; exit 1; fi
+		echo >&2 "[ERROR] The flake supports Apple Silicon macOS and Linux; Intel macOS has no Nix shell. Use an Apple Silicon Mac (a terminal under Rosetta needs 'arch -arm64 make ...') or Linux."; exit 1; fi
 	@bash scripts/install_nix.sh
 	@bash scripts/install_xcode.sh
 else
@@ -381,13 +383,13 @@ endif
 ifneq ($(filter $(PREBUILTS),0 1),$(PREBUILTS))
   $(error PREBUILTS must be 0 or 1)
 endif
-# What a mode needs is checked only when a target that uses it is requested, so that
-# help, clean and bootstrap work whatever is set or exported.
+# A value that is not 0 or 1 stops make at once. What a valid mode needs is checked only when a
+# target that uses it is requested, so that help, clean and bootstrap work with either mode.
 ifneq ($(filter build-macos build-linux build-ios,$(MAKECMDGOALS)),)
 ifeq ($(PREBUILTS),0)
 ifneq ($(filter Darwin Linux,$(PLATFORM)),)
 ifeq ($(strip $(NIX_ACTIVE)),)
-  $(error PREBUILTS=0 (dnix source) requires the Nix dev shell; run 'make bootstrap' or use PREBUILTS=1)
+  $(error PREBUILTS=0 (dnix source) requires the Nix dev shell; run 'make bootstrap')
 endif
 endif
 endif
@@ -523,7 +525,8 @@ build-linux: require-version check-linux toolchain-check check-reqs ## Build Lin
 	@# inside the engine, so without this the app cannot load the ones shipped next to it.
 	@patchelf --add-rpath '$$ORIGIN' $(LINUX_BUNDLE)/lib/libflutter_linux_gtk.so
 
-# Windows: run from Git Bash. Same steps as the "build-windows" job in .github/workflows/build.yaml.
+# Windows: run from Git Bash. The steps of the "build-windows" job in .github/workflows/build.yaml, except that
+# the CI job copies the asset directories instead of linking them; here Developer Mode must allow symlinks.
 # Windows uses verified dnix prebuilts; source mode needs Nix inside WSL2 and is
 # driven by build_app.sh directly, not by this target.
 build-windows: require-version check-windows toolchain-check ## Build Windows release (Git Bash; verified dnix prebuilts)

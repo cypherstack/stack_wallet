@@ -73,12 +73,13 @@ elsewhere). On NixOS, or with a `PUB_CACHE` inside the checkout, `make build-lin
 the flake's `PROTOC` into the `[env]` table of `.cargo/config.toml` in the checkout. It marks the
 line it wrote with a comment and replaces that line again when the path changes. Every other
 setting stays, and so does a `PROTOC` of your own, unless it is written as
-`PROTOC = "/absolute/path"` and that program does not exist. If the file uses TOML the script
+`PROTOC = "/absolute/path"` and that path is not an executable file. If the file uses TOML the script
 does not read (quoted keys or headers, multi-line strings, `env` as an inline table), the build
 stops, leaves the file alone and tells you what to add.
 
-Measured under these conditions on an earlier revision of this change, two clean builds from
-fresh clones each (Linux: 244 entries, the 240 regular files and 4 links):
+Measured under these conditions, two clean builds from fresh clones each (the Linux rows are
+from before the bundle shipped coinlib's own `libsecp256k1`; Linux: 244 entries, the 240
+regular files and 4 links):
 
 | App | Mode | The two builds ran on | Identical files |
 |---|---|---|---|
@@ -96,12 +97,12 @@ On iOS the differing files are among the main executable, `mwebd` and `Assets.ca
 inspected case only its timestamp). The 19 Windows files differ in 4 to 30 bytes each; in the two
 that were inspected these are linker timestamps.
 
-The Linux bundle now ships coinlib's own `libsecp256k1`. After that change two of the Linux
-comparisons were repeated, between two Ubuntu 24.04 runners and on one NixOS machine: in both
+The Linux bundle ships coinlib's own `libsecp256k1`. With it, two of the Linux comparisons
+were repeated, between two Ubuntu 24.04 runners and on one NixOS machine: in both
 modes all 240 regular files were identical (the four links were not compared separately). On
 the NixOS machine the second source build took the four dnix packages from the Nix store, where
 the first one had built them; the two runners each built their own. The comparison between
-NixOS and Ubuntu was made before the change.
+NixOS and Ubuntu was made with the earlier bundle.
 
 For comparison, on NixOS (Linux, prebuilts) another home directory alone changed 3 files,
 another checkout path alone changed 17.
@@ -126,9 +127,9 @@ selected, but a full Xcode has to be: the Command Line Tools alone are not enoug
 and the published wallet libraries have no `linux_arm64` build.
 
 The flake supplies the tools. The first `make build-linux` also clones and builds JsonCPP and
-libsecret (network access to github.com and git.cypherstack.com; later builds work offline). The
+libsecret (network access to github.com and git.cypherstack.com; a second run of these two steps needs no network). The
 libsecp256k1 in the bundle is the one that `coinlib_flutter` builds from its own pinned commit.
-On an earlier revision, a bare Ubuntu 24.04 container with the packages
+With an earlier state of this change, a bare Ubuntu 24.04 container with the packages
 `make git curl xz-utils ca-certificates sudo` was enough for `bootstrap-nix` and a build with
 `PREBUILTS=1`.
 
