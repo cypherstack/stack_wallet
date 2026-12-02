@@ -7,6 +7,7 @@ import 'package:stackwallet/pages/send_view/send_view.dart';
 import 'package:stackwallet/pages/send_view/sol_token_send_view.dart';
 import 'package:stackwallet/pages/send_view/token_send_view.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_send.dart';
+import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_sol_token_send.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_token_send.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/widgets/fee_slider.dart';
@@ -23,6 +24,7 @@ class SendViewCase {
     required this.cryptoAmountField,
     required this.defaultWallet,
     required this.feeEstimator,
+    this.scanButton = const Key("sendViewScanQrButtonKey"),
     this.tokenOverrides,
   });
 
@@ -31,6 +33,7 @@ class SendViewCase {
   final Widget Function(Wallet wallet) view;
   final Key addressField;
   final Key cryptoAmountField;
+  final Key scanButton;
 
   final List<Override> Function(Wallet wallet)? tokenOverrides;
 
@@ -153,10 +156,29 @@ final mobileSolToken = SendViewCase(
   ),
   addressField: const Key("solTokenSendViewAddressFieldKey"),
   cryptoAmountField: const Key("solAmountInputFieldCryptoTextFieldKey"),
+  scanButton: const Key("solSendViewScanQrButtonKey"),
   tokenOverrides: _solToken,
   defaultWallet: FakeSolanaWallet.new,
   feeEstimator: _solTokenFees,
 );
+
+final desktopSolToken = SendViewCase(
+  name: "desktop Solana token",
+  desktop: true,
+  view: (wallet) => DesktopSolTokenSend(walletId: wallet.walletId),
+  addressField: const Key("sendViewAddressFieldKey"),
+  cryptoAmountField: _cryptoAmountField,
+  tokenOverrides: _solToken,
+  defaultWallet: FakeSolanaWallet.new,
+  feeEstimator: _solTokenFees,
+);
+
+final tokenCases = [
+  mobileEthToken,
+  desktopEthToken,
+  mobileSolToken,
+  desktopSolToken,
+];
 
 /// Recipient forms reuse the view's keys.
 Finder _inView(Key key) => find.byElementPredicate(
@@ -164,6 +186,9 @@ Finder _inView(Key key) => find.byElementPredicate(
       element.widget.key == key &&
       element.findAncestorWidgetOfExactType<Recipient>() == null,
 );
+
+String fieldText(WidgetTester tester, Key key) =>
+    tester.widget<TextField>(_inView(key)).controller!.text;
 
 Future<void> enterField(WidgetTester tester, Key key, String text) async {
   await tester.enterText(_inView(key), text);

@@ -14,12 +14,11 @@ import 'package:stackwallet/utilities/address_utils.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/amount/amount_formatter.dart';
 import 'package:stackwallet/utilities/amount/amount_unit.dart';
-import 'package:stackwallet/utilities/barcode_scanner_interface.dart';
 import 'package:stackwallet/utilities/clipboard_interface.dart';
 import 'package:stackwallet/utilities/util.dart';
-import 'package:stackwallet/widgets/desktop/qr_code_scanner_dialog.dart';
 
 import '../../../sample_data/theme_json.dart';
+import '../../../utilities/fake_scanner.dart';
 import '../support/fake_wallets.dart' show TestMonero;
 
 class _TestLocaleService extends LocaleService {
@@ -31,20 +30,6 @@ class _TestLocaleService extends LocaleService {
   void setLocale(String locale) {
     _locale = locale;
     notifyListeners();
-  }
-}
-
-/// The mobile camera scanner, returning [rawContent].
-class _FakeScanner implements BarcodeScannerInterface {
-  _FakeScanner(this.rawContent);
-
-  final String rawContent;
-  int scans = 0;
-
-  @override
-  Future<ScanResult> scan({required BuildContext context}) async {
-    scans++;
-    return ScanResult(rawContent: rawContent);
   }
 }
 
@@ -61,7 +46,7 @@ void main() {
   late FakeClipboard clipboard;
   late ProviderContainer container;
   late List<PaymentUriData> multiRecipientUris;
-  late _FakeScanner scanner;
+  late FakeScanner scanner;
   late List<String> messages;
   late _TestLocaleService localeService;
 
@@ -85,7 +70,7 @@ void main() {
     });
     useLayout(desktop: false);
 
-    scanner = _FakeScanner("monero:address7?tx_amount=0.5&recipient_name=Eve");
+    scanner = FakeScanner("monero:address7?tx_amount=0.5&recipient_name=Eve");
     unit = StateProvider((_) => AmountUnit.normal);
     clipboard = FakeClipboard();
     multiRecipientUris = [];
@@ -443,20 +428,23 @@ void main() {
     expect(recipient(), (address: "", amount: xmr("1"), label: null));
   });
 
-  testWidgets("scans with the mobile scanner on mobile", (tester) async {
-    await pumpRecipient(tester);
+  for (final desktop in [false, true]) {
+    testWidgets("fills in a scanned request "
+        "on ${desktop ? 'desktop' : 'mobile'}", (tester) async {
+      useLayout(desktop: desktop);
+      await pumpRecipient(tester);
 
-    await tester.tap(find.byKey(const Key("sendViewScanQrButtonKey")));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key("sendViewScanQrButtonKey")));
+      await tester.pumpAndSettle();
 
-    expect(scanner.scans, 1);
-    expect(find.byType(QrCodeScannerDialog), findsNothing);
-    expect(recipient(), (
-      address: "address7",
-      amount: xmr("0.5"),
-      label: "Eve",
-    ));
-  });
+      expect(scanner.scans, 1);
+      expect(recipient(), (
+        address: "address7",
+        amount: xmr("0.5"),
+        label: "Eve",
+      ));
+    });
+  }
 
   test("keeps each wallet's recipients separate", () {
     const RecipientId other = (walletId: "other", index: 1);

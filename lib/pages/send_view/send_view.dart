@@ -506,7 +506,6 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
       //       .state = true,
       // );
 
-      Logging.instance.d("qrResult content: ${qrResult.rawContent}");
       if (qrResult.rawContent == null || !mounted) return;
 
       final paymentData = AddressUtils.parsePaymentUri(

@@ -157,15 +157,12 @@ class _TokenSendViewState extends ConsumerState<TokenSendView>
       //       .state = true,
       // );
 
-      Logging.instance.d("qrResult content: ${qrResult.rawContent}");
       if (qrResult.rawContent == null) return;
 
       final paymentData = AddressUtils.parsePaymentUri(
         qrResult.rawContent!,
         logging: Logging.instance,
       );
-
-      Logging.instance.d("qrResult parsed: $paymentData");
 
       if (paymentData != null &&
           paymentData.coin?.uriScheme == coin.uriScheme) {

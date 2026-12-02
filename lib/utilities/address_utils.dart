@@ -10,6 +10,8 @@
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import '../app_config.dart';
 import '../wallets/crypto_currency/crypto_currency.dart';
 import 'logger.dart';
@@ -108,11 +110,13 @@ class AddressUtils {
     } on FormatException {
       rethrow;
     } catch (e, s) {
-      Logging.instance.d(
-        "Exception caught in parseUri($uri): $e",
-        error: e,
-        stackTrace: s,
-      );
+      if (kDebugMode) {
+        Logging.instance.d(
+          "Exception caught in parseUri($uri): $e",
+          error: e,
+          stackTrace: s,
+        );
+      }
     }
     return (params: result, amounts: amounts, labels: labels);
   }
@@ -309,7 +313,9 @@ class AddressUtils {
         additionalParams: filteredParams,
       );
     } catch (e, s) {
-      logging?.i("Invalid payment URI: $uri", error: e, stackTrace: s);
+      if (kDebugMode) {
+        logging?.i("Invalid payment URI: $uri", error: e, stackTrace: s);
+      }
       return null;
     }
   }
@@ -363,11 +369,13 @@ class AddressUtils {
     try {
       result = Map<String, dynamic>.from(jsonDecode(data) as Map);
     } catch (e, s) {
-      Logging.instance.d(
-        "Exception caught in parseQRSeedData($data)",
-        error: e,
-        stackTrace: s,
-      );
+      if (kDebugMode) {
+        Logging.instance.d(
+          "Exception caught in parseQRSeedData($data)",
+          error: e,
+          stackTrace: s,
+        );
+      }
     }
     return result;
   }

@@ -711,14 +711,10 @@ class _BuyFormState extends ConsumerState<BuyForm> {
       final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
       if (qrResult.rawContent == null) return;
 
-      Logging.instance.d("qrResult content: ${qrResult.rawContent}");
-
       final paymentData = AddressUtils.parsePaymentUri(
         qrResult.rawContent!,
         logging: Logging.instance,
       );
-
-      Logging.instance.d("qrResult parsed: $paymentData");
 
       if (paymentData != null) {
         // auto fill address

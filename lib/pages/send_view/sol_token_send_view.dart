@@ -150,15 +150,12 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
 
       final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
 
-      Logging.instance.d("qrResult content: ${qrResult.rawContent}");
       if (qrResult.rawContent == null) return;
 
       final paymentData = AddressUtils.parsePaymentUri(
         qrResult.rawContent!,
         logging: Logging.instance,
       );
-
-      Logging.instance.d("qrResult parsed: $paymentData");
 
       if (paymentData != null) {
         // auto fill address

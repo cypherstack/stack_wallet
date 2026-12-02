@@ -12,7 +12,6 @@ import '../../utilities/logger.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../conditional_parent.dart';
-import '../desktop/qr_code_scanner_dialog.dart';
 import '../icon_widgets/clipboard_icon.dart';
 import '../icon_widgets/qrcode_icon.dart';
 import '../icon_widgets/x_icon.dart';
@@ -78,29 +77,15 @@ class _FrostStepFieldState extends ConsumerState<FrostStepField> {
           FocusScope.of(context).unfocus();
           await Future<void>.delayed(const Duration(milliseconds: 75));
         }
-
-        final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-        if (qrResult.rawContent == null) return;
-
-        widget.controller.text = qrResult.rawContent!;
-
-        _changed(widget.controller.text);
-      } else {
-        // Platform.isLinux, Platform.isWindows, or Platform.isMacOS.
-        final qrResult = await showDialog<String>(
-          context: context,
-          builder: (context) => const QrCodeScannerDialog(),
-        );
-
-        if (qrResult == null) {
-          Logging.instance.d("Qr scanning cancelled");
-        } else {
-          // TODO [prio=low]: Validate QR code data.
-          widget.controller.text = qrResult;
-
-          _changed(widget.controller.text);
-        }
       }
+
+      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+      if (qrResult.rawContent == null) return;
+
+      // TODO [prio=low]: Validate QR code data.
+      widget.controller.text = qrResult.rawContent!;
+
+      _changed(widget.controller.text);
     } on PlatformException catch (e, s) {
       if (mounted) {
         try {
@@ -168,8 +153,7 @@ class _FrostStepFieldState extends ConsumerState<FrostStepField> {
                 children: [
                   !_isEmpty
                       ? TextFieldIconButton(
-                          semanticsLabel:
-                              "Clear Button. Clears The Frost Step Field Input.",
+                          semanticsLabel: "Clear Button. Clears The Frost Step Field Input.",
                           key: _xKey,
                           onTap: () {
                             widget.controller.text = "";
@@ -179,8 +163,7 @@ class _FrostStepFieldState extends ConsumerState<FrostStepField> {
                           child: const XIcon(),
                         )
                       : TextFieldIconButton(
-                          semanticsLabel:
-                              "Paste Button. Pastes From Clipboard To Frost Step Field Input.",
+                          semanticsLabel: "Paste Button. Pastes From Clipboard To Frost Step Field Input.",
                           key: _pasteKey,
                           onTap: () async {
                             final ClipboardData? data = await Clipboard.getData(

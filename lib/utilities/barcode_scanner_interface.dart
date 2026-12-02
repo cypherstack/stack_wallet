@@ -47,9 +47,20 @@ class BarcodeScannerWrapper implements BarcodeScannerInterface {
         builder: (context) => scanner,
       );
 
+      if (data == null) {
+        Logging.instance.d("Qr scanning cancelled");
+      } else if (kDebugMode) {
+        Logging.instance.d("qrResult content: $data");
+      }
+
       return ScanResult(rawContent: data);
-    } catch (e) {
-      rethrow;
+    } catch (e, s) {
+      Logging.instance.e(
+        "Error opening QR code scanner dialog",
+        error: e,
+        stackTrace: s,
+      );
+      return ScanResult(rawContent: null);
     }
   }
 }

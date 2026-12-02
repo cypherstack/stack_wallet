@@ -72,7 +72,6 @@ import '../../../../widgets/custom_buttons/blue_text_button.dart';
 import '../../../../widgets/desktop/desktop_dialog.dart';
 import '../../../../widgets/desktop/desktop_dialog_close_button.dart';
 import '../../../../widgets/desktop/primary_button.dart';
-import '../../../../widgets/desktop/qr_code_scanner_dialog.dart';
 import '../../../../widgets/desktop/secondary_button.dart';
 import '../../../../widgets/desktop/simple_desktop_dialog.dart';
 import '../../../../widgets/dialogs/firo_exchange_address_dialog.dart';
@@ -172,28 +171,14 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
   final _ethFee = ValueNotifier<EthEIP1559Fee?>(null);
 
   Future<void> scanWebcam() async {
+    final qrResult = (await ref.read(pBarcodeScanner).scan(context: context))
+        .rawContent;
+    if (!mounted || qrResult == null) return;
     try {
-      final qrResult = await showDialog<String>(
-        context: context,
-        builder: (context) => const QrCodeScannerDialog(),
-      );
-      if (!mounted) return;
-      if (qrResult == null) {
-        Logging.instance.w("Qr scanning cancelled");
-      } else {
-        try {
-          _processQrCodeData(qrResult);
-        } catch (e, s) {
-          Logging.instance.e(
-            "Error processing QR code data",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      }
+      _processQrCodeData(qrResult);
     } catch (e, s) {
       Logging.instance.e(
-        "Error opening QR code scanner dialog",
+        "Error processing QR code data",
         error: e,
         stackTrace: s,
       );
