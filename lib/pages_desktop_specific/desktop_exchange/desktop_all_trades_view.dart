@@ -333,9 +333,10 @@ class _DesktopTradeRowCardState extends ConsumerState<DesktopTradeRowCard> {
     final String? txid = ref
         .read(tradeSentFromStackLookupProvider)
         .getTxidForTradeId(tradeId);
-    final List<String>? walletIds = ref
+    final String? walletId = ref
         .read(tradeSentFromStackLookupProvider)
-        .getWalletIdsForTradeId(tradeId);
+        .getWalletIdsForTradeId(tradeId)
+        ?.firstOrNull;
 
     final trade = ref.watch(
       tradesServiceProvider.select((value) => value.get(tradeId)),
@@ -356,13 +357,12 @@ class _DesktopTradeRowCardState extends ConsumerState<DesktopTradeRowCard> {
           ),
         ),
         onPressed: () async {
-          if (txid != null && walletIds != null && walletIds.isNotEmpty) {
+          if (txid != null && walletId != null) {
             //todo: check if print needed
             // debugPrint("name: ${manager.walletName}");
 
             await loadAndPresentDesktopTradeDetails(
-              load: () =>
-                  MainDB.instance.getTradeTransaction(walletIds.first, txid),
+              load: () => MainDB.instance.getTradeTransaction(walletId, txid),
               present: (tx) {
                 if (mounted) {
                   unawaited(
@@ -411,9 +411,9 @@ class _DesktopTradeRowCardState extends ConsumerState<DesktopTradeRowCard> {
                                           tradeId: tradeId,
                                           transactionIfSentFromStack: tx,
                                           walletName: ref.read(
-                                            pWalletName(walletIds.first),
+                                            pWalletName(walletId),
                                           ),
-                                          walletId: walletIds.first,
+                                          walletId: walletId,
                                         ),
                                       ),
                                     ),
@@ -477,7 +477,7 @@ class _DesktopTradeRowCardState extends ConsumerState<DesktopTradeRowCard> {
                                     tradeId: tradeId,
                                     transactionIfSentFromStack: null,
                                     walletName: null,
-                                    walletId: walletIds?.first,
+                                    walletId: walletId,
                                   ),
                                 ),
                               ),

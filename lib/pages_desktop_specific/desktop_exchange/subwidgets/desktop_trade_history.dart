@@ -92,28 +92,20 @@ class _DesktopTradeHistoryState extends ConsumerState<DesktopTradeHistory> {
                     onTap: () async {
                       final String tradeId = trades[index].tradeId;
 
-                      final lookup = ref
-                          .read(tradeSentFromStackLookupProvider)
-                          .all;
-
-                      //todo: check if print needed
-                      // debugPrint("ALL: $lookup");
-
                       final String? txid = ref
                           .read(tradeSentFromStackLookupProvider)
                           .getTxidForTradeId(tradeId);
-                      final List<String>? walletIds = ref
+                      final String? walletId = ref
                           .read(tradeSentFromStackLookupProvider)
-                          .getWalletIdsForTradeId(tradeId);
+                          .getWalletIdsForTradeId(tradeId)
+                          ?.firstOrNull;
 
-                      if (txid != null &&
-                          walletIds != null &&
-                          walletIds.isNotEmpty) {
+                      if (txid != null && walletId != null) {
                         //todo: check if print needed
                         // debugPrint("name: ${manager.walletName}");
 
                         final tx = await MainDB.instance.getTradeTransaction(
-                          walletIds.first,
+                          walletId,
                           txid,
                         );
 
@@ -165,9 +157,9 @@ class _DesktopTradeHistoryState extends ConsumerState<DesktopTradeHistory> {
                                                 tradeId: tradeId,
                                                 transactionIfSentFromStack: tx,
                                                 walletName: ref.read(
-                                                  pWalletName(walletIds.first),
+                                                  pWalletName(walletId),
                                                 ),
-                                                walletId: walletIds.first,
+                                                walletId: walletId,
                                               ),
                                             ),
                                           ),
@@ -233,7 +225,7 @@ class _DesktopTradeHistoryState extends ConsumerState<DesktopTradeHistory> {
                                                 transactionIfSentFromStack:
                                                     null,
                                                 walletName: null,
-                                                walletId: walletIds?.first,
+                                                walletId: walletId,
                                               ),
                                             ),
                                           ),
