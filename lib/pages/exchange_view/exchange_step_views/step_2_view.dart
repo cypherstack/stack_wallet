@@ -179,20 +179,27 @@ class _Step2ViewState extends ConsumerState<Step2View> {
     _refundMemoFocusNode = FocusNode();
 
     final tuple = ref.read(exchangeSendFromWalletIdStateProvider.state).state;
+    bool canFill(String ticker) => canFillExchangeAddressFromWallet(
+      walletCoin: ref.read(pWallets).getWallet(tuple!.item1).info.coin,
+      ticker: ticker,
+    );
     if (tuple != null) {
       if (model.receiveTicker.toLowerCase() ==
           tuple.item2.ticker.toLowerCase()) {
-        ref
-            .read(pWallets)
-            .getWallet(tuple.item1)
-            .getCurrentReceivingAddress()
-            .then((value) {
-              _toController.text = value!.value;
-              model.recipientAddress = _toController.text;
-            });
+        if (canFill(model.receiveTicker)) {
+          ref
+              .read(pWallets)
+              .getWallet(tuple.item1)
+              .getCurrentReceivingAddress()
+              .then((value) {
+                _toController.text = value!.value;
+                model.recipientAddress = _toController.text;
+              });
+        }
       } else {
         if (model.sendTicker.toUpperCase() ==
-            tuple.item2.ticker.toUpperCase()) {
+                tuple.item2.ticker.toUpperCase() &&
+            canFill(model.sendTicker)) {
           ref
               .read(pWallets)
               .getWallet(tuple.item1)

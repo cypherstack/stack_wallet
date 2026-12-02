@@ -335,6 +335,7 @@ class FakeEpiccashWallet extends FakeWallet<Epiccash>
 
   int slateCreates = 0;
   String? lastMessage;
+  String? requestedSlateRecipient;
 
   @override
   Future<SlatepackResult> createSlatepack({
@@ -344,6 +345,7 @@ class FakeEpiccashWallet extends FakeWallet<Epiccash>
   }) async {
     slateCreates++;
     lastMessage = message;
+    requestedSlateRecipient = recipientAddress;
     return SlatepackResult(
       success: true,
       slatepack: '{"id":"test-slate","amount":"${amount.raw}"}',
@@ -368,7 +370,16 @@ class FakeEpiccashWallet extends FakeWallet<Epiccash>
   bool get supportsSlatepackEncryption => false;
 
   @override
+  bool get supportsSlatepackRecipient => false;
+
+  @override
+  String? manualSlatepackRecipientForAddress(String address) => null;
+
+  @override
   bool get supportsOnChainNote => true;
+
+  @override
+  String? get directSendAddressHint => null;
 
   @override
   SlatepackTerms get slatepackTerms => SlatepackTerms.slate;
@@ -377,6 +388,15 @@ class FakeEpiccashWallet extends FakeWallet<Epiccash>
 class FakeNamecoinWallet extends FakeWallet<Namecoin>
     implements NamecoinWallet<Namecoin> {
   FakeNamecoinWallet() : super(Namecoin(CryptoCurrencyNetwork.main));
+}
+
+class FakeRecipientSlateWallet extends FakeEpiccashWallet {
+  @override
+  bool get supportsSlatepackRecipient => true;
+
+  @override
+  String? manualSlatepackRecipientForAddress(String address) =>
+      address == 'https://manual-slate.example' ? address : null;
 }
 
 /// MWC checking only transport prefixes, as tests lack its native library.
@@ -427,7 +447,16 @@ class FakeMimblewimblecoinWallet extends FakeWallet<Mimblewimblecoin>
   bool get supportsSlatepackEncryption => true;
 
   @override
+  bool get supportsSlatepackRecipient => false;
+
+  @override
+  String? manualSlatepackRecipientForAddress(String address) => null;
+
+  @override
   bool get supportsOnChainNote => true;
+
+  @override
+  String? get directSendAddressHint => null;
 
   @override
   SlatepackTerms get slatepackTerms => SlatepackTerms.slatepack;

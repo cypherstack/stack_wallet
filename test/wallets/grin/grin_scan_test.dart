@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/widgets.dart';
 import 'package:grin_native/grin_native.dart';
 import 'package:isar_community/isar.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/transaction_v2.dart';
+import 'package:stackwallet/models/slatepack_models.dart';
 import 'package:stackwallet/services/event_bus/events/global/blocks_remaining_event.dart';
 import 'package:stackwallet/services/event_bus/events/global/refresh_percent_changed_event.dart';
 import 'package:stackwallet/services/event_bus/events/global/tor_connection_status_changed_event.dart';
@@ -194,6 +196,41 @@ void main() {
     await eventually(() => h.wallet.info.grinData!.pendingScanFrom == null);
     await Future<void>.delayed(const Duration(milliseconds: 1200));
     expect(h.wallet.info.grinData!.pendingScanFrom, isNull);
+  });
+
+  test('a paused restore continues when the app resumes', () async {
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    h.wallet.mobileScanLifecycle = true;
+    final api = await restore();
+    await eventually(() => api.scanRunning, reason: 'initial restore starts');
+    api.cancelScannedHeight = 1500;
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await eventually(
+      () => h.wallet.info.grinData!.pendingScanFrom == 1501,
+      reason: 'pause saves progress',
+    );
+    await pumpEventQueue();
+    await h.wallet.refresh();
+    await pumpEventQueue();
+    expect(api.calls.where((c) => c.startsWith('scan:')), ['scan:1000:false']);
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await eventually(
+      () => api.calls.contains('scan:1501:false'),
+      reason: 'resume starts the next scan',
+    );
+    expect(api.scanRunning, isTrue);
+    api.finishScan();
+    await eventually(
+      () => h.wallet.info.grinData!.pendingScanFrom == null,
+      reason: 'the restore ends with the scan',
+    );
   });
 
   test('a node change continues a pending restore', () async {
@@ -448,8 +485,21 @@ void main() {
     await expectLater(h.wallet.exportPaymentProof('slate-1'), scanning);
     await expectLater(h.wallet.verifyPaymentProof(proof), scanning);
     await expectLater(h.wallet.repost('slate-1'), scanning);
-    await expectLater(h.wallet.finalizeSlatepack('s2'), scanning);
-    await expectLater(h.wallet.finalizeInvoice('i2'), scanning);
+    // Finalizing reports a failed result rather than throwing.
+    for (final finalize in [
+      h.wallet.finalizeSlatepack(
+        const SlateInspection(
+          state: SlateState.s2,
+          slateId: 'slate-1',
+          slateJson: 's2',
+        ),
+      ),
+      h.wallet.finalizeInvoice('i2'),
+    ]) {
+      final result = await finalize;
+      expect(result.success, isFalse);
+      expect(result.error, contains('finish scanning'));
+    }
     // Encrypted: only the wallet could read it.
     h.backend.decodeError = grinError(11);
     await expectLater(

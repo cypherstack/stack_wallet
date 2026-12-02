@@ -43,7 +43,18 @@ class _Wallet extends EpiccashWallet {
     this.failedSlateId,
     this.cancelResult = '',
     this.gate,
+    this.sendAllTerms,
+    this.changedSendAllTerms,
   }) : super(CryptoCurrencyNetwork.main);
+
+  /// What a send of the whole balance would give, for a wallet that can.
+  ({Amount amount, Amount fee})? sendAllTerms;
+
+  /// When set, the balance changes as the first send of it is created, to
+  /// these terms.
+  ({Amount amount, Amount fee})? changedSendAllTerms;
+  final sendAllCreates = <({Amount amount, Amount fee})>[];
+  int sendAllEstimates = 0;
 
   final int? createdAmount;
   final int? createdFee;
@@ -56,6 +67,7 @@ class _Wallet extends EpiccashWallet {
   int created = 0;
   int refreshed = 0;
   final cancelled = <String>[];
+  String? requestedRecipient;
 
   @override
   String get walletId => 'wallet-1';
@@ -75,6 +87,7 @@ class _Wallet extends EpiccashWallet {
     String? message,
   }) async {
     created++;
+    requestedRecipient = recipientAddress;
     await gate?.future;
     if (createError != null) {
       return SlatepackResult(
@@ -97,6 +110,38 @@ class _Wallet extends EpiccashWallet {
   Future<String> cancelPendingTransactionAndPost(String txSlateId) async {
     cancelled.add(txSlateId);
     return cancelResult;
+  }
+
+  @override
+  bool get supportsSlatepackSendAll => sendAllTerms != null;
+
+  @override
+  Future<({Amount amount, Amount fee})> estimateSlatepackSendAll() async {
+    sendAllEstimates++;
+    return sendAllTerms!;
+  }
+
+  @override
+  Future<SlatepackResult> createSlatepackSendAll({
+    required Amount amount,
+    required Amount fee,
+    String? recipientAddress,
+  }) async {
+    sendAllCreates.add((amount: amount, fee: fee));
+    final changed = changedSendAllTerms;
+    if (changed != null) {
+      changedSendAllTerms = null;
+      sendAllTerms = changed;
+      throw const SlatepackSendAllChangedException('terms changed');
+    }
+    return SlatepackResult(
+      success: true,
+      slatepack: createdSlatepack,
+      slateId: 'slate-1',
+      state: SlateState.s1,
+      amount: amount,
+      fee: fee,
+    );
   }
 }
 
@@ -160,6 +205,8 @@ Future<ValueNotifier<bool>> _pumpSend(
   SlatepackInterface wallet, {
   MainDB? db,
   bool nestedNavigator = false,
+  String? recipientAddress,
+  bool sendAll = false,
 }) async {
   tester.view.physicalSize = const Size(1400, 2400);
   tester.view.devicePixelRatio = 1;
@@ -182,10 +229,12 @@ Future<ValueNotifier<bool>> _pumpSend(
               context: context,
               wallet: wallet,
               amount: _amount(100),
+              recipientAddress: recipientAddress,
               message: 'on-chain note',
               localNote: 'local note',
               db: db ?? _Notes(),
               format: format,
+              sendAll: sendAll,
             ).then((value) => succeeded.value = value),
           );
         },
@@ -215,6 +264,99 @@ Future<ValueNotifier<bool>> _pumpSend(
 }
 
 void main() {
+  testWidgets('the recipient address is forwarded', (tester) async {
+    final wallet = _Wallet(createdAmount: 100, createdFee: 1);
+
+    await _pumpSend(tester, wallet, recipientAddress: 'grin1recipient');
+    await tester.pumpAndSettle();
+
+    expect(wallet.requestedRecipient, 'grin1recipient');
+    expect(find.byType(SlatepackDialog), findsOneWidget);
+  });
+
+  testWidgets('send all is approved at the amount after the fee, and the '
+      'slate is created for that amount', (tester) async {
+    final wallet = _Wallet(
+      sendAllTerms: (amount: _amount(97), fee: _amount(3)),
+    );
+    final format = _formatter(wallet.cryptoCurrency).format;
+    final succeeded = await _pumpSend(tester, wallet, sendAll: true);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining(
+        'The recipient gets ${format(_amount(97))} and the fee is '
+        '${format(_amount(3))}.',
+      ),
+      findsOneWidget,
+    );
+    expect(wallet.sendAllCreates, isEmpty);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    expect(wallet.sendAllCreates, [(amount: _amount(97), fee: _amount(3))]);
+    expect(wallet.created, 0);
+    expect(wallet.cancelled, isEmpty);
+    expect(find.byType(SlatepackDialog), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(succeeded.value, isTrue);
+  });
+
+  testWidgets('a send all whose balance changed before it was created is '
+      'estimated and approved again', (tester) async {
+    final wallet = _Wallet(
+      sendAllTerms: (amount: _amount(97), fee: _amount(3)),
+      changedSendAllTerms: (amount: _amount(146), fee: _amount(4)),
+    );
+    final format = _formatter(wallet.cryptoCurrency).format;
+    final succeeded = await _pumpSend(tester, wallet, sendAll: true);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Balance changed'), findsOneWidget);
+    expect(find.byType(SlatepackDialog), findsNothing);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    expect(wallet.sendAllEstimates, 2);
+    expect(
+      find.textContaining(
+        'The recipient gets ${format(_amount(146))} and the fee is '
+        '${format(_amount(4))}.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+
+    expect(wallet.sendAllCreates, [
+      (amount: _amount(97), fee: _amount(3)),
+      (amount: _amount(146), fee: _amount(4)),
+    ]);
+    expect(find.byType(SlatepackDialog), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(succeeded.value, isTrue);
+  });
+
+  testWidgets('a send all that is not approved creates nothing', (
+    tester,
+  ) async {
+    final wallet = _Wallet(
+      sendAllTerms: (amount: _amount(97), fee: _amount(3)),
+    );
+    final succeeded = await _pumpSend(tester, wallet, sendAll: true);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(wallet.sendAllCreates, isEmpty);
+    expect(wallet.created, 0);
+    expect(succeeded.value, isFalse);
+  });
+
   testWidgets('native creation starts after the progress route is visible', (
     tester,
   ) async {
