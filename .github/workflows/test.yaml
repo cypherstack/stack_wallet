@@ -223,9 +223,9 @@ jobs:
           # GitHub runs `bash -e`, which ignores a failing command inside `a && b` and after `!`:
           # every check goes through ok/no, which stop on their own.
           s="$PWD/scripts/linux/set_cargo_protoc.sh"; d="$(mktemp -d)"; cd "$d"
-          ok() { "$@" || { echo "check failed: $*" >&2; exit 1; }; }
+          ok() { "$@" || { echo "check failed: $*" >&2; cat last.log >&2 2>/dev/null; exit 1; }; }
           no() { if "$@"; then echo "must not hold: $*" >&2; exit 1; fi; }
-          run() { f="$1"; shift; bash "$s" "$f" "$@" >/dev/null 2>&1; }
+          run() { f="$1"; shift; bash "$s" "$f" "$@" >last.log 2>&1; }
           # other settings stay; the line is marked; a second run changes nothing
           printf '[build]\njobs = 4\n\n[net]\nretry = 3\n' > a.toml
           ok run a.toml /new/protoc

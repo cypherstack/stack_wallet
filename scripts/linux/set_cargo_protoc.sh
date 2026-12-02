@@ -42,7 +42,7 @@ state="$(awk -v marker="$marker" '
     /"""|'"'''"'/ { unsure = 1 }
     /^[ \t]*\[\[[ \t]*["'"'"']?env/ { unsure = 1 }
     /^[ \t]*\[\[/ { cur = "[[array]]"; next }
-    /^[ \t]*\[[^][=,]*\][ \t]*(#.*)?$/ {
+    /^[ \t]*\[[^],=[]*\][ \t]*(#.*)?$/ {
         h = $0; sub(/^[ \t]*\[[ \t]*/, "", h); sub(/[ \t]*\][ \t]*(#.*)?$/, "", h); cur = h
         if (h ~ /^["'"'"']/ && h ~ /env/) unsure = 1
         if (cur == "env" && !envline) envline = NR
@@ -62,7 +62,7 @@ state="$(awk -v marker="$marker" '
             # Only the plain form PROTOC = "/path" has a value we can check; a literal string,
             # an inline table or anything else is yours and stays.
             if ($0 ~ /^[ \t]*PROTOC[ \t]*=[ \t]*"[^"]*"[ \t]*(#.*)?$/) {
-                v = $0; sub(/^[^=]*=[ \t]*"/, "", v); sub(/".*$/, "", v); ownval = v
+                v = $0; sub(/^[^=]*=[ \t]*"/, "", v); sub(/"[^"]*$/, "", v); ownval = v
             }
         }
     }
