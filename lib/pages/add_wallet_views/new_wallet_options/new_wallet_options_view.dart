@@ -100,9 +100,9 @@ class _NewWalletOptionsViewState extends ConsumerState<NewWalletOptionsView> {
         condition: !Util.isDesktop,
         builder: (child) => Background(
           child: Scaffold(
-            backgroundColor: Theme.of(
-              context,
-            ).extension<StackColors>()!.background,
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .background,
             appBar: AppBar(
               leading: const AppBarBackButton(),
               title: Text(
@@ -173,18 +173,18 @@ class _NewWalletOptionsViewState extends ConsumerState<NewWalletOptionsView> {
                     Assets.svg.chevronDown,
                     width: 12,
                     height: 6,
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.textFieldActiveSearchIconRight,
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .textFieldActiveSearchIconRight,
                   ),
                 ),
                 dropdownStyleData: DropdownStyleData(
                   offset: const Offset(0, -10),
                   elevation: 0,
                   decoration: BoxDecoration(
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.textFieldDefaultBG,
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .textFieldDefaultBG,
                     borderRadius: BorderRadius.circular(
                       Constants.size.circularBorderRadius,
                     ),
@@ -239,9 +239,9 @@ class _NewWalletOptionsViewState extends ConsumerState<NewWalletOptionsView> {
                           offset: const Offset(0, -10),
                           elevation: 0,
                           decoration: BoxDecoration(
-                            color: Theme.of(
-                              context,
-                            ).extension<StackColors>()!.textFieldDefaultBG,
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .textFieldDefaultBG,
                             borderRadius: BorderRadius.circular(
                               Constants.size.circularBorderRadius,
                             ),
@@ -284,13 +284,12 @@ class _NewWalletOptionsViewState extends ConsumerState<NewWalletOptionsView> {
                           "You will need BOTH your seed and your passphrase to "
                           "recover the wallet.",
                           style: Util.isDesktop
-                              ? STextStyles.desktopTextExtraSmall(
-                                  context,
-                                ).copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.textSubtitle1,
-                                )
+                              ? STextStyles.desktopTextExtraSmall(context)
+                                    .copyWith(
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textSubtitle1,
+                                    )
                               : STextStyles.itemSubtitle(context),
                         ),
                       ),
@@ -307,9 +306,8 @@ class _NewWalletOptionsViewState extends ConsumerState<NewWalletOptionsView> {
                         focusNode: passwordFocusNode,
                         controller: passwordController,
                         style: Util.isDesktop
-                            ? STextStyles.desktopTextMedium(
-                                context,
-                              ).copyWith(height: 2)
+                            ? STextStyles.desktopTextMedium(context)
+                                  .copyWith(height: 2)
                             : STextStyles.field(context),
                         obscureText: hidePassword,
                         enableSuggestions: false,
@@ -341,9 +339,9 @@ class _NewWalletOptionsViewState extends ConsumerState<NewWalletOptionsView> {
                                           hidePassword
                                               ? Assets.svg.eye
                                               : Assets.svg.eyeSlash,
-                                          color: Theme.of(
-                                            context,
-                                          ).extension<StackColors>()!.textDark3,
+                                          color: Theme.of(context)
+                                              .extension<StackColors>()!
+                                              .textDark3,
                                           width: Util.isDesktop ? 24 : 16,
                                           height: Util.isDesktop ? 24 : 16,
                                         ),
@@ -384,12 +382,12 @@ class _NewWalletOptionsViewState extends ConsumerState<NewWalletOptionsView> {
                       height: 48,
                       child: Toggle(
                         key: UniqueKey(),
-                        onColor: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.popupBG,
-                        offColor: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.textFieldDefaultBG,
+                        onColor: Theme.of(context)
+                            .extension<StackColors>()!
+                            .popupBG,
+                        offColor: Theme.of(context)
+                            .extension<StackColors>()!
+                            .textFieldDefaultBG,
                         onText: "Spark",
                         offText: "XPub",
                         isOn: !_firoFlag,

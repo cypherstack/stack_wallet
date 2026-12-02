@@ -174,16 +174,16 @@ class _NameYourWalletViewState extends ConsumerState<NameYourWalletView> {
     } else {
       return Background(
         child: Scaffold(
-          backgroundColor:
-              Theme.of(context).extension<StackColors>()!.background,
+          backgroundColor: Theme.of(context)
+              .extension<StackColors>()!
+              .background,
           appBar: AppBar(
             leading: AppBarBackButton(
               onPressed: () {
                 if (textFieldFocusNode.hasFocus) {
                   textFieldFocusNode.unfocus();
-                  Future<void>.delayed(
-                    const Duration(milliseconds: 100),
-                  ).then((value) => Navigator.of(context).pop());
+                  Future<void>.delayed(const Duration(milliseconds: 100))
+                      .then((value) => Navigator.of(context).pop());
                 } else {
                   if (mounted) {
                     Navigator.of(context).pop();
@@ -218,8 +218,9 @@ class _NameYourWalletViewState extends ConsumerState<NameYourWalletView> {
   }
 
   Widget _content() => Column(
-    crossAxisAlignment:
-        isDesktop ? CrossAxisAlignment.center : CrossAxisAlignment.stretch,
+    crossAxisAlignment: isDesktop
+        ? CrossAxisAlignment.center
+        : CrossAxisAlignment.stretch,
     children: [
       if (isDesktop) const Spacer(flex: 10),
       if (!isDesktop) const Spacer(flex: 1),
@@ -228,19 +229,17 @@ class _NameYourWalletViewState extends ConsumerState<NameYourWalletView> {
       Text(
         "Name your ${coin.prettyName} ${coin is FrostCurrency ? "multisig " : ""}wallet",
         textAlign: TextAlign.center,
-        style:
-            isDesktop
-                ? STextStyles.desktopH2(context)
-                : STextStyles.pageTitleH1(context),
+        style: isDesktop
+            ? STextStyles.desktopH2(context)
+            : STextStyles.pageTitleH1(context),
       ),
       SizedBox(height: isDesktop ? 16 : 8),
       Text(
         "Enter a label for your wallet (e.g. ${coin is FrostCurrency ? "Multisig" : "Savings"})",
         textAlign: TextAlign.center,
-        style:
-            isDesktop
-                ? STextStyles.desktopSubtitleH2(context)
-                : STextStyles.subtitle(context),
+        style: isDesktop
+            ? STextStyles.desktopSubtitleH2(context)
+            : STextStyles.subtitle(context),
       ),
       SizedBox(height: isDesktop ? 40 : 16),
       ClipRRect(
@@ -269,64 +268,61 @@ class _NameYourWalletViewState extends ConsumerState<NameYourWalletView> {
           },
           focusNode: textFieldFocusNode,
           controller: textEditingController,
-          style:
-              isDesktop
-                  ? STextStyles.desktopTextMedium(context).copyWith(height: 2)
-                  : STextStyles.field(context),
-          decoration: standardInputDecoration(
-            "Enter wallet name",
-            textFieldFocusNode,
-            context,
-          ).copyWith(
-            suffixIcon: Padding(
-              padding: EdgeInsets.only(right: isDesktop ? 6 : 0),
-              child: UnconstrainedBox(
-                child: Row(
-                  children: [
-                    TextFieldIconButton(
-                      key: const Key("genRandomWalletNameButtonKey"),
-                      child:
-                          _showDiceIcon
+          style: isDesktop
+              ? STextStyles.desktopTextMedium(context).copyWith(height: 2)
+              : STextStyles.field(context),
+          decoration:
+              standardInputDecoration(
+                "Enter wallet name",
+                textFieldFocusNode,
+                context,
+              ).copyWith(
+                suffixIcon: Padding(
+                  padding: EdgeInsets.only(right: isDesktop ? 6 : 0),
+                  child: UnconstrainedBox(
+                    child: Row(
+                      children: [
+                        TextFieldIconButton(
+                          key: const Key("genRandomWalletNameButtonKey"),
+                          child: _showDiceIcon
                               ? Semantics(
-                                label:
-                                    "Generate Random Wallet Name Button. Generates A Random Name For Wallet.",
-                                excludeSemantics: true,
-                                child: DiceIcon(
-                                  width: isDesktop ? 20 : 17,
-                                  height: isDesktop ? 20 : 17,
-                                ),
-                              )
+                                  label: "Generate Random Wallet Name Button. Generates A Random Name For Wallet.",
+                                  excludeSemantics: true,
+                                  child: DiceIcon(
+                                    width: isDesktop ? 20 : 17,
+                                    height: isDesktop ? 20 : 17,
+                                  ),
+                                )
                               : Semantics(
-                                label:
-                                    "Clear Wallet Name Field Button. Clears the wallet name field.",
-                                excludeSemantics: true,
-                                child: XIcon(
-                                  width: isDesktop ? 21 : 18,
-                                  height: isDesktop ? 21 : 18,
+                                  label: "Clear Wallet Name Field Button. Clears the wallet name field.",
+                                  excludeSemantics: true,
+                                  child: XIcon(
+                                    width: isDesktop ? 21 : 18,
+                                    height: isDesktop ? 21 : 18,
+                                  ),
                                 ),
-                              ),
-                      onTap: () async {
-                        if (_showDiceIcon) {
-                          textEditingController.text =
-                              await _generateRandomWalletName();
-                          setState(() {
-                            _nextEnabled = true;
-                            _showDiceIcon = false;
-                          });
-                        } else {
-                          textEditingController.text = "";
-                          setState(() {
-                            _nextEnabled = false;
-                            _showDiceIcon = true;
-                          });
-                        }
-                      },
+                          onTap: () async {
+                            if (_showDiceIcon) {
+                              textEditingController.text =
+                                  await _generateRandomWalletName();
+                              setState(() {
+                                _nextEnabled = true;
+                                _showDiceIcon = false;
+                              });
+                            } else {
+                              textEditingController.text = "";
+                              setState(() {
+                                _nextEnabled = false;
+                                _showDiceIcon = true;
+                              });
+                            }
+                          },
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
         ),
       ),
       SizedBox(height: isDesktop ? 16 : 8),
@@ -342,15 +338,13 @@ class _NameYourWalletViewState extends ConsumerState<NameYourWalletView> {
           child: Center(
             child: Text(
               "Roll the dice to pick a random name.",
-              style:
-                  isDesktop
-                      ? STextStyles.desktopTextExtraSmall(context).copyWith(
-                        color:
-                            Theme.of(
-                              context,
-                            ).extension<StackColors>()!.textSubtitle1,
-                      )
-                      : STextStyles.itemSubtitle(context),
+              style: isDesktop
+                  ? STextStyles.desktopTextExtraSmall(context).copyWith(
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .textSubtitle1,
+                    )
+                  : STextStyles.itemSubtitle(context),
             ),
           ),
         ),
@@ -443,22 +437,20 @@ class _NameYourWalletViewState extends ConsumerState<NameYourWalletView> {
           ),
           child: TextButton(
             onPressed: _nextEnabled ? _nextPressed : null,
-            style:
-                _nextEnabled
-                    ? Theme.of(context)
-                        .extension<StackColors>()!
-                        .getPrimaryEnabledButtonStyle(context)
-                    : Theme.of(context)
-                        .extension<StackColors>()!
-                        .getPrimaryDisabledButtonStyle(context),
+            style: _nextEnabled
+                ? Theme.of(context)
+                      .extension<StackColors>()!
+                      .getPrimaryEnabledButtonStyle(context)
+                : Theme.of(context)
+                      .extension<StackColors>()!
+                      .getPrimaryDisabledButtonStyle(context),
             child: Text(
               "Next",
-              style:
-                  isDesktop
-                      ? _nextEnabled
-                          ? STextStyles.desktopButtonEnabled(context)
-                          : STextStyles.desktopButtonDisabled(context)
-                      : STextStyles.button(context),
+              style: isDesktop
+                  ? _nextEnabled
+                        ? STextStyles.desktopButtonEnabled(context)
+                        : STextStyles.desktopButtonDisabled(context)
+                  : STextStyles.button(context),
             ),
           ),
         ),
