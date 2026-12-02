@@ -488,14 +488,10 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
         return;
       }
 
-      Logging.instance.d("qrResult content: $qrResult");
-
       final paymentData = AddressUtils.parsePaymentUri(
         qrResult,
         logging: Logging.instance,
       );
-
-      Logging.instance.d("qrResult parsed: $paymentData");
 
       if (paymentData != null &&
           paymentData.coin?.uriScheme == coin.uriScheme) {

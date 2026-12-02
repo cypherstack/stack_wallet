@@ -226,8 +226,6 @@ class _RecipientState extends ConsumerState<Recipient> {
 
       final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
 
-      Logging.instance.d("qrResult content: ${qrResult.rawContent}");
-
       if (qrResult.rawContent == null || !mounted) return;
 
       _applyAddressInput(qrResult.rawContent!.trim());

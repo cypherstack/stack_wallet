@@ -239,8 +239,6 @@ class _TransferOptionWidgetState extends ConsumerState<TransferOptionWidget> {
 
       final coin = ref.read(pWalletCoin(walletId));
 
-      Logging.instance.d("qrResult content: ${qrResult.rawContent}");
-
       final paymentData = AddressUtils.parsePaymentUri(
         qrResult.rawContent!,
         logging: Logging.instance,

@@ -49,6 +49,8 @@ class BarcodeScannerWrapper implements BarcodeScannerInterface {
 
       if (data == null) {
         Logging.instance.d("Qr scanning cancelled");
+      } else if (kDebugMode) {
+        Logging.instance.d("qrResult content: $data");
       }
 
       return ScanResult(rawContent: data);
