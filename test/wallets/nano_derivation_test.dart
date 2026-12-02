@@ -175,6 +175,25 @@ void main() {
       );
     });
 
+    test('BIP39 normalizes the passphrase', () async {
+      // "café" with é as one code point. NFKD splits it into e and U+0301,
+      // which changes the seed. Expected key from Python's unicodedata,
+      // hashlib and SLIP-0010; the old unnormalized seed gives
+      // 9042CE6E1A377DDEBD8DA24FC329B73C752D56D042D56358EF75270B9F83079C.
+      const expected =
+          'AE23AE7C474DC702E88BC9EECB65399377BE6A686D8DAD90B820336D4ACC54A8';
+      for (final passphrase in ['caf\u00e9', 'cafe\u0301']) {
+        expect(
+          await nanoBip39PrivateKey(
+            mnemonic: _m1,
+            passphrase: passphrase,
+            coinType: 165,
+          ),
+          expected,
+        );
+      }
+    });
+
     test('BIP39 key matches the docs.nano.org vector', () async {
       final key = await nanoBip39PrivateKey(
         mnemonic: _m1,
