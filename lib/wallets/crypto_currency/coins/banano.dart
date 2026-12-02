@@ -61,6 +61,9 @@ class Banano extends NanoCurrency {
   int get nanoAccountType => NanoAccountType.BANANO;
 
   @override
+  int get bip44CoinType => 198;
+
+  @override
   NodeModel defaultNode({required bool isPrimary}) {
     switch (network) {
       case CryptoCurrencyNetwork.main:
