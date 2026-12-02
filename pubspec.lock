@@ -1309,6 +1309,15 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.3.2"
+  grin_native:
+    dependency: "direct main"
+    description:
+      path: "packages/grin_native"
+      ref: 001df2a47375dc03b7d5a8024b53d96f458cccaf
+      resolved-ref: 001df2a47375dc03b7d5a8024b53d96f458cccaf
+      url: "https://github.com/cypherstack/grin_native.git"
+    source: git
+    version: "0.1.0"
   grpc:
     dependency: transitive
     description:
