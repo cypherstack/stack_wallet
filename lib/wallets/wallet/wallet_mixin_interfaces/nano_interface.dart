@@ -7,6 +7,7 @@ import 'package:ed25519_hd_key/ed25519_hd_key.dart';
 import 'package:isar_community/isar.dart';
 import 'package:nanodart/nanodart.dart';
 import 'package:tuple/tuple.dart';
+import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 import '../../../app_config.dart';
 import '../../../exceptions/wallet/node_tor_mismatch_config_exception.dart';
@@ -87,14 +88,18 @@ NanoDerivation defaultNanoDerivation({
 
 /// Private key for [index] of a BIP39 phrase, by SLIP-0010 ed25519 along
 /// m/44'/[coinType]'/[index]'. Nano expands the key with blake2b, which
-/// NanoKeys.createPublicKey handles.
+/// NanoKeys.createPublicKey handles. The passphrase is NFKD normalized as
+/// BIP39 requires, which the bip39 package doesn't do itself.
 Future<String> nanoBip39PrivateKey({
   required String mnemonic,
   required String passphrase,
   required int coinType,
   int index = 0,
 }) async {
-  final seed = bip39.mnemonicToSeed(mnemonic, passphrase: passphrase);
+  final seed = bip39.mnemonicToSeed(
+    mnemonic,
+    passphrase: unorm.nfkd(passphrase),
+  );
   final key = await ED25519_HD_KEY.derivePath("m/44'/$coinType'/$index'", seed);
   return NanoHelpers.byteToHex(Uint8List.fromList(key.key)).toUpperCase();
 }
