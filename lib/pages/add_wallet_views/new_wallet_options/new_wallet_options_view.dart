@@ -49,6 +49,12 @@ class NewWalletOptionsView extends ConsumerStatefulWidget {
 
   static const routeName = "/newWalletOptionsView";
 
+  /// Whether creating a new [coin] wallet goes through this screen.
+  static bool isShownFor(CryptoCurrency coin) =>
+      coin.possibleMnemonicLengths.length > 1 ||
+      coin.hasMnemonicPassphraseSupport ||
+      coin is ViewOnlyOptionCurrencyInterface;
+
   final String walletName;
   final CryptoCurrency coin;
 
