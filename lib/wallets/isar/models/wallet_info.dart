@@ -164,6 +164,11 @@ class WalletInfo implements IsarId {
   bool get isMwebEnabled =>
       otherData[WalletInfoKeys.mwebEnabled] as bool? ?? false;
 
+  /// See [WalletInfoKeys.bip39PassphraseNfkd].
+  @ignore
+  bool get usesNfkdBip39Passphrase =>
+      otherData[WalletInfoKeys.bip39PassphraseNfkd] as bool? ?? false;
+
   @ignore
   bool get isLegacyAddressesEnabled =>
       otherData[WalletInfoKeys.enableLegacyAddresses] as bool? ?? false;
@@ -519,13 +524,20 @@ class WalletInfo implements IsarId {
     String? otherDataJsonString,
     AddressType? overrideAddressType, // added hack for spark view only wallets
   }) {
+    // New wallets derive BIP39 seeds the standard way. Wallets restored from
+    // a Stack backup don't come through here and keep what the backup says.
+    final otherData = otherDataJsonString == null
+        ? <String, dynamic>{}
+        : Map<String, dynamic>.from(jsonDecode(otherDataJsonString) as Map);
+    otherData.putIfAbsent(WalletInfoKeys.bip39PassphraseNfkd, () => true);
+
     return WalletInfo(
       coinName: coin.identifier,
       walletId: walletIdOverride ?? const Uuid().v1(),
       name: name,
       mainAddressType: overrideAddressType ?? coin.defaultAddressType,
       restoreHeight: restoreHeight,
-      otherDataJsonString: otherDataJsonString,
+      otherDataJsonString: jsonEncode(otherData),
     );
   }
 
@@ -585,4 +597,13 @@ abstract class WalletInfoKeys {
   static const String firoMasternodeCollateralDismissed =
       "firoMasternodeCollateralDismissedKey";
   static const String nanoDerivation = "nanoDerivationKey";
+
+  /// True if BIP39 seeds hash the NFKD form of the passphrase. Wallets
+  /// without it predate the fix and hash the passphrase as typed. See
+  /// bip39SeedPassphrase.
+  static const String bip39PassphraseNfkd = "bip39PassphraseNfkdKey";
+
+  /// walletId of the wallet holding the same phrase under the other
+  /// passphrase derivation, set by the BIP39 migration.
+  static const String bip39MigrationPartner = "bip39MigrationPartnerKey";
 }

@@ -32,7 +32,7 @@ abstract class Bip39HDWallet<T extends Bip39HDCurrency> extends Bip39Wallet<T>
   Future<coinlib.HDPrivateKey> getRootHDNode() async {
     final seed = bip39.mnemonicToSeed(
       await getMnemonic(),
-      passphrase: await getMnemonicPassphrase(),
+      passphrase: await getBip39SeedPassphrase(),
     );
     return coinlib.HDPrivateKey.fromSeed(seed);
   }
