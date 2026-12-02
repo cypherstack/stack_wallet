@@ -221,7 +221,7 @@ class EthereumWallet extends Bip39Wallet with PrivateKeyInterface {
 
   Future<void> _initCredentials() async {
     final mnemonic = await getMnemonic();
-    final mnemonicPassphrase = await getMnemonicPassphrase();
+    final mnemonicPassphrase = await getBip39SeedPassphrase();
     final privateKey = getPrivateKey(mnemonic, mnemonicPassphrase);
     _credentials = web3.EthPrivateKey.fromHex(privateKey);
   }

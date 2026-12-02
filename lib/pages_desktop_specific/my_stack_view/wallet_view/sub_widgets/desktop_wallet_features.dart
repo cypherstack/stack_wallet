@@ -20,6 +20,7 @@ import 'package:flutter_svg/svg.dart';
 import '../../../../app_config.dart';
 import '../../../../models/keys/view_only_wallet_data.dart';
 import '../../../../notifications/show_flush_bar.dart';
+import '../../../../pages/bip39_migration/bip39_migration_view.dart';
 import '../../../../pages/masternodes/masternodes_home_view.dart';
 import '../../../../pages/monkey/monkey_view.dart';
 import '../../../../pages/namecoin_names/namecoin_names_home_view.dart';
@@ -95,6 +96,7 @@ enum WalletFeature {
   salviumStaking("Staking", "Staking"),
   sign("Sign/Verify", "Sign / Verify messages"),
   masternodes("Masternodes", "Manage masternodes"),
+  bip39Migrate("Migrate", "Move funds older Stack versions left behind"),
 
   // special cases
   clearSparkCache("", ""),
@@ -447,6 +449,11 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
     );
   }
 
+  void _onBip39MigratePressed() {
+    Navigator.of(context)
+        .pushNamed(Bip39MigrationView.routeName, arguments: widget.walletId);
+  }
+
   void _onMasternodesPressed() {
     Navigator.of(context)
         .pushNamed(MasternodesHomeView.routeName, arguments: widget.walletId);
@@ -457,6 +464,7 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
     bool showExchange,
     bool showCoinControl,
     bool firoAdvanced,
+    bool showBip39Migration,
   ) {
     final coin = wallet.info.coin;
     final isViewOnly = wallet is ViewOnlyOptionInterface && wallet.isViewOnly;
@@ -495,6 +503,12 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
           (!isViewOnly || wallet is SparkInterface))
         (WalletFeature.sign, Assets.svg.pencil, _onSignPressed),
 
+      if (showBip39Migration)
+        (
+          WalletFeature.bip39Migrate,
+          Assets.svg.recycle,
+          _onBip39MigratePressed,
+        ),
       if (!isViewOnly && wallet is FiroWallet)
         (WalletFeature.masternodes, Assets.svg.recycle, _onMasternodesPressed),
       if (showCoinControl)
@@ -560,6 +574,7 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
       ref.watch(
         prefsChangeNotifierProvider.select((s) => s.advancedFiroFeatures),
       ),
+      ref.watch(pShowBip39Migration(widget.walletId)),
     );
 
     final isViewOnly = wallet is ViewOnlyOptionInterface && wallet.isViewOnly;
