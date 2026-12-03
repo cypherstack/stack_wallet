@@ -64,6 +64,16 @@ dependencies:
 #      ref: d4852f3ebaaef20d71a8954098634af8e25c3b50
 # %%END_ENABLE_MWC%%
 
+# grin_native re-exports the shared Grin API and builds the grin-ffi Rust
+# library in its hook. Every app depends on it because lib/ uses that API
+# directly; the GRIN flag decides whether the library is built and bundled
+# (hooks.user_defines below) and selects the native backend.
+  grin_native:
+    git:
+      url: https://github.com/cypherstack/grin_native.git
+      path: packages/grin_native
+      ref: 001df2a47375dc03b7d5a8024b53d96f458cccaf
+
 # %%ENABLE_TOR%%
 #  tor_ffi_plugin:
 #    git:
@@ -384,6 +394,10 @@ hooks:
     flutter_libmwc:
       build: PLACEHOLDER_DNIX_BUILD_MODE
       wsl_distribution: PLACEHOLDER_DNIX_WSL_DISTRIBUTION
+    # Not a dnix package. process_pubspec_deps.dart sets this to true only for
+    # apps configured with GRIN; the others neither build nor bundle grin-ffi.
+    grin_native:
+      enabled: PLACEHOLDER_IF_GRIN
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
