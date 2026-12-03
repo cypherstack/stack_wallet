@@ -8,22 +8,20 @@
  *
  */
 
-import 'dart:io';
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../models/scan_result.dart';
 import '../widgets/desktop/primary_button.dart';
+import '../widgets/desktop/qr_code_scanner_dialog.dart';
 import '../widgets/desktop/secondary_button.dart';
 import '../widgets/qr_scanner.dart';
 import '../widgets/stack_dialog.dart';
 import 'logger.dart';
+import 'route_presentation.dart';
 
-class ScanResult {
-  final String? rawContent;
-
-  ScanResult({required this.rawContent});
-}
+export '../models/scan_result.dart';
 
 abstract class BarcodeScannerInterface {
   Future<ScanResult> scan({required BuildContext context});
@@ -32,67 +30,82 @@ abstract class BarcodeScannerInterface {
 class BarcodeScannerWrapper implements BarcodeScannerInterface {
   const BarcodeScannerWrapper();
 
+  Widget get scanner => switch (defaultTargetPlatform) {
+    TargetPlatform.android || TargetPlatform.iOS => const QrScanner(),
+    _ => const QrCodeScannerDialog(),
+  };
+
   @override
   Future<ScanResult> scan({required BuildContext context}) async {
     try {
-      final data = await showDialog<String>(
+      final result = await showDialog<ScanResult>(
         context: context,
-        builder: (context) => const QrScanner(),
+        builder: (context) => scanner,
       );
 
-      return ScanResult(rawContent: data);
-    } catch (e) {
-      rethrow;
+      final data = result?.rawContent;
+      if (result?.failure == ScanFailure.cameraPermissionDenied) {
+        if (context.mounted) await _handleCameraPermissionDenied(context);
+      } else if (data == null) {
+        Logging.instance.d("Qr scanning cancelled");
+      } else if (kDebugMode) {
+        Logging.instance.d("qrResult content: $data");
+      }
+
+      return result ?? const ScanResult(rawContent: null);
+    } catch (e, s) {
+      Logging.instance.e("QR code scan failed", error: e, stackTrace: s);
+      return const ScanResult.failed(ScanFailure.scannerError);
     }
   }
 }
 
-/// Check if cam perms permanently denied on mobile and open app settings
-Future<void> checkCamPermDeniedMobileAndOpenAppSettings(
-  BuildContext context, {
-  required Logging logging,
-}) async {
-  if (Platform.isAndroid || Platform.isIOS) {
-    final status = await Permission.camera.status;
-    final androidShow =
-        Platform.isAndroid && status == PermissionStatus.permanentlyDenied;
-    final iosShow = Platform.isIOS && status == PermissionStatus.denied;
+Future<void> _handleCameraPermissionDenied(BuildContext context) async {
+  // After a denied request Android can prompt again while a rationale is
+  // available. On iOS the user must grant camera access in Settings.
+  if (defaultTargetPlatform == TargetPlatform.android &&
+      await Permission.camera.shouldShowRequestRationale) {
+    return;
+  }
+  if (!context.mounted ||
+      !isHostRouteCurrent(
+        context,
+        Navigator.of(context, rootNavigator: true),
+      )) {
+    return;
+  }
+  final trySettings = await showDialog<bool>(
+    context: context,
+    builder: (context) => StackDialog(
+      title: "Camera permissions required",
+      message: "Open settings?",
+      leftButton: SecondaryButton(
+        label: "Cancel",
+        onPressed: Navigator.of(context).pop,
+      ),
+      rightButton: PrimaryButton(
+        label: "Continue",
+        onPressed: () => Navigator.of(context).pop(true),
+      ),
+    ),
+  );
 
-    if ((iosShow || androidShow) && context.mounted) {
-      final trySettings = await showDialog<bool>(
-        context: context,
-        builder: (context) => StackDialog(
-          title: "Camera permissions required",
-          message: "Open settings?",
-          leftButton: SecondaryButton(
-            label: "Cancel",
-            onPressed: Navigator.of(context).pop,
+  if (trySettings == true) {
+    final success = await openAppSettings();
+    if (!success) {
+      Logging.instance.e("Failed to open app settings");
+      if (context.mounted) {
+        await showDialog<bool>(
+          context: context,
+          builder: (context) => StackDialog(
+            title: "Could not open app settings",
+            message: "You will need manually go find your app settings",
+            rightButton: PrimaryButton(
+              label: "Ok",
+              onPressed: Navigator.of(context).pop,
+            ),
           ),
-          rightButton: PrimaryButton(
-            label: "Continue",
-            onPressed: () => Navigator.of(context).pop(true),
-          ),
-        ),
-      );
-
-      if (trySettings == true) {
-        final success = await openAppSettings();
-        if (!success) {
-          logging.e("Failed to open app settings");
-          if (context.mounted) {
-            await showDialog<bool>(
-              context: context,
-              builder: (context) => StackDialog(
-                title: "Could not open app settings",
-                message: "You will need manually go find your app settings",
-                rightButton: PrimaryButton(
-                  label: "Ok",
-                  onPressed: Navigator.of(context).pop,
-                ),
-              ),
-            );
-          }
-        }
+        );
       }
     }
   }

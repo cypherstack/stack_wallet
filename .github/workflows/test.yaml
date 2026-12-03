@@ -1,19 +1,31 @@
 name: Test
 on: [pull_request]
 jobs:
-  linux-release-bundle:
+  windows-build-scripts:
+    runs-on: windows-2022
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Test Windows prebuild paths and stubs
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/tests/prebuild_windows_test.ps1
+
+  linux-release-packaging:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install ELF test tools
+      - name: Install Linux packaging test tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends binutils build-essential patchelf python3
+          sudo apt-get install -y --no-install-recommends \
+            appstream binutils build-essential desktop-file-utils patchelf \
+            python3 squashfs-tools
 
-      - name: Test Linux release bundle preparation
+      - name: Test Linux release packaging
         run: python3 -m unittest discover -s scripts/linux/tests -p 'test_*.py' -v
 
   test:
@@ -33,7 +45,8 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      # -d enables the pinned Epic/MWC native-assets prebuilts for flutter test.
+      # -d selects verified dnix prebuilts for Frost, Tor, Epic and MWC.
+      # -s (CI only) skips building jsoncpp and libsecret; the image has them.
       - name: Configure app (prebuilt native assets)
         run: |
           cd scripts
@@ -56,7 +69,9 @@ jobs:
           dart format --output=none --set-exit-if-changed $FILES
 
       - name: Get dependencies
-        run: flutter pub get
+        run: |
+          flutter pub get
+          dart tool/check_native_overrides.dart stack_wallet
 
       - name: Decode secrets
         env:
@@ -95,6 +110,18 @@ jobs:
 #        run: flutter analyze
       - name: Test build scripts
         run: dart scripts/tests/build_input_test.dart
+      - name: Test native build configuration
+        run: dart scripts/tests/native_build_config_test.dart
+      - name: Test native settings and dependency contracts
+        run: |
+          dart scripts/tests/configure_native_assets_test.dart
+          dart scripts/tests/native_dependency_contract_test.dart
+      - name: Test build prerequisites
+        run: dart scripts/tests/build_environment_test.dart
+      - name: Test Windows secp256k1 helper
+        run: dart scripts/tests/windows_secp_build_test.dart
+      - name: Test Xcode setup helper
+        run: dart scripts/tests/xcode_setup_test.dart
       - name: Test wallet creation launcher
         run: dart scripts/tests/wallet_creation_runner_test.dart
       - name: Test

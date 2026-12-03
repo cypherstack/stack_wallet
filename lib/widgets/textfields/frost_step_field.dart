@@ -6,13 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../providers/providers.dart';
 import '../../themes/stack_colors.dart';
-import '../../utilities/barcode_scanner_interface.dart';
 import '../../utilities/constants.dart';
-import '../../utilities/logger.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../conditional_parent.dart';
-import '../desktop/qr_code_scanner_dialog.dart';
 import '../icon_widgets/clipboard_icon.dart';
 import '../icon_widgets/qrcode_icon.dart';
 import '../icon_widgets/x_icon.dart';
@@ -72,57 +69,21 @@ class _FrostStepFieldState extends ConsumerState<FrostStepField> {
   }
 
   Future<void> scanQr() async {
-    try {
-      if (Platform.isAndroid || Platform.isIOS) {
-        if (FocusScope.of(context).hasFocus) {
-          FocusScope.of(context).unfocus();
-          await Future<void>.delayed(const Duration(milliseconds: 75));
-        }
-
-        final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-        if (qrResult.rawContent == null) return;
-
-        widget.controller.text = qrResult.rawContent!;
-
-        _changed(widget.controller.text);
-      } else {
-        // Platform.isLinux, Platform.isWindows, or Platform.isMacOS.
-        final qrResult = await showDialog<String>(
-          context: context,
-          builder: (context) => const QrCodeScannerDialog(),
-        );
-
-        if (qrResult == null) {
-          Logging.instance.d("Qr scanning cancelled");
-        } else {
-          // TODO [prio=low]: Validate QR code data.
-          widget.controller.text = qrResult;
-
-          _changed(widget.controller.text);
-        }
-      }
-    } on PlatformException catch (e, s) {
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.w(
-          "Failed to get camera permissions while trying to scan qr code: ",
-          error: e,
-          stackTrace: s,
-        );
+    if (Platform.isAndroid || Platform.isIOS) {
+      if (FocusScope.of(context).hasFocus) {
+        FocusScope.of(context).unfocus();
+        await Future<void>.delayed(const Duration(milliseconds: 75));
       }
     }
+
+    if (!mounted) return;
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    if (!mounted || qrResult.rawContent == null) return;
+
+    // TODO [prio=low]: Validate QR code data.
+    widget.controller.text = qrResult.rawContent!;
+
+    _changed(widget.controller.text);
   }
 
   @override
@@ -168,8 +129,7 @@ class _FrostStepFieldState extends ConsumerState<FrostStepField> {
                 children: [
                   !_isEmpty
                       ? TextFieldIconButton(
-                          semanticsLabel:
-                              "Clear Button. Clears The Frost Step Field Input.",
+                          semanticsLabel: "Clear Button. Clears The Frost Step Field Input.",
                           key: _xKey,
                           onTap: () {
                             widget.controller.text = "";
@@ -179,8 +139,7 @@ class _FrostStepFieldState extends ConsumerState<FrostStepField> {
                           child: const XIcon(),
                         )
                       : TextFieldIconButton(
-                          semanticsLabel:
-                              "Paste Button. Pastes From Clipboard To Frost Step Field Input.",
+                          semanticsLabel: "Paste Button. Pastes From Clipboard To Frost Step Field Input.",
                           key: _pasteKey,
                           onTap: () async {
                             final ClipboardData? data = await Clipboard.getData(

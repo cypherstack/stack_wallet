@@ -15,13 +15,11 @@ import 'package:decimal/decimal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
-import 'package:isar_community/isar.dart';
 import 'package:tuple/tuple.dart';
 
 import '../../db/isar/main_db.dart';
 import '../../models/exchange/change_now/cn_exchange_transaction_status.dart';
 import '../../models/exchange/response_objects/trade.dart';
-import '../../models/isar/models/isar_models.dart';
 import '../../models/isar/stack_theme.dart';
 import '../../pages/exchange_view/trade_details_view.dart';
 import '../../providers/exchange/trade_sent_from_stack_lookup_provider.dart';
@@ -335,9 +333,10 @@ class _DesktopTradeRowCardState extends ConsumerState<DesktopTradeRowCard> {
     final String? txid = ref
         .read(tradeSentFromStackLookupProvider)
         .getTxidForTradeId(tradeId);
-    final List<String>? walletIds = ref
+    final String? walletId = ref
         .read(tradeSentFromStackLookupProvider)
-        .getWalletIdsForTradeId(tradeId);
+        .getWalletIdsForTradeId(tradeId)
+        ?.firstOrNull;
 
     final trade = ref.watch(
       tradesServiceProvider.select((value) => value.get(tradeId)),
@@ -358,16 +357,12 @@ class _DesktopTradeRowCardState extends ConsumerState<DesktopTradeRowCard> {
           ),
         ),
         onPressed: () async {
-          if (txid != null && walletIds != null && walletIds.isNotEmpty) {
+          if (txid != null && walletId != null) {
             //todo: check if print needed
             // debugPrint("name: ${manager.walletName}");
 
             await loadAndPresentDesktopTradeDetails(
-              load: () => MainDB.instance
-                  .getTransactions(walletIds.first)
-                  .filter()
-                  .txidEqualTo(txid)
-                  .findFirst(),
+              load: () => MainDB.instance.getTradeTransaction(walletId, txid),
               present: (tx) {
                 if (mounted) {
                   unawaited(
@@ -416,9 +411,9 @@ class _DesktopTradeRowCardState extends ConsumerState<DesktopTradeRowCard> {
                                           tradeId: tradeId,
                                           transactionIfSentFromStack: tx,
                                           walletName: ref.read(
-                                            pWalletName(walletIds.first),
+                                            pWalletName(walletId),
                                           ),
-                                          walletId: walletIds.first,
+                                          walletId: walletId,
                                         ),
                                       ),
                                     ),
@@ -482,7 +477,7 @@ class _DesktopTradeRowCardState extends ConsumerState<DesktopTradeRowCard> {
                                     tradeId: tradeId,
                                     transactionIfSentFromStack: null,
                                     walletName: null,
-                                    walletId: walletIds?.first,
+                                    walletId: walletId,
                                   ),
                                 ),
                               ),

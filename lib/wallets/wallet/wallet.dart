@@ -123,6 +123,8 @@ abstract class Wallet<T extends CryptoCurrency> {
 
   String get walletId => _walletId;
 
+  String? get tokenContractAddress => null;
+
   /// Attempt to fetch the most recent chain height.
   /// On failure return the last cached height.
   Future<int> get chainHeight async {
@@ -470,15 +472,7 @@ abstract class Wallet<T extends CryptoCurrency> {
       _isConnected = hasNetwork;
 
       if (status == NodeConnectionStatus.disconnected) {
-        if (!doNotFireRefreshEvents) {
-          GlobalEventBus.instance.fire(
-            WalletSyncStatusChangedEvent(
-              WalletSyncStatus.unableToSync,
-              walletId,
-              cryptoCurrency,
-            ),
-          );
-        }
+        fireSyncStatus(WalletSyncStatus.unableToSync);
       }
 
       if (hasNetwork) {
@@ -561,15 +555,7 @@ abstract class Wallet<T extends CryptoCurrency> {
     final refreshCompleter = Completer<void>();
     final future = refreshCompleter.future.then<void>(
       (_) {
-        if (!doNotFireRefreshEvents) {
-          GlobalEventBus.instance.fire(
-            WalletSyncStatusChangedEvent(
-              WalletSyncStatus.synced,
-              walletId,
-              cryptoCurrency,
-            ),
-          );
-        }
+        fireSyncStatus(WalletSyncStatus.synced);
       },
       onError: (Object e, StackTrace s) {
         if (!doNotFireRefreshEvents) {
@@ -580,14 +566,8 @@ abstract class Wallet<T extends CryptoCurrency> {
               cryptoCurrency,
             ),
           );
-          GlobalEventBus.instance.fire(
-            WalletSyncStatusChangedEvent(
-              WalletSyncStatus.unableToSync,
-              walletId,
-              cryptoCurrency,
-            ),
-          );
         }
+        fireSyncStatus(WalletSyncStatus.unableToSync);
         Logging.instance.e(
           "Caught exception in refreshWalletData()",
           error: e,
@@ -615,6 +595,26 @@ abstract class Wallet<T extends CryptoCurrency> {
     }
   }
 
+  @protected
+  void fireSyncStatus(WalletSyncStatus status) {
+    if (doNotFireRefreshEvents) return;
+    final contractAddress = tokenContractAddress;
+    if (contractAddress != null) {
+      GlobalEventBus.instance.fire(
+        TokenWalletSyncStatusChangedEvent(
+          status,
+          walletId,
+          contractAddress,
+          cryptoCurrency,
+        ),
+      );
+    } else {
+      GlobalEventBus.instance.fire(
+        WalletSyncStatusChangedEvent(status, walletId, cryptoCurrency),
+      );
+    }
+  }
+
   void _fireRefreshPercentChange(double percent) {
     if (this is ElectrumXInterface) {
       (this as ElectrumXInterface?)?.refreshingPercent = percent;
@@ -625,6 +625,9 @@ abstract class Wallet<T extends CryptoCurrency> {
       );
     }
   }
+
+  @protected
+  Future<void>? beforeRefresh() => null;
 
   // Should fire events
   Future<void> _refresh(Completer<void> completer) async {
@@ -637,14 +640,11 @@ abstract class Wallet<T extends CryptoCurrency> {
           this is ViewOnlyOptionInterface &&
           (this as ViewOnlyOptionInterface).isViewOnly;
 
-      if (!doNotFireRefreshEvents) {
-        GlobalEventBus.instance.fire(
-          WalletSyncStatusChangedEvent(
-            WalletSyncStatus.syncing,
-            walletId,
-            cryptoCurrency,
-          ),
-        );
+      fireSyncStatus(WalletSyncStatus.syncing);
+
+      final preRefresh = beforeRefresh();
+      if (preRefresh != null) {
+        await preRefresh;
       }
 
       // add some small buffer before making calls.

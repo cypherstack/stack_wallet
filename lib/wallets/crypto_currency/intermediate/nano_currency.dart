@@ -25,7 +25,7 @@ abstract class NanoCurrency extends Bip39Currency {
   int get defaultSeedPhraseLength => 24;
 
   @override
-  List<int> get possibleMnemonicLengths => [defaultSeedPhraseLength, 12];
+  List<int> get possibleMnemonicLengths => [defaultSeedPhraseLength];
 
   @override
   bool validateAddress(String address) =>

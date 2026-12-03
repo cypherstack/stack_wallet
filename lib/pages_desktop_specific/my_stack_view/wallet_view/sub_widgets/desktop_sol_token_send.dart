@@ -42,7 +42,6 @@ import '../../../../widgets/custom_buttons/blue_text_button.dart';
 import '../../../../widgets/desktop/desktop_dialog.dart';
 import '../../../../widgets/desktop/desktop_dialog_close_button.dart';
 import '../../../../widgets/desktop/primary_button.dart';
-import '../../../../widgets/desktop/qr_code_scanner_dialog.dart';
 import '../../../../widgets/desktop/secondary_button.dart';
 import '../../../../widgets/icon_widgets/addressbook_icon.dart';
 import '../../../../widgets/icon_widgets/clipboard_icon.dart';
@@ -476,87 +475,70 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
   }
 
   Future<void> scanQr() async {
-    try {
-      if (FocusScope.of(context).hasFocus) {
-        FocusScope.of(context).unfocus();
-        await Future<void>.delayed(const Duration(milliseconds: 75));
+    if (FocusScope.of(context).hasFocus) {
+      FocusScope.of(context).unfocus();
+      await Future<void>.delayed(const Duration(milliseconds: 75));
+    }
+
+    if (!mounted) return;
+    final qrResult = (await ref.read(pBarcodeScanner).scan(context: context))
+        .rawContent;
+
+    if (!mounted || qrResult == null) {
+      return;
+    }
+
+    final paymentData = AddressUtils.parsePaymentUri(
+      qrResult,
+      logging: Logging.instance,
+    );
+
+    if (paymentData != null && paymentData.coin?.uriScheme == coin.uriScheme) {
+      // auto fill address
+      _address = paymentData.address.trim();
+      sendToController.text = _address!;
+
+      // autofill notes field
+      if (paymentData.message != null) {
+        _note = paymentData.message!;
+      } else if (paymentData.label != null) {
+        _note = paymentData.label!;
       }
 
-      final qrResult = await showDialog<String>(
-        context: context,
-        builder: (context) => const QrCodeScannerDialog(),
-      );
-
-      if (qrResult == null) {
-        Logging.instance.w("Qr scanning cancelled");
-        return;
-      }
-
-      Logging.instance.d("qrResult content: $qrResult");
-
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult,
-        logging: Logging.instance,
-      );
-
-      Logging.instance.d("qrResult parsed: $paymentData");
-
-      if (paymentData != null &&
-          paymentData.coin?.uriScheme == coin.uriScheme) {
-        // auto fill address
-        _address = paymentData.address.trim();
-        sendToController.text = _address!;
-
-        // autofill notes field
-        if (paymentData.message != null) {
-          _note = paymentData.message!;
-        } else if (paymentData.label != null) {
-          _note = paymentData.label!;
-        }
-
-        // autofill amount field
-        if (paymentData.amount != null) {
-          final amount = Amount.tryParseCanonicalAmount(
-            paymentData.amount!,
-            fractionDigits: ref.read(pCurrentSolanaTokenWallet)!.tokenDecimals,
-            truncateOverprecision: true,
+      // autofill amount field
+      if (paymentData.amount != null) {
+        final amount = Amount.tryParseCanonicalAmount(
+          paymentData.amount!,
+          fractionDigits: ref.read(pCurrentSolanaTokenWallet)!.tokenDecimals,
+          truncateOverprecision: true,
+        );
+        if (amount != null) {
+          cryptoAmountController.text = Amount.formatEditableDecimal(
+            amount.decimal,
+            locale: ref.read(localeServiceChangeNotifierProvider).locale,
           );
-          if (amount != null) {
-            cryptoAmountController.text = Amount.formatEditableDecimal(
-              amount.decimal,
-              locale: ref.read(localeServiceChangeNotifierProvider).locale,
-            );
-            _amountToSend = amount;
-          } else {
-            cryptoAmountController.clear();
-            _amountToSend = null;
-            _cachedAmountToSend = null;
-          }
+          _amountToSend = amount;
+        } else {
+          cryptoAmountController.clear();
+          _amountToSend = null;
+          _cachedAmountToSend = null;
         }
-
-        _updatePreviewButtonState(_address, _amountToSend);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
-
-        // now check for non standard encoded basic address
-      } else {
-        _address = qrResult.split("\n").first.trim();
-        sendToController.text = _address ?? "";
-
-        _updatePreviewButtonState(_address, _amountToSend);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
       }
-    } on PlatformException catch (e, s) {
-      // here we ignore the exception caused by not giving permission
-      // to use the camera to scan a qr code
-      Logging.instance.w(
-        "Failed to get camera permissions while trying to scan qr code in SendView: ",
-        error: e,
-        stackTrace: s,
-      );
+
+      _updatePreviewButtonState(_address, _amountToSend);
+      setState(() {
+        _addressToggleFlag = sendToController.text.isNotEmpty;
+      });
+
+      // now check for non standard encoded basic address
+    } else {
+      _address = qrResult.split("\n").first.trim();
+      sendToController.text = _address ?? "";
+
+      _updatePreviewButtonState(_address, _amountToSend);
+      setState(() {
+        _addressToggleFlag = sendToController.text.isNotEmpty;
+      });
     }
   }
 

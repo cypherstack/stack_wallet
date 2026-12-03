@@ -19,10 +19,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:tuple/tuple.dart';
 
-import '../../models/epic_slatepack_models.dart';
 import '../../models/input.dart';
 import '../../models/isar/models/isar_models.dart';
-import '../../models/mwc_slatepack_models.dart';
 import '../../models/paynym/paynym_account_lite.dart';
 import '../../models/send_view_auto_fill_data.dart';
 import '../../notifications/show_flush_bar.dart';
@@ -40,11 +38,10 @@ import '../../utilities/address_utils.dart';
 import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_field_relocalization.dart';
 import '../../utilities/amount/amount_formatter.dart';
-import '../../utilities/amount/amount_parser.dart';
 import '../../utilities/amount/amount_input_formatter.dart';
+import '../../utilities/amount/amount_parser.dart';
 import '../../utilities/amount/amount_unit.dart';
 import '../../utilities/assets.dart';
-import '../../utilities/barcode_scanner_interface.dart';
 import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/fee_rate_type_enum.dart';
@@ -52,46 +49,43 @@ import '../../utilities/eth_commons.dart';
 import '../../utilities/extensions/extensions.dart';
 import '../../utilities/logger.dart';
 import '../../utilities/prefs.dart';
-import '../../utilities/show_loading.dart';
+import '../../utilities/route_presentation.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
-import '../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
-import '../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../wallets/wallet/impl/salvium_wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/spark_interface.dart';
 import '../../widgets/background.dart';
 import '../../widgets/calculating_future_builder.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../widgets/custom_buttons/blue_text_button.dart';
 import '../../widgets/dialogs/firo_exchange_address_dialog.dart';
-import '../../widgets/epic_txs_method_toggle.dart';
 import '../../widgets/eth_fee_form.dart';
 import '../../widgets/fee_slider.dart';
 import '../../widgets/icon_widgets/addressbook_icon.dart';
 import '../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../widgets/icon_widgets/x_icon.dart';
-import '../../widgets/mwc_txs_method_toggle.dart';
 import '../../widgets/rounded_white_container.dart';
+import '../../widgets/slatepack_method_toggle.dart';
 import '../../widgets/stack_dialog.dart';
 import '../../widgets/stack_text_field.dart';
 import '../../widgets/textfield_icon_button.dart';
 import '../address_book_views/address_book_view.dart';
 import '../coin_control/coin_control_view.dart';
+import '../slatepack/slatepack_send_flow.dart';
 import 'confirm_transaction_view.dart';
 import 'frost_ms/recipient.dart';
 import 'sub_widgets/building_transaction_dialog.dart';
 import 'sub_widgets/dual_balance_selection_sheet.dart';
-import 'sub_widgets/epic_slatepack_dialog.dart';
 import 'sub_widgets/multi_recipient.dart';
-import 'sub_widgets/mwc_slatepack_dialog.dart';
 import 'sub_widgets/transaction_fee_selection_sheet.dart';
 
 class SendView extends ConsumerStatefulWidget {
@@ -141,6 +135,8 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
   late final bool hasOptionalMemo;
   late final bool isFiro;
   late final bool isEth;
+  SlatepackInterface? _slatepackWallet;
+  bool _creatingSlatepack = false;
 
   Amount? _cachedAmountToSend;
   String? _addressValue;
@@ -483,78 +479,33 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
   }
 
   Future<void> _scanQr() async {
-    try {
-      // ref
-      //     .read(
-      //         shouldShowLockscreenOnResumeStateProvider
-      //             .state)
-      //     .state = false;
-      if (FocusScope.of(context).hasFocus) {
-        FocusScope.of(context).unfocus();
-        await Future<void>.delayed(const Duration(milliseconds: 75));
-      }
-      if (!mounted) return;
+    if (FocusScope.of(context).hasFocus) {
+      FocusScope.of(context).unfocus();
+      await Future<void>.delayed(const Duration(milliseconds: 75));
+    }
+    if (!mounted) return;
 
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
 
-      // Future<void>.delayed(
-      //   const Duration(seconds: 2),
-      //   () => ref
-      //       .read(
-      //           shouldShowLockscreenOnResumeStateProvider
-      //               .state)
-      //       .state = true,
-      // );
+    if (qrResult.rawContent == null || !mounted) return;
 
-      Logging.instance.d("qrResult content: ${qrResult.rawContent}");
-      if (qrResult.rawContent == null || !mounted) return;
+    final paymentData = AddressUtils.parsePaymentUri(
+      qrResult.rawContent!,
+      logging: Logging.instance,
+      allowMultipleRecipients: _supportsMultiRecipient,
+    );
 
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult.rawContent!,
-        logging: Logging.instance,
-        allowMultipleRecipients: _supportsMultiRecipient,
-      );
+    if (paymentData != null && paymentData.coin?.uriScheme == coin.uriScheme) {
+      _applyUri(paymentData);
+    } else {
+      _setOpReturnData(null);
+      _address = qrResult.rawContent!.split("\n").first.trim();
+      sendToController.text = _address ?? "";
 
-      if (paymentData != null &&
-          paymentData.coin?.uriScheme == coin.uriScheme) {
-        _applyUri(paymentData);
-      } else {
-        _setOpReturnData(null);
-        _address = qrResult.rawContent!.split("\n").first.trim();
-        sendToController.text = _address ?? "";
-
-        _setValidAddressProviders(_address);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
-      }
-    } on PlatformException catch (e, s) {
-      // ref
-      //     .read(
-      //         shouldShowLockscreenOnResumeStateProvider
-      //             .state)
-      //     .state = true;
-
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.e(
-          "Failed to get camera permissions while trying to scan qr code in SendView: ",
-          error: e,
-          stackTrace: s,
-        );
-      }
+      _setValidAddressProviders(_address);
+      setState(() {
+        _addressToggleFlag = sendToController.text.isNotEmpty;
+      });
     }
   }
 
@@ -707,180 +658,6 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
     if (hasFees && coin is! Xelis) followFeeAmount(amount);
   }
 
-  Future<void> _createSlatepack() async {
-    // wait for keyboard to disappear
-    FocusScope.of(context).unfocus();
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-
-    try {
-      if (mounted) {
-        final wallet =
-            ref.read(pWallets).getWallet(walletId) as MimblewimblecoinWallet;
-
-        final amount = ref.read(pSendAmount)!;
-
-        Future<SlatepackResult> wrappedFutureWithDelay() async {
-          await Future<void>.delayed(const Duration(seconds: 1));
-          return wallet.createSlatepack(
-            amount: amount,
-            recipientAddress: null,
-            // No specific recipient for manual slatepack.
-            message: onChainNoteController.text.isNotEmpty == true
-                ? onChainNoteController.text
-                : null,
-            encrypt: false, // No encryption without recipient address.
-          );
-        }
-
-        // Create slatepack.
-        Exception? ex;
-        final slatepackResult = await showLoading(
-          whileFuture: wrappedFutureWithDelay(),
-          context: context,
-          message: "Building slatepack...",
-          delay: const Duration(seconds: 2),
-          onException: (e) => ex = e,
-        );
-
-        if (slatepackResult == null ||
-            !slatepackResult.success ||
-            slatepackResult.slatepack == null ||
-            ex != null) {
-          String error =
-              ex?.toString() ??
-              slatepackResult?.error ??
-              'Failed to create slatepack';
-          if (error.startsWith("Exception:")) {
-            error = error.replaceFirst("Exception:", "").trim();
-          }
-          throw Exception(error);
-        }
-
-        // refresh asap to show the pending slate tx in history
-        unawaited(() async {
-          await Future<void>.delayed(Duration.zero);
-          await wallet.refresh();
-        }());
-
-        // Show slatepack dialog.
-        if (mounted) {
-          await showDialog<void>(
-            context: context,
-            barrierDismissible: false,
-            builder: (context) => StackDialogBase(
-              child: MwcSlatepackDialog(slatepackResult: slatepackResult),
-            ),
-          );
-
-          // Clear form after slatepack dialog is closed.
-          clearSendForm();
-        }
-      }
-    } catch (e, s) {
-      Logging.instance.e(
-        'Failed to create MWC slatepack on mobile',
-        error: e,
-        stackTrace: s,
-      );
-
-      if (mounted) {
-        await showDialog<void>(
-          context: context,
-          builder: (context) => StackOkDialog(
-            title: "Slatepack Creation Failed",
-            message: e.toString(),
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _createEpicSlatepack() async {
-    // wait for keyboard to disappear
-    FocusScope.of(context).unfocus();
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-
-    try {
-      if (mounted) {
-        final wallet = ref.read(pWallets).getWallet(walletId) as EpiccashWallet;
-
-        final amount = ref.read(pSendAmount)!;
-
-        Future<EpicSlatepackResult> wrappedFutureWithDelay() async {
-          await Future<void>.delayed(const Duration(seconds: 1));
-          return wallet.createSlatepack(
-            amount: amount,
-            recipientAddress: null,
-            // No specific recipient for manual slatepack.
-            message: onChainNoteController.text.isNotEmpty == true
-                ? onChainNoteController.text
-                : null,
-          );
-        }
-
-        // Create slatepack.
-        Exception? ex;
-        final slatepackResult = await showLoading(
-          whileFuture: wrappedFutureWithDelay(),
-          context: context,
-          message: "Building slate...",
-          delay: const Duration(seconds: 2),
-          onException: (e) => ex = e,
-        );
-
-        if (slatepackResult == null ||
-            !slatepackResult.success ||
-            slatepackResult.slatepack == null ||
-            ex != null) {
-          String error =
-              ex?.toString() ??
-              slatepackResult?.error ??
-              'Failed to create slate';
-          if (error.startsWith("Exception:")) {
-            error = error.replaceFirst("Exception:", "").trim();
-          }
-          throw Exception(error);
-        }
-
-        // refresh asap to show the pending slate tx in history
-        unawaited(() async {
-          await Future<void>.delayed(Duration.zero);
-          await wallet.refresh();
-        }());
-
-        // Show slatepack dialog.
-        if (mounted) {
-          await showDialog<void>(
-            context: context,
-            barrierDismissible: false,
-            builder: (context) => StackDialogBase(
-              child: EpicSlatepackDialog(slatepackResult: slatepackResult),
-            ),
-          );
-
-          // Clear form after slatepack dialog is closed.
-          clearSendForm();
-        }
-      }
-    } catch (e, s) {
-      Logging.instance.e(
-        'Failed to create Epic Cash slate on mobile',
-        error: e,
-        stackTrace: s,
-      );
-
-      if (mounted) {
-        await showDialog<void>(
-          context: context,
-          builder: (context) => StackOkDialog(
-            title: "Slate Creation Failed",
-            message: e.toString(),
-          ),
-        );
-      }
-    }
-  }
-
   /// Looks up the OpenAlias in the address field. Returns null if the lookup
   /// failed or was cancelled.
   Future<OpenAliasResolved?> _resolveOpenAlias(String application) async {
@@ -928,9 +705,44 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
   }
 
   Future<void> _previewTransaction() async {
-    // wait for keyboard to disappear
-    FocusScope.of(context).unfocus();
-    await Future<void>.delayed(const Duration(milliseconds: 100));
+    if (_creatingSlatepack) return;
+    var lockedSlatepack = false;
+    final earlyWallet = ref.read(pWallets).getWallet(walletId);
+    final earlySlatepack =
+        earlyWallet is SlatepackInterface && ref.read(pIsSlatepack(walletId));
+    if (earlySlatepack) {
+      _creatingSlatepack = true;
+      lockedSlatepack = true;
+    }
+    try {
+      // wait for keyboard to disappear
+      FocusScope.of(context).unfocus();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (!mounted) return;
+      final wallet = ref.read(pWallets).getWallet(walletId);
+      final isSlatepackSend =
+          wallet is SlatepackInterface && ref.read(pIsSlatepack(walletId));
+      if (isSlatepackSend != earlySlatepack) return;
+      if (isSlatepackSend) {
+        if (modalRouteOfUnwatched(context)?.isCurrent != true) return;
+        final Amount? amount = ref.read(pSendAmount);
+        if (amount == null || amount <= Amount.zero) return;
+        final created = await SlatepackSendFlow.run(
+          context: context,
+          wallet: wallet,
+          amount: amount,
+          message: onChainNoteController.text,
+          localNote: noteController.text,
+          db: ref.read(mainDBProvider),
+          format: ref.read(pAmountFormatter(wallet.cryptoCurrency)).format,
+        );
+        if (created && mounted) clearSendForm();
+        return;
+      }
+    } finally {
+      if (lockedSlatepack) _creatingSlatepack = false;
+    }
+
     final wallet = ref.read(pWallets).getWallet(walletId);
     String? openAlias;
     String? resolvedAddress;
@@ -1382,6 +1194,19 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
 
   void _onFeeSelectPressed() => showFeeSheet(this);
 
+  void _formatEpicCashAddress() {
+    var address = sendToController.text.trim();
+    if (address.isEmpty) return;
+    if (address.contains("\n")) {
+      address = address.substring(0, address.indexOf("\n"));
+    }
+    final formatted = AddressUtils().formatEpicCashAddress(address);
+    _address = formatted;
+    if (sendToController.text != formatted) {
+      sendToController.text = formatted;
+    }
+  }
+
   @override
   void initState() {
     coin = widget.coin;
@@ -1393,6 +1218,10 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
     walletId = widget.walletId;
     fees = SendFeeRates(ref.read, walletId: walletId, isToken: false);
     clipboard = widget.clipboard;
+    final wallet = ref.read(pWallets).getWallet(walletId);
+    if (wallet is SlatepackInterface) {
+      _slatepackWallet = wallet;
+    }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.refresh(pIsExchangeAddress);
@@ -1439,6 +1268,10 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
       });
     }
 
+    if (coin is Epiccash) {
+      sendToController.addListener(_formatEpicCashAddress);
+    }
+
     if (isPaynymSend) {
       sendToController.text = widget.accountLite!.nymName;
       noteController.text = "PayNym send";
@@ -1455,6 +1288,9 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
     _ethFee.dispose();
 
     cryptoAmountController.removeListener(onCryptoAmountChanged);
+    if (coin is Epiccash) {
+      sendToController.removeListener(_formatEpicCashAddress);
+    }
 
     sendToController.dispose();
     cryptoAmountController.dispose();
@@ -1509,7 +1345,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
     // ethFee is checked in the ValueListenableBuilder around the preview
     // button so fee keystrokes don't rebuild this whole view.
     final previewEnabled =
-        ref.watch(pPreviewTxButtonEnabled(coin)) &&
+        ref.watch(pPreviewTxButtonEnabled(walletId)) &&
         (ref.watch(pOpReturnData) == null || balType != BalanceType.private);
     final needsEthFee = isEth && isCustomFee;
 
@@ -1548,24 +1384,6 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
       }
     });
 
-    // add listener for epic cash to strip http:// and https:// prefixes if the address also ocntains an @ symbol (indicating an epicbox address)
-    if (coin is Epiccash) {
-      sendToController.addListener(() {
-        _address = sendToController.text.trim();
-
-        if (_address != null && _address!.isNotEmpty) {
-          _address = _address!.trim();
-          if (_address!.contains("\n")) {
-            _address = _address!.substring(0, _address!.indexOf("\n"));
-          }
-
-          sendToController.text = AddressUtils().formatEpicCashAddress(
-            _address!,
-          );
-        }
-      });
-    }
-
     Decimal? price;
     if (ref.watch(prefsChangeNotifierProvider.select((s) => s.externalCalls))) {
       price = ref.watch(
@@ -1575,11 +1393,18 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
       );
     }
 
-    final isMwcSlatepack =
-        coin is Mimblewimblecoin && ref.watch(pIsSlatepack(widget.walletId));
-    final isEpicSlatepack =
-        coin is Epiccash && ref.watch(pIsSlatepack(widget.walletId));
-    final isSlatepackMode = isMwcSlatepack || isEpicSlatepack;
+    final isSlatepackMode =
+        _slatepackWallet != null && ref.watch(pIsSlatepack(widget.walletId));
+    if (isSlatepackMode) {
+      // Keep pValidSendToAddress watched directly in build() across
+      // Slatepack <-> Automatic toggles; it is autoDispose and skipped by
+      // pPreviewTxButtonEnabled in Slatepack mode.
+      ref.watch(pValidSendToAddress);
+    }
+    final slateNoun = _slatepackWallet?.slatepackTerms.noun;
+    // Preserve the existing mobile UI: Epic exposes its on-chain note field;
+    // MWC only exposed that field on desktop before this refactor.
+    final showOnChainNote = coin is Epiccash;
 
     return Background(
       child: Scaffold(
@@ -1736,20 +1561,13 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                             ),
                             const SizedBox(height: 16),
 
-                            // MWC Transaction Method Selector.
-                            if (coin is Mimblewimblecoin) ...[
-                              const SizedBox(
+                            if (_slatepackWallet?.hasSlatepackMethodToggle ??
+                                false) ...[
+                              SizedBox(
                                 height: 40,
-                                child: MwcTxsMethodToggle(),
-                              ),
-                              const SizedBox(height: 16),
-                            ],
-
-                            // Epic Cash Transaction Method Selector.
-                            if (coin is Epiccash) ...[
-                              const SizedBox(
-                                height: 40,
-                                child: EpicTxsMethodToggle(),
+                                child: SlatepackMethodToggle(
+                                  walletId: walletId,
+                                ),
                               ),
                               const SizedBox(height: 16),
                             ],
@@ -1876,9 +1694,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                   style: STextStyles.field(context),
                                   decoration:
                                       standardInputDecoration(
-                                        isSlatepackMode
-                                            ? "Enter ${coin.ticker} address (optional)"
-                                            : "Enter ${coin.ticker} address",
+                                        "Enter ${coin.ticker} address",
                                         _addressFocusNode,
                                         context,
                                       ).copyWith(
@@ -2100,7 +1916,10 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                               builder: (_) {
                                 final String? error;
 
-                                if (_address == null || _address!.isEmpty) {
+                                if (isSlatepackMode) {
+                                  error = null;
+                                } else if (_address == null ||
+                                    _address!.isEmpty) {
                                   error = null;
                                 } else if (isFiro) {
                                   if (_data != null &&
@@ -2514,14 +2333,14 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                 ),
                               ),
                             const SizedBox(height: 12),
-                            if (coin is Epiccash)
+                            if (showOnChainNote)
                               Text(
                                 "On chain Note",
                                 style: STextStyles.smallMed12(context),
                                 textAlign: TextAlign.left,
                               ),
-                            if (coin is Epiccash) const SizedBox(height: 8),
-                            if (coin is Epiccash)
+                            if (showOnChainNote) const SizedBox(height: 8),
+                            if (showOnChainNote)
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(
                                   Constants.size.circularBorderRadius,
@@ -2571,10 +2390,10 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                       ),
                                 ),
                               ),
-                            if (coin is Epiccash || coin is Mimblewimblecoin)
+                            if (_slatepackWallet != null)
                               const SizedBox(height: 12),
                             Text(
-                              (coin is Epiccash || coin is Mimblewimblecoin)
+                              _slatepackWallet != null
                                   ? "Local Note (optional)"
                                   : "Note (optional)",
                               style: STextStyles.smallMed12(context),
@@ -2793,11 +2612,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                     (!needsEthFee || ethFee != null);
                                 return TextButton(
                                   onPressed: enabled
-                                      ? isMwcSlatepack
-                                            ? _createSlatepack
-                                            : isEpicSlatepack
-                                            ? _createEpicSlatepack
-                                            : _previewTransaction
+                                      ? _previewTransaction
                                       : null,
                                   style: enabled
                                       ? Theme.of(context)
@@ -2811,8 +2626,8 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                               context,
                                             ),
                                   child: Text(
-                                    isSlatepackMode
-                                        ? "Create slate"
+                                    isSlatepackMode && slateNoun != null
+                                        ? "Create $slateNoun"
                                         : "Preview",
                                     style: STextStyles.button(context),
                                   ),

@@ -7,6 +7,8 @@
  *
  */
 
+import 'dart:async';
+
 import 'package:event_bus/event_bus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,7 +21,6 @@ import '../../utilities/assets.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/text_styles.dart';
 import '../../wallets/isar/providers/solana/current_sol_token_wallet_provider.dart';
-import '../../wallets/isar/providers/solana/solana_wallet_provider.dart';
 import '../../widgets/background.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../widgets/custom_buttons/blue_text_button.dart';
@@ -52,9 +53,11 @@ class _SolTokenViewState extends ConsumerState<SolTokenView> {
 
   @override
   void initState() {
-    // Get the initial sync status from the Solana wallet's refresh mutex.
-    final solanaWallet = ref.read(pSolanaWallet(widget.walletId));
-    initialSyncStatus = solanaWallet?.refreshMutex.isLocked ?? false
+    final tokenWallet = ref.read(pCurrentSolanaTokenWallet);
+    if (tokenWallet != null && !tokenWallet.refreshMutex.isLocked) {
+      unawaited(tokenWallet.refresh());
+    }
+    initialSyncStatus = tokenWallet == null || tokenWallet.refreshMutex.isLocked
         ? WalletSyncStatus.syncing
         : WalletSyncStatus.synced;
 
@@ -81,9 +84,9 @@ class _SolTokenViewState extends ConsumerState<SolTokenView> {
       },
       child: Background(
         child: Scaffold(
-          backgroundColor: Theme.of(
-            context,
-          ).extension<StackColors>()!.background,
+          backgroundColor: Theme.of(context)
+              .extension<StackColors>()!
+              .background,
           appBar: AppBar(
             leading: AppBarBackButton(
               onPressed: () {
@@ -135,9 +138,9 @@ class _SolTokenViewState extends ConsumerState<SolTokenView> {
                   child: AppBarIconButton(
                     icon: SvgPicture.asset(
                       Assets.svg.verticalEllipsis,
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.topNavIconPrimary,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .topNavIconPrimary,
                     ),
                     onPressed: () {
                       Navigator.of(context).pushNamed(
@@ -178,9 +181,9 @@ class _SolTokenViewState extends ConsumerState<SolTokenView> {
                         Text(
                           "Transactions",
                           style: STextStyles.itemSubtitle(context).copyWith(
-                            color: Theme.of(
-                              context,
-                            ).extension<StackColors>()!.textDark3,
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .textDark3,
                           ),
                         ),
                         CustomTextButton(

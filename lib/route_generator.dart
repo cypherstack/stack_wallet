@@ -9,6 +9,7 @@
  */
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:isar_community/isar.dart';
 import 'package:tuple/tuple.dart';
@@ -72,7 +73,6 @@ import 'pages/churning/churning_progress_view.dart';
 import 'pages/churning/churning_view.dart';
 import 'pages/coin_control/coin_control_view.dart';
 import 'pages/coin_control/utxo_details_view.dart';
-import 'pages/epic_finalize_view/epic_finalize_view.dart';
 import 'pages/exchange_view/choose_address_from_stack_view.dart';
 import 'pages/exchange_view/edit_trade_note_view.dart';
 import 'pages/exchange_view/exchange_step_views/step_1_view.dart';
@@ -82,7 +82,6 @@ import 'pages/exchange_view/exchange_step_views/step_4_view.dart';
 import 'pages/exchange_view/send_from_view.dart';
 import 'pages/exchange_view/trade_details_view.dart';
 import 'pages/exchange_view/wallet_initiated_exchange_view.dart';
-import 'pages/finalize_view/finalize_view.dart';
 import 'pages/generic/single_field_edit_view.dart';
 import 'pages/home_view/home_view.dart';
 import 'pages/intro_view.dart';
@@ -189,6 +188,7 @@ import 'pages/shopinbit/shopinbit_ticket_detail.dart';
 import 'pages/shopinbit/shopinbit_tickets_view.dart';
 import 'pages/signing/signing_view.dart';
 import 'pages/signing/sub_widgets/address_list.dart';
+import 'pages/slatepack/slatepack_view.dart';
 import 'pages/spark_names/buy_spark_name_view.dart';
 import 'pages/spark_names/confirm_spark_name_transaction_view.dart';
 import 'pages/spark_names/spark_names_home_view.dart';
@@ -2071,21 +2071,11 @@ class RouteGenerator {
         }
         return _routeError("${settings.name} invalid args: ${args.toString()}");
 
-      case FinalizeView.routeName:
+      case SlatepackView.routeName:
         if (args is String) {
           return getRoute(
             shouldUseMaterialRoute: useMaterialPageRoute,
-            builder: (_) => FinalizeView(walletId: args),
-            settings: RouteSettings(name: settings.name),
-          );
-        }
-        return _routeError("${settings.name} invalid args: ${args.toString()}");
-
-      case EpicFinalizeView.routeName:
-        if (args is String) {
-          return getRoute(
-            shouldUseMaterialRoute: useMaterialPageRoute,
-            builder: (_) => EpicFinalizeView(walletId: args),
+            builder: (_) => SlatepackView(walletId: args),
             settings: RouteSettings(name: settings.name),
           );
         }
@@ -2370,7 +2360,7 @@ class RouteGenerator {
         return _routeError("${settings.name} invalid args: ${args.toString()}");
 
       case TradeDetailsView.routeName:
-        if (args is Tuple4<String, Transaction?, String?, String?>) {
+        if (args is Tuple4<String, WalletTransaction?, String?, String?>) {
           return getRoute(
             shouldUseMaterialRoute: useMaterialPageRoute,
             builder: (_) => TradeDetailsView(
@@ -3027,6 +3017,17 @@ class RouteGenerator {
     );
   }
 
+  @visibleForTesting
+  static String routeErrorText(
+    String message, {
+    bool includeMessage = kDebugMode,
+  }) {
+    const base =
+        'Error handling route, this is not supposed to happen. '
+        'Try restarting the app.';
+    return includeMessage && message.isNotEmpty ? '$base\n$message' : base;
+  }
+
   static Route<T> _routeError<T>(String message) {
     // Replace with robust ErrorView page
     final Widget errorView = Scaffold(
@@ -3034,11 +3035,7 @@ class RouteGenerator {
         backgroundColor: Colors.black,
         title: const Text('Navigation error'),
       ),
-      body: Center(
-        child: Text(
-          'Error handling route, this is not supposed to happen. Try restarting the app.\n$message',
-        ),
-      ),
+      body: Center(child: Text(routeErrorText(message))),
     );
 
     return getRoute<T>(

@@ -16,7 +16,6 @@ import 'package:flutter_svg/svg.dart';
 import '../../../pages/token_view/sub_widgets/token_transaction_list_widget.dart';
 import '../../../pages/token_view/token_contract_details_view.dart';
 import '../../../pages/wallet_view/transaction_views/tx_v2/all_transactions_v2_view.dart';
-import '../../../providers/providers.dart';
 import '../../../services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/assets.dart';
@@ -196,14 +195,7 @@ class _DesktopTokenViewState extends ConsumerState<DesktopTokenView> {
                   DesktopWalletSummary(
                     walletId: widget.walletId,
                     isToken: true,
-                    initialSyncStatus:
-                        ref
-                            .watch(pWallets)
-                            .getWallet(widget.walletId)
-                            .refreshMutex
-                            .isLocked
-                        ? WalletSyncStatus.syncing
-                        : WalletSyncStatus.synced,
+                    initialSyncStatus: initialSyncStatus,
                   ),
                   const Spacer(),
                   DesktopWalletFeatures(walletId: widget.walletId),

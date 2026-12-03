@@ -31,7 +31,6 @@ import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/amount/amount_input_formatter.dart';
 import '../../utilities/amount/amount_unit.dart';
 import '../../utilities/assets.dart';
-import '../../utilities/barcode_scanner_interface.dart';
 import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/fee_rate_type_enum.dart';
@@ -142,95 +141,70 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
   }
 
   void _onTokenSendViewScanQrButtonPressed() async {
-    try {
-      if (FocusScope.of(context).hasFocus) {
-        FocusScope.of(context).unfocus();
-        await Future<void>.delayed(const Duration(milliseconds: 75));
+    if (FocusScope.of(context).hasFocus) {
+      FocusScope.of(context).unfocus();
+      await Future<void>.delayed(const Duration(milliseconds: 75));
+    }
+
+    if (!mounted) return;
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+
+    if (!mounted || qrResult.rawContent == null) return;
+
+    final paymentData = AddressUtils.parsePaymentUri(
+      qrResult.rawContent!,
+      logging: Logging.instance,
+    );
+
+    if (paymentData != null) {
+      // auto fill address
+      _address = paymentData.address.trim();
+      sendToController.text = _address!;
+
+      // autofill notes field
+      if (paymentData.message != null) {
+        noteController.text = paymentData.message!;
+      } else if (paymentData.label != null) {
+        noteController.text = paymentData.label!;
       }
 
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-
-      Logging.instance.d("qrResult content: ${qrResult.rawContent}");
-      if (qrResult.rawContent == null) return;
-
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult.rawContent!,
-        logging: Logging.instance,
-      );
-
-      Logging.instance.d("qrResult parsed: $paymentData");
-
-      if (paymentData != null) {
-        // auto fill address
-        _address = paymentData.address.trim();
-        sendToController.text = _address!;
-
-        // autofill notes field
-        if (paymentData.message != null) {
-          noteController.text = paymentData.message!;
-        } else if (paymentData.label != null) {
-          noteController.text = paymentData.label!;
-        }
-
-        // autofill amount field
-        if (paymentData.amount != null) {
-          final tokenWallet = ref.read(pCurrentSolanaTokenWallet);
-          if (tokenWallet != null) {
-            final amount = Amount.tryParseCanonicalAmount(
-              paymentData.amount!,
-              fractionDigits: tokenWallet.tokenDecimals,
-              truncateOverprecision: true,
+      // autofill amount field
+      if (paymentData.amount != null) {
+        final tokenWallet = ref.read(pCurrentSolanaTokenWallet);
+        if (tokenWallet != null) {
+          final amount = Amount.tryParseCanonicalAmount(
+            paymentData.amount!,
+            fractionDigits: tokenWallet.tokenDecimals,
+            truncateOverprecision: true,
+          );
+          if (amount != null) {
+            cryptoAmountController.text = Amount.formatEditableDecimal(
+              amount.decimal,
+              locale: ref.read(localeServiceChangeNotifierProvider).locale,
             );
-            if (amount != null) {
-              cryptoAmountController.text = Amount.formatEditableDecimal(
-                amount.decimal,
-                locale: ref.read(localeServiceChangeNotifierProvider).locale,
-              );
-              _amountToSend = amount;
-            } else {
-              cryptoAmountController.clear();
-              _amountToSend = null;
-              _cachedAmountToSend = null;
-            }
+            _amountToSend = amount;
+          } else {
+            cryptoAmountController.clear();
+            _amountToSend = null;
+            _cachedAmountToSend = null;
           }
         }
-
-        _updatePreviewButtonState(_address, _amountToSend);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
-
-        // now check for non standard encoded basic address
-      } else {
-        _address = qrResult.rawContent!.split("\n").first.trim();
-        sendToController.text = _address ?? "";
-
-        _updatePreviewButtonState(_address, _amountToSend);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
       }
-    } on PlatformException catch (e, s) {
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.w(
-          "Failed to get camera permissions while trying to scan qr code in SolTokenSendView: ",
-          error: e,
-          stackTrace: s,
-        );
-      }
+
+      _updatePreviewButtonState(_address, _amountToSend);
+      setState(() {
+        _addressToggleFlag = sendToController.text.isNotEmpty;
+      });
+
+      // now check for non standard encoded basic address
+    } else {
+      _address = qrResult.rawContent!.split("\n").first.trim();
+      sendToController.text = _address ?? "";
+
+      _updatePreviewButtonState(_address, _amountToSend);
+      setState(() {
+        _addressToggleFlag = sendToController.text.isNotEmpty;
+      });
     }
   }
 

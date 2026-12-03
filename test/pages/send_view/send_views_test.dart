@@ -1,19 +1,32 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:decimal/decimal.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/balance.dart';
+import 'package:stackwallet/models/isar/models/transaction_note.dart';
+import 'package:stackwallet/models/send_view_auto_fill_data.dart';
 import 'package:stackwallet/pages/send_view/frost_ms/recipient.dart';
+import 'package:stackwallet/pages/send_view/confirm_transaction_view.dart';
 import 'package:stackwallet/pages/send_view/send_view.dart';
 import 'package:stackwallet/pages/send_view/sub_widgets/transaction_fee_selection_sheet.dart';
+import 'package:stackwallet/pages/slatepack/slatepack_dialog.dart';
+import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_auth_send.dart';
+import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_send.dart';
+import 'package:stackwallet/providers/db/main_db_provider.dart';
 import 'package:stackwallet/providers/ui/fee_rate_type_state_provider.dart';
+import 'package:stackwallet/providers/ui/preview_tx_button_state_provider.dart';
 import 'package:stackwallet/providers/wallet/public_private_balance_state_provider.dart';
 import 'package:stackwallet/services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import 'package:stackwallet/services/event_bus/global_event_bus.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
+import 'package:stackwallet/utilities/clipboard_interface.dart';
 import 'package:stackwallet/utilities/enums/fee_rate_type_enum.dart';
+import 'package:stackwallet/utilities/enums/slatepack_method.dart';
 import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/wallets/isar/providers/wallet_info_provider.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
@@ -21,6 +34,7 @@ import 'package:stackwallet/widgets/custom_buttons/blue_text_button.dart';
 import 'package:stackwallet/widgets/desktop/desktop_fee_dialog.dart';
 import 'package:stackwallet/widgets/eth_fee_form.dart';
 import 'package:stackwallet/widgets/fee_slider.dart';
+import 'package:stackwallet/widgets/slatepack_method_toggle.dart';
 import 'package:tuple/tuple.dart';
 
 import '../../support/isar_test_utils.dart';
@@ -901,6 +915,51 @@ void main() {
   });
 
   group("the send view", () {
+    for (final (name, walletFactory) in <(String, FakeWallet Function())>[
+      ("Epic Cash", FakeEpiccashWallet.new),
+      ("MWC", FakeMimblewimblecoinWallet.new),
+    ]) {
+      for (final view in coinCases) {
+        testWithoutAnimation(
+          "creates a manual slate directly without estimating or confirming "
+          "($view $name)",
+          (tester) async {
+            final wallet = walletFactory();
+            int slateCreates() => wallet is FakeEpiccashWallet
+                ? wallet.slateCreates
+                : (wallet as FakeMimblewimblecoinWallet).slateCreates;
+            await view.pump(
+              tester,
+              wallet: wallet as Wallet,
+              balance: testBalance("10", wallet.cryptoCurrency.fractionDigits),
+              overrides: [
+                pSelectedSlatepackMethod(wallet.walletId).overrideWithProvider(
+                  StateProvider<SlatepackMethod?>(
+                    (_) => SlatepackMethod.slatepack,
+                  ),
+                ),
+              ],
+            );
+            await enterAmount(tester, view, "1");
+
+            final createLabel = name == "Epic Cash"
+                ? "Create slate"
+                : "Create slatepack";
+            expect(find.text(createLabel), findsOneWidget);
+
+            await view.preview(tester, label: createLabel);
+
+            expect(slateCreates(), 1);
+            expect(wallet.prepared, isNull);
+            expect(wallet.feeEstimates, 0);
+            expect(find.byType(ConfirmTransactionView), findsNothing);
+            expect(find.byType(DesktopAuthSend), findsNothing);
+            expect(find.byType(SlatepackDialog), findsOneWidget);
+          },
+        );
+      }
+    }
+
     for (final (coin, wallet) in <(String, Wallet Function())>[
       ("Epic Cash", FakeEpiccashWallet.new),
       ("Xelis", FakeXelisWallet.new),
@@ -916,5 +975,271 @@ void main() {
         expect(tester.element(find.byType(SendView)).dirty, isFalse);
       });
     }
+
+    testWithoutAnimation(
+      "aborts instead of crashing if method switches during unfocus delay",
+      (tester) async {
+        final wallet = FakeEpiccashWallet();
+        await mobileCoin.pump(
+          tester,
+          wallet: wallet,
+          balance: testBalance("10", wallet.cryptoCurrency.fractionDigits),
+          overrides: [
+            pSelectedSlatepackMethod(wallet.walletId).overrideWithProvider(
+              StateProvider<SlatepackMethod?>((_) => SlatepackMethod.slatepack),
+            ),
+          ],
+        );
+        await enterAmount(tester, mobileCoin, "1");
+
+        await tester.tap(find.text("Create slate"));
+        await tester.pump(const Duration(milliseconds: 20));
+        ProviderScope.containerOf(tester.element(find.byType(SendView)))
+                .read(pSelectedSlatepackMethod(wallet.walletId).notifier)
+                .state =
+            SlatepackMethod.relay;
+        await settle(tester);
+
+        expect(wallet.slateCreates, 0);
+        expect(wallet.prepared, isNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final (name, walletFactory, validAddress)
+        in <(String, Wallet Function(), String)>[
+          ("Epic Cash", FakeEpiccashWallet.new, "alice@epicbox.example"),
+          ("MWC", FakeMimblewimblecoinWallet.new, "mwc1validtestaddress"),
+        ]) {
+      for (final view in coinCases) {
+        testWithoutAnimation(
+          "switching method to slate and back keeps a valid address "
+          "($view $name)",
+          (tester) async {
+            final wallet = walletFactory();
+            await view.pump(
+              tester,
+              wallet: wallet,
+              balance: testBalance("10", wallet.cryptoCurrency.fractionDigits),
+              overrides: [
+                pSelectedSlatepackMethod(wallet.walletId).overrideWithProvider(
+                  StateProvider<SlatepackMethod?>((_) => SlatepackMethod.relay),
+                ),
+              ],
+            );
+            await enterField(tester, view.addressField, validAddress);
+            await enterAmount(tester, view, "1");
+
+            final container = ProviderScope.containerOf(
+              tester.element(find.byType(SlatepackMethodToggle)),
+            );
+            expect(find.text("Invalid address"), findsNothing);
+            expect(
+              container.read(pPreviewTxButtonEnabled(wallet.walletId)),
+              isTrue,
+            );
+
+            await tester.tap(find.byType(SlatepackMethodToggle));
+            await settle(tester);
+            await tester.pump();
+            await tester.pump();
+            expect(find.text("Invalid address"), findsNothing);
+            expect(
+              container.read(pPreviewTxButtonEnabled(wallet.walletId)),
+              isTrue,
+            );
+
+            await tester.tap(find.byType(SlatepackMethodToggle));
+            await settle(tester);
+            expect(find.text("Invalid address"), findsNothing);
+            expect(
+              container.read(pPreviewTxButtonEnabled(wallet.walletId)),
+              isTrue,
+            );
+          },
+        );
+      }
+    }
+
+    for (final view in coinCases) {
+      testWithoutAnimation(
+        "hides an invalid address in slate mode and restores it on return "
+        "($view Epic Cash)",
+        (tester) async {
+          final wallet = FakeEpiccashWallet();
+          await view.pump(
+            tester,
+            wallet: wallet,
+            balance: testBalance("10", wallet.cryptoCurrency.fractionDigits),
+            overrides: [
+              pSelectedSlatepackMethod(wallet.walletId).overrideWithProvider(
+                StateProvider<SlatepackMethod?>((_) => SlatepackMethod.relay),
+              ),
+            ],
+          );
+          await enterField(tester, view.addressField, "not-a-valid-address");
+          await enterAmount(tester, view, "1");
+
+          final container = ProviderScope.containerOf(
+            tester.element(find.byType(SlatepackMethodToggle)),
+          );
+          expect(find.text("Invalid address"), findsOneWidget);
+          expect(
+            container.read(pPreviewTxButtonEnabled(wallet.walletId)),
+            isFalse,
+          );
+
+          await tester.tap(find.byType(SlatepackMethodToggle));
+          await settle(tester);
+          expect(find.text("Invalid address"), findsNothing);
+          expect(
+            container.read(pPreviewTxButtonEnabled(wallet.walletId)),
+            isTrue,
+          );
+
+          await tester.tap(find.byType(SlatepackMethodToggle));
+          await settle(tester);
+          expect(find.text("Invalid address"), findsOneWidget);
+          expect(
+            container.read(pPreviewTxButtonEnabled(wallet.walletId)),
+            isFalse,
+          );
+        },
+      );
+    }
+
+    for (final desktop in [false, true]) {
+      testWithoutAnimation(
+        "MWC address-book contact stays valid when switching to Automatic "
+        "(${desktop ? 'desktop' : 'mobile'})",
+        (tester) async {
+          final wallet = FakeMimblewimblecoinWallet();
+          final contactData = SendViewAutoFillData(
+            address: "mwcmqs://contact.example",
+            contactLabel: "Alice",
+            amount: Decimal.one,
+          );
+          await pumpSendView(
+            tester,
+            wallet: wallet,
+            desktop: desktop,
+            balance: testBalance("10", wallet.cryptoCurrency.fractionDigits),
+            view: desktop
+                ? DesktopSend(
+                    walletId: wallet.walletId,
+                    autoFillData: contactData,
+                  )
+                : SendView(
+                    walletId: wallet.walletId,
+                    coin: wallet.cryptoCurrency,
+                    autoFillData: contactData,
+                  ),
+          );
+          await settle(tester);
+          await tester.pump();
+          await tester.pump();
+
+          final container = ProviderScope.containerOf(
+            tester.element(find.byType(SlatepackMethodToggle)),
+          );
+          expect(find.text("Invalid address"), findsNothing);
+          expect(container.read(pIsSlatepack(wallet.walletId)), isTrue);
+
+          await tester.tap(find.byType(SlatepackMethodToggle));
+          await settle(tester);
+          expect(container.read(pIsSlatepack(wallet.walletId)), isFalse);
+          expect(find.text("Invalid address"), findsNothing);
+          expect(
+            container.read(pPreviewTxButtonEnabled(wallet.walletId)),
+            isTrue,
+          );
+        },
+      );
+    }
+
+    testWithoutAnimation(
+      "DesktopSend does not persist stale payment-URI note on manual slatepack",
+      (tester) async {
+        final wallet = FakeEpiccashWallet();
+        final db = _RecordingNotesDb();
+        final clipboard = FakeClipboard();
+        await clipboard.setData(
+          const ClipboardData(
+            text: "epic:alice@epicbox.example?amount=1&message=hidden",
+          ),
+        );
+        await pumpSendView(
+          tester,
+          wallet: wallet,
+          desktop: true,
+          balance: testBalance("10", wallet.cryptoCurrency.fractionDigits),
+          overrides: [
+            mainDBProvider.overrideWithValue(db),
+            pSelectedSlatepackMethod(wallet.walletId).overrideWithProvider(
+              StateProvider<SlatepackMethod?>((_) => SlatepackMethod.relay),
+            ),
+          ],
+          view: DesktopSend(walletId: wallet.walletId, clipboard: clipboard),
+        );
+
+        await tester.tap(
+          find.byKey(const Key("sendViewPasteAddressFieldButtonKey")),
+        );
+        await settle(tester);
+
+        await tester.tap(
+          find.byKey(const Key("sendViewClearAddressFieldButtonKey")),
+        );
+        await settle(tester);
+
+        await tester.tap(find.byType(SlatepackMethodToggle));
+        await settle(tester);
+        await desktopCoin.preview(tester, label: "Create slate");
+
+        expect(wallet.slateCreates, 1);
+        expect(wallet.lastMessage, isNull);
+        expect(db.notes, isEmpty);
+        expect(find.text("Local note not saved"), findsNothing);
+        expect(find.byType(SlatepackDialog), findsOneWidget);
+      },
+    );
   });
+
+  group("address handling", () {
+    for (final view in [...coinCases, ...tokenCases]) {
+      testWithoutAnimation("a scanned payment request fills the address "
+          "and the amount ($view)", (tester) async {
+        final wallet = view.defaultWallet();
+        await view.pump(tester, wallet: wallet);
+        scannerOf(tester).rawContent =
+            "${wallet.cryptoCurrency.uriScheme}:address1?amount=2";
+
+        await tester.tap(find.byKey(view.scanButton));
+        await tester.pumpAndSettle();
+
+        expect(fieldText(tester, view.addressField), "address1");
+        expect(fieldText(tester, view.cryptoAmountField), "2");
+      });
+
+      testWithoutAnimation("a closed scanner leaves the address empty "
+          "($view)", (tester) async {
+        await view.pump(tester);
+
+        await tester.tap(find.byKey(view.scanButton));
+        await tester.pumpAndSettle();
+
+        expect(fieldText(tester, view.addressField), "");
+      });
+    }
+  });
+}
+
+class _RecordingNotesDb extends Fake implements MainDB {
+  final notes = <TransactionNote>[];
+
+  @override
+  Future<int> putTransactionNote(TransactionNote note) async {
+    notes.add(note);
+    return 1;
+  }
 }
