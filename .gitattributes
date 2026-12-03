@@ -1,0 +1,6 @@
+# Scripts and the Makefile are run by bash and make, also in Git Bash on Windows, where a
+# checkout with core.autocrlf=true would otherwise give them CRLF line endings and break them.
+*.sh text eol=lf
+Makefile text eol=lf
+*.nix text eol=lf
+.envrc text eol=lf
