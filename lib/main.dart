@@ -534,6 +534,7 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
     ref
         .read(localeServiceChangeNotifierProvider.notifier)
         .loadLocale(notify: false);
+    ref.read(localeServiceChangeNotifierProvider.notifier).follow();
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       //Add themes path to provider

@@ -8,22 +8,72 @@
  *
  */
 
-import 'dart:io';
+import 'dart:async';
 
-import 'package:devicelocale/devicelocale.dart';
+import 'package:cs_locale/cs_locale.dart';
 import 'package:flutter/material.dart';
 
+import '../utilities/logger.dart';
+import '../utilities/util.dart';
+
 class LocaleService extends ChangeNotifier {
+  LocaleService({this._csLocale = const CsLocale()});
+
+  final CsLocale _csLocale;
+  StreamSubscription<LocaleSettings>? _subscription;
+
   String _locale = "en_US"; // use default
 
+  /// The device's number format, as the key [Util.getSymbolsFor] takes. See
+  /// [Util.deviceNumberFormat].
   String get locale => _locale;
 
   Future<void> loadLocale({bool notify = true}) async {
-    _locale = Platform.isWindows
-        ? "en_US"
-        : (await Devicelocale.currentAsLocale)?.toString() ?? "en_US";
+    final LocaleSettings settings;
+    try {
+      settings = await _csLocale.current();
+    } catch (e, s) {
+      Logging.instance.w(
+        "Could not read the device's locale settings",
+        error: e,
+        stackTrace: s,
+      );
+      return;
+    }
+    _apply(settings, notify: notify);
+  }
+
+  /// Follows the device's locale settings from now on, including a number
+  /// format changed apart from the languages, which Flutter doesn't report.
+  void follow() {
+    _subscription ??= _csLocale.settings.listen(
+      (settings) => _apply(settings, notify: true),
+      onError: (Object e, StackTrace s) => Logging.instance.w(
+        "Could not follow the device's locale settings",
+        error: e,
+        stackTrace: s,
+      ),
+    );
+  }
+
+  void _apply(LocaleSettings settings, {required bool notify}) {
+    final locale = Util.deviceNumberFormat(
+      locale: settings.locale?.toString(),
+      decimalSeparator: settings.decimalSeparator,
+      groupingSeparator: settings.groupingSeparator,
+    );
+    if (locale == _locale) {
+      return;
+    }
+    _locale = locale;
     if (notify) {
       notifyListeners();
     }
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
   }
 }

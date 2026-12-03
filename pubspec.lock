@@ -427,6 +427,15 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.9.0"
+  cs_locale:
+    dependency: "direct main"
+    description:
+      path: "."
+      ref: cf9eae01b49b7b812df48723ccdc1f0852a9ff95
+      resolved-ref: cf9eae01b49b7b812df48723ccdc1f0852a9ff95
+      url: "https://github.com/sneurlax/cs_locale.git"
+    source: git
+    version: "0.1.0"
   cs_monero:
     dependency: "direct main"
     description:
@@ -804,14 +813,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "7.0.3"
-  devicelocale:
-    dependency: "direct main"
-    description:
-      name: devicelocale
-      sha256: f38dd07265ddd5ede22253d99c7beabb09e0b5b3d36f1f785086b8ca28c27673
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.9.1"
   digest_auth:
     dependency: "direct main"
     description:
