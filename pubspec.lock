@@ -430,11 +430,10 @@ packages:
   cs_locale:
     dependency: "direct main"
     description:
-      path: "."
-      ref: cf9eae01b49b7b812df48723ccdc1f0852a9ff95
-      resolved-ref: cf9eae01b49b7b812df48723ccdc1f0852a9ff95
-      url: "https://github.com/sneurlax/cs_locale.git"
-    source: git
+      name: cs_locale
+      sha256: "2578bce60b2bd009c8c18865a4b958a55429a4bba12bb1c083c3544e62104166"
+      url: "https://pub.dev"
+    source: hosted
     version: "0.1.0"
   cs_monero:
     dependency: "direct main"

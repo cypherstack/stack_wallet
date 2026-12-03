@@ -292,7 +292,9 @@ class TablePriceInfo extends ConsumerWidget {
       price.value,
       fractionDigits: 2,
     ).fiatString(
-      locale: ref.watch(localeServiceChangeNotifierProvider.notifier).locale,
+      locale: ref.watch(
+        localeServiceChangeNotifierProvider.select((value) => value.locale),
+      ),
     );
 
     var percentChangedColor =
