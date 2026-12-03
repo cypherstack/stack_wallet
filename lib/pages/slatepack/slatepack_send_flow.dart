@@ -13,7 +13,7 @@ import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import 'slatepack_dialog.dart';
 import 'slatepack_popup.dart';
 
-/// Creates a manual Epic or MWC slate directly from either send screen.
+/// Creates a manual Mimblewimble slate directly from either send screen.
 ///
 /// A manual slate is the first step of an interactive transaction, not a
 /// transaction ready to approve and broadcast. It therefore bypasses the
@@ -30,6 +30,7 @@ abstract final class SlatepackSendFlow {
     required BuildContext context,
     required SlatepackInterface wallet,
     required Amount amount,
+    String? recipientAddress,
     required String message,
     required String localNote,
     required MainDB db,
@@ -47,6 +48,7 @@ abstract final class SlatepackSendFlow {
       action: () async {
         final created = await wallet.createSlatepack(
           amount: amount,
+          recipientAddress: recipientAddress,
           message: wallet.supportsOnChainNote && message.isNotEmpty
               ? message
               : null,

@@ -48,6 +48,11 @@ class GrinWalletException extends SWException {
   bool get leftPendingTransaction => slateId != null && !finalized && !released;
 }
 
+/// Shown for an HTTP send that refused the recipient's answer. Nothing is
+/// locked then.
+const grinBadAnswerMessage =
+    "The recipient's answer failed checks. Nothing was sent or locked.";
+
 /// Shown for a call that failed after the transaction was finalized.
 const grinFinalizedNotBroadcastMessage =
     "The transaction was finalized but the node did not accept it. "
