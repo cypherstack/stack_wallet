@@ -302,7 +302,7 @@ void main() {
     );
   });
 
-  test("formatter rejects non-decimal separators", () {
+  test("formatter rejects grouped input", () {
     TextEditingValue edit(
       AmountInputFormatter formatter,
       String oldText,
@@ -325,8 +325,6 @@ void main() {
       decimals: 8,
       locale: "de_DE",
     );
-    expect(edit(de, "1", "1.").text, "1");
-    expect(edit(de, "1", "1,").text, "1,");
     expect(edit(de, "", "1.200").text, "");
     expect(edit(de, "", "1.200,5").text, "");
 
@@ -335,10 +333,61 @@ void main() {
       decimals: 8,
       locale: "en_US",
     );
-    expect(edit(us, "1", "1,").text, "1");
-    expect(edit(us, "1", "1.").text, "1.");
     expect(edit(us, "", "1,200").text, "");
     expect(edit(us, "", "1,200.5").text, "");
+  });
+
+  test("formatter normalizes the other decimal key", () {
+    TextEditingValue edit(String locale, String oldText, String newText) {
+      return AmountInputFormatter(
+        controller: testController(),
+        decimals: 8,
+        locale: locale,
+      ).formatEditUpdate(
+        TextEditingValue(
+          text: oldText,
+          selection: TextSelection.collapsed(offset: oldText.length),
+        ),
+        TextEditingValue(
+          text: newText,
+          selection: TextSelection.collapsed(offset: newText.length),
+        ),
+      );
+    }
+
+    expect(edit("de_DE", "1", "1.").text, "1,");
+    expect(edit("en_US", "1", "1,").text, "1.");
+  });
+
+  test("formatter normalizes a composed decimal key when it commits", () {
+    const valid = TextEditingValue(
+      text: "1",
+      selection: TextSelection.collapsed(offset: 1),
+    );
+    const composing = TextEditingValue(
+      text: "1.",
+      selection: TextSelection.collapsed(offset: 2),
+      composing: TextRange(start: 1, end: 2),
+    );
+    const committed = TextEditingValue(
+      text: "1.",
+      selection: TextSelection.collapsed(offset: 2),
+    );
+    final controller = testController();
+
+    final beforeRebuild = AmountInputFormatter(
+      controller: controller,
+      decimals: 8,
+      locale: "de_DE",
+    );
+    expect(beforeRebuild.formatEditUpdate(valid, composing), composing);
+
+    final afterRebuild = AmountInputFormatter(
+      controller: controller,
+      decimals: 8,
+      locale: "de_DE",
+    );
+    expect(afterRebuild.formatEditUpdate(composing, committed).text, "1,");
   });
 
   test("canonical and token parsing preserve exact precision", () {

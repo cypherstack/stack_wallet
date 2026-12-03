@@ -35,7 +35,70 @@ abstract class Util {
   static double? screenWidth;
   static bool? isIpad;
 
+  /// The device's number formats that intl has under no locale, by the key
+  /// [deviceNumberFormat] gave them.
+  static final Map<String, NumberSymbols> _deviceNumberSymbols = {};
+
+  /// The key [getSymbolsFor] takes for the number format the device reports:
+  /// [locale] itself where intl writes numbers there with the same
+  /// separators, and otherwise a key of its own, as for English with a German
+  /// region (intl has no en_DE and falls back to en) or separators customized
+  /// in the system settings. A locale asked for by name, like "en_US", keeps
+  /// intl's separators either way.
+  ///
+  /// A separator that is null takes the locale's. An empty
+  /// [groupingSeparator] writes numbers ungrouped, as does one that would be
+  /// the same as the decimal separator.
+  static String deviceNumberFormat({
+    String? locale,
+    String? decimalSeparator,
+    String? groupingSeparator,
+  }) {
+    final name = locale == null || locale.isEmpty ? "en_US" : locale;
+    final base =
+        getSymbolsFor(locale: name) ??
+        numberFormatSymbols["en_US"] as NumberSymbols;
+    final decimal = decimalSeparator == null || decimalSeparator.isEmpty
+        ? base.DECIMAL_SEP
+        : decimalSeparator;
+    String group = groupingSeparator ?? base.GROUP_SEP;
+    if (group == decimal) {
+      group = "";
+    }
+    if (decimal == base.DECIMAL_SEP && group == base.GROUP_SEP) {
+      return name;
+    }
+
+    final key = "$name@decimal=$decimal;group=$group";
+    _deviceNumberSymbols.putIfAbsent(
+      key,
+      () => NumberSymbols(
+        NAME: base.NAME,
+        DECIMAL_SEP: decimal,
+        GROUP_SEP: group,
+        PERCENT: base.PERCENT,
+        ZERO_DIGIT: base.ZERO_DIGIT,
+        PLUS_SIGN: base.PLUS_SIGN,
+        MINUS_SIGN: base.MINUS_SIGN,
+        EXP_SYMBOL: base.EXP_SYMBOL,
+        PERMILL: base.PERMILL,
+        INFINITY: base.INFINITY,
+        NAN: base.NAN,
+        DECIMAL_PATTERN: base.DECIMAL_PATTERN,
+        SCIENTIFIC_PATTERN: base.SCIENTIFIC_PATTERN,
+        PERCENT_PATTERN: base.PERCENT_PATTERN,
+        CURRENCY_PATTERN: base.CURRENCY_PATTERN,
+        DEF_CURRENCY_CODE: base.DEF_CURRENCY_CODE,
+      ),
+    );
+    return key;
+  }
+
   static NumberSymbols? getSymbolsFor({required String locale}) {
+    final device = _deviceNumberSymbols[locale];
+    if (device != null) {
+      return device;
+    }
     return _numberSymbolsCache.putIfAbsent(locale, () {
       final exactSymbols = numberFormatSymbols[locale];
       if (exactSymbols is NumberSymbols) {
