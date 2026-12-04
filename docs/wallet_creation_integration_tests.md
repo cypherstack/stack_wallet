@@ -1,6 +1,6 @@
 # Wallet creation integration tests
 
-Real UI tests create and reopen 24 mainnet mnemonic wallets, checking recovery
+Real UI tests create and reopen 23 mainnet mnemonic wallets, checking recovery
 phrases, derived identities, and persistence. FROST and token subwallets are excluded.
 Configure/build the app and native dependencies first: [building.md](building.md).
 
@@ -24,5 +24,5 @@ Desktop fixtures are removed after exit; mobile installations must be reset.
 Raw app logs can contain recovery data; share only the sanitized JSON report.
 
 Verified on macOS: combined 24-coin create/reopen and independent Bitcoin/Epic Cash pairs.
-Other platforms and the full 24 independent fresh-install pairs remain unverified.
+Other platforms and the full 23 independent fresh-install pairs remain unverified.
 iOS simulator builds are blocked by the device-only Monero framework.

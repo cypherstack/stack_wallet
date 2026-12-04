@@ -178,8 +178,7 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
   // TODO: check for wownero wordlist?
   bool _isValidMnemonicWord(String word) {
     // TODO: get the actual language
-    if (widget.coin is Monero || widget.coin is Salvium) {
-      // Salvium use's Monero's wordlists.
+    if (widget.coin is Monero) {
       switch (widget.seedWordsLength) {
         case 25:
           return csMonero.getMoneroWordList("English").contains(word);
@@ -271,7 +270,6 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
       if (bip39.validateMnemonic(mnemonic) == false &&
           !(widget.coin is Monero ||
               widget.coin is Wownero ||
-              widget.coin is Salvium ||
               widget.coin is Xelis)) {
         unawaited(
           showFloatingFlushBar(

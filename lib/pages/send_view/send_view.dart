@@ -56,7 +56,6 @@ import '../../wallets/crypto_currency/crypto_currency.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
-import '../../wallets/wallet/impl/salvium_wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -785,9 +784,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
         .enableCoinControl;
 
     if (coin is! Ethereum &&
-            !(wallet is CoinControlInterface &&
-                wallet is! SalviumWallet &&
-                coinControlEnabled) ||
+            !(wallet is CoinControlInterface && coinControlEnabled) ||
         (wallet is CoinControlInterface &&
             coinControlEnabled &&
             selectedUTXOs.isEmpty)) {
@@ -889,7 +886,6 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
             feeRateType: feeRateType,
             utxos:
                 (wallet is CoinControlInterface &&
-                    wallet is! SalviumWallet &&
                     coinControlEnabled &&
                     selectedUTXOs.isNotEmpty)
                 ? selectedUTXOs
@@ -1026,7 +1022,6 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
             ethEIP1559Fee: _ethFee.value,
             utxos:
                 (wallet is CoinControlInterface &&
-                    wallet is! SalviumWallet &&
                     coinControlEnabled &&
                     selectedUTXOs.isNotEmpty)
                 ? selectedUTXOs
@@ -1361,7 +1356,6 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
           ),
         ) &&
         ref.watch(pWallets).getWallet(walletId) is CoinControlInterface &&
-        ref.watch(pWallets).getWallet(walletId) is! SalviumWallet &&
         (showPrivateBalance ? balType == BalanceType.public : true);
 
     final isExchangeAddress = ref.watch(pIsExchangeAddress);

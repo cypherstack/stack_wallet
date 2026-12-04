@@ -13,7 +13,6 @@ import 'package:stackwallet/wallets/wallet/intermediate/cryptonote_wallet.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/lib_xelis_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/wl_gen/interfaces/cs_monero_interface.dart';
-import 'package:stackwallet/wl_gen/interfaces/cs_salvium_interface.dart';
 import 'package:stackwallet/wl_gen/interfaces/cs_wownero_interface.dart';
 
 import 'coin_cases.dart';
@@ -57,10 +56,7 @@ void validatePhrase(CryptoCurrency coin, List<String> words) {
     reason: '${coin.identifier}: empty or malformed recovery word',
   );
   expect(coin.defaultSeedPhraseLength, defaultWordCounts[coin.identifier]);
-  if (coin is! Monero &&
-      coin is! Wownero &&
-      coin is! Salvium &&
-      coin is! Xelis) {
+  if (coin is! Monero && coin is! Wownero && coin is! Xelis) {
     expect(
       bip39.validateMnemonic(words.join(' ')),
       isTrue,
@@ -80,7 +76,7 @@ Future<void> verifyRecoveryIdentity(
 ) async {
   final coin = original.cryptoCurrency;
   final expected = (await original.getCurrentReceivingAddress())!.value;
-  if (coin is Monero || coin is Wownero || coin is Salvium) {
+  if (coin is Monero || coin is Wownero) {
     final directory = await Directory(p.join(root, 'recovery'))
         .createTemp('${coin.identifier}_');
     final file = p.join(directory.path, 'wallet');
@@ -97,7 +93,7 @@ Future<void> verifyRecoveryIdentity(
           seedOffset: '',
         );
         address = await csMonero.getAddress(probe);
-      } else if (coin is Wownero) {
+      } else {
         probe = await csWownero.getRestoredWallet(
           walletId: 'creation-probe',
           path: file,
@@ -106,15 +102,6 @@ Future<void> verifyRecoveryIdentity(
           seedOffset: '',
         );
         address = csWownero.getAddress(probe);
-      } else {
-        probe = await csSalvium.getRestoredWallet(
-          walletId: 'creation-probe',
-          path: file,
-          password: password,
-          mnemonic: phrase,
-          seedOffset: '',
-        );
-        address = csSalvium.getAddress(probe);
       }
       expect(
         address == expected,
@@ -125,10 +112,8 @@ Future<void> verifyRecoveryIdentity(
       if (probe != null) {
         if (coin is Monero) {
           await csMonero.close(probe);
-        } else if (coin is Wownero) {
-          await csWownero.close(probe);
         } else {
-          await csSalvium.close(probe);
+          await csWownero.close(probe);
         }
       }
       await directory.delete(recursive: true);

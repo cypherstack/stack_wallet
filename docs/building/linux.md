@@ -104,10 +104,10 @@ sudo apt-get install binutils patchelf python3
 python3 scripts/linux/prepare_release_bundle.py build/linux/x64/release/bundle
 ```
 
-The helper clears the executable-stack flag on the bundled Monero, Wownero and
-Salvium wallet libraries, which modern Linux loaders can otherwise reject. It
-then checks every ELF in the bundle and fails if any still requests an
-executable stack. Other libraries are not patched automatically. CI runs this
+The helper clears the executable-stack flag on the bundled Monero and Wownero
+wallet libraries, which modern Linux loaders can otherwise reject. It then
+checks every ELF in the bundle and fails if any still requests an executable
+stack. Other libraries are not patched automatically. CI runs this
 before producing the Linux tarball, so downstream packagers get the prepared
 bundle. Its regression tests are described in
 [Testing the build setup](testing.md#linux-release-packaging-tests).

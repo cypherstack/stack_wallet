@@ -10,7 +10,6 @@ import 'package:cs_wownero/src/ffi_bindings/wownero_wallet_bindings.dart'
 //END_ON
 import '../../models/input.dart';
 import '../interfaces/cs_monero_interface.dart';
-import '../interfaces/cs_salvium_interface.dart' show WrappedWallet;
 import '../interfaces/cs_wownero_interface.dart';
 
 CsWowneroInterface get csWownero => _getInterface();

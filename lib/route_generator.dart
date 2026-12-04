@@ -109,7 +109,6 @@ import 'pages/receive_view/addresses/wallet_addresses_view.dart';
 import 'pages/receive_view/generate_receiving_uri_qr_code_view.dart';
 import 'pages/receive_view/receive_view.dart';
 import 'pages/receive_view/sol_token_receive_view.dart';
-import 'pages/salvium_stake/salvium_create_stake_view.dart';
 import 'pages/send_view/confirm_transaction_view.dart';
 import 'pages/send_view/frost_ms/frost_send_view.dart';
 import 'pages/send_view/send_view.dart';
@@ -194,6 +193,7 @@ import 'pages/spark_names/confirm_spark_name_transaction_view.dart';
 import 'pages/spark_names/spark_names_home_view.dart';
 import 'pages/spark_names/sub_widgets/spark_name_details.dart';
 import 'pages/special/firo_rescan_recovery_error_dialog.dart';
+import 'pages/special/salvium_discontinued_view.dart';
 import 'pages/stack_privacy_calls.dart';
 import 'pages/token_view/my_tokens_view.dart';
 import 'pages/token_view/sol_token_view.dart';
@@ -262,12 +262,14 @@ import 'services/event_bus/events/global/node_connection_status_changed_event.da
 import 'services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import 'services/shopinbit/src/models/car_research.dart';
 import 'services/shopinbit/src/models/payment.dart';
+import 'services/wallets.dart';
 import 'utilities/amount/amount.dart';
 import 'utilities/enums/add_wallet_type_enum.dart';
 import 'wallets/crypto_currency/crypto_currency.dart';
 import 'wallets/crypto_currency/intermediate/frost_currency.dart';
 import 'wallets/models/tx_data.dart';
 import 'wallets/wallet/impl/firo_wallet.dart';
+import 'wallets/wallet/impl/salvium_wallet.dart';
 import 'wallets/wallet/wallet.dart';
 import 'wallets/wallet/wallet_mixin_interfaces/extended_keys_interface.dart';
 import 'widgets/choose_coin_view.dart';
@@ -280,6 +282,13 @@ import 'widgets/frost_scaffold.dart';
 
 class RouteGenerator {
   static const bool useMaterialPageRoute = true;
+
+  /// Salvium is no longer supported, so opening one of its wallets shows a
+  /// notice with access to the recovery phrase instead of the wallet.
+  static bool _isSalviumWallet(String walletId) => Wallets
+      .sharedInstance
+      .wallets
+      .any((e) => e.walletId == walletId && e is SalviumWallet);
 
   static Route<dynamic> generateRoute(RouteSettings settings) {
     // Getting arguments passed into Navigator.pushNamed
@@ -795,16 +804,6 @@ class RouteGenerator {
           return getRoute(
             shouldUseMaterialRoute: useMaterialPageRoute,
             builder: (_) => NamecoinNamesHomeView(walletId: args),
-            settings: RouteSettings(name: settings.name),
-          );
-        }
-        return _routeError("${settings.name} invalid args: ${args.toString()}");
-
-      case SalviumCreateStakeView.routeName:
-        if (args is String) {
-          return getRoute(
-            shouldUseMaterialRoute: useMaterialPageRoute,
-            builder: (_) => SalviumCreateStakeView(walletId: args),
             settings: RouteSettings(name: settings.name),
           );
         }
@@ -1960,7 +1959,9 @@ class RouteGenerator {
         if (args is String) {
           return getRoute(
             shouldUseMaterialRoute: useMaterialPageRoute,
-            builder: (_) => WalletView(walletId: args),
+            builder: (_) => _isSalviumWallet(args)
+                ? SalviumDiscontinuedView(walletId: args)
+                : WalletView(walletId: args),
             settings: RouteSettings(name: settings.name),
           );
         }
@@ -2603,7 +2604,9 @@ class RouteGenerator {
         if (args is String) {
           return getRoute(
             shouldUseMaterialRoute: useMaterialPageRoute,
-            builder: (_) => DesktopWalletView(walletId: args),
+            builder: (_) => _isSalviumWallet(args)
+                ? SalviumDiscontinuedView(walletId: args)
+                : DesktopWalletView(walletId: args),
             settings: RouteSettings(name: settings.name),
           );
         }

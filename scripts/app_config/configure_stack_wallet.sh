@@ -26,7 +26,6 @@ dart "${APP_PROJECT_ROOT_DIR}/tool/process_pubspec_deps.dart" \
       MWEBD \
       XMR \
       WOW \
-      SAL \
       TOR \
       EPIC \
       FIRO \
@@ -40,7 +39,6 @@ dart "${APP_PROJECT_ROOT_DIR}/tool/gen_interfaces.dart" \
       MWEBD \
       XMR \
       WOW \
-      SAL \
       TOR \
       EPIC \
       FIRO \

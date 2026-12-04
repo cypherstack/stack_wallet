@@ -57,7 +57,6 @@ import '../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../wallets/models/tx_data.dart';
 import '../../../../wallets/wallet/impl/firo_wallet.dart';
-import '../../../../wallets/wallet/impl/salvium_wallet.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -320,9 +319,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
         .read(prefsChangeNotifierProvider)
         .enableCoinControl;
 
-    if (!(wallet is CoinControlInterface &&
-            wallet is! SalviumWallet &&
-            coinControlEnabled) ||
+    if (!(wallet is CoinControlInterface && coinControlEnabled) ||
         (coinControlEnabled && ref.read(desktopUseUTXOs).isEmpty)) {
       // confirm send all
       if (_recipientIndexes == null && amount == availableBalance) {
@@ -460,7 +457,6 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
             feeRateType: feeRateType,
             utxos:
                 (wallet is CoinControlInterface &&
-                    wallet is! SalviumWallet &&
                     coinControlEnabled &&
                     ref.read(pDesktopUseUTXOs).isNotEmpty)
                 ? ref.read(pDesktopUseUTXOs)
@@ -599,7 +595,6 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
             nonce: wallet.cryptoCurrency is Ethereum ? nonce : null,
             utxos:
                 (wallet is CoinControlInterface &&
-                    wallet is! SalviumWallet &&
                     coinControlEnabled &&
                     ref.read(pDesktopUseUTXOs).isNotEmpty)
                 ? ref.read(pDesktopUseUTXOs)
@@ -1482,7 +1477,6 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
           ),
         ) &&
         ref.watch(pWallets).getWallet(walletId) is CoinControlInterface &&
-        ref.watch(pWallets).getWallet(walletId) is! SalviumWallet &&
         (showPrivateBalance ? balType == BalanceType.public : true);
 
     return Column(

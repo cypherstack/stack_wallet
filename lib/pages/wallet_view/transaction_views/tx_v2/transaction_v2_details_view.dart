@@ -1293,18 +1293,6 @@ class _TransactionV2DetailsViewState
                                   label: "Memo",
                                   detail: _transaction.memo!,
                                 ),
-                              if (coin is Salvium &&
-                                  _transaction.salviumTypeString != null)
-                                isDesktop
-                                    ? const _Divider()
-                                    : const SizedBox(height: 12),
-                              if (coin is Salvium &&
-                                  _transaction.salviumTypeString != null)
-                                _DetailItem(
-                                  label: "Type",
-                                  detail: _transaction.salviumTypeString!,
-                                  vertical: true,
-                                ),
                               if (kDebugMode)
                                 isDesktop
                                     ? const _Divider()

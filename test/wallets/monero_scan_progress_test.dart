@@ -20,7 +20,7 @@ import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/impl/monero_wallet.dart';
-import 'package:stackwallet/wl_gen/interfaces/cs_salvium_interface.dart'
+import 'package:stackwallet/wl_gen/interfaces/cs_monero_interface.dart'
     show WrappedWallet;
 
 class _Prefs extends Fake implements Prefs {

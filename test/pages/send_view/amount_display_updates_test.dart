@@ -8,7 +8,6 @@ import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/stack_theme.dart';
 import 'package:stackwallet/pages/send_view/send_view.dart';
-import 'package:stackwallet/pages/salvium_stake/salvium_create_stake_view.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_send.dart';
 import 'package:stackwallet/providers/global/locale_provider.dart';
 import 'package:stackwallet/providers/global/prefs_provider.dart';
@@ -27,7 +26,6 @@ import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/isar/providers/wallet_info_provider.dart';
-import 'package:stackwallet/widgets/desktop/primary_button.dart';
 
 import '../../sample_data/theme_json.dart';
 import '../../wallets/support/xelis_test_fakes.dart';
@@ -164,82 +162,6 @@ void main() {
         actual,
         expected,
         reason: 'Locale change must preserve the canonical send amount',
-      );
-    });
-    testWidgets('Salvium stake keeps amount and unit consistent ($desktop)', (
-      tester,
-    ) async {
-      setupLayout(tester, desktop);
-      final coin = Salvium(CryptoCurrencyNetwork.main);
-      final prefs = _Prefs();
-      final container = ProviderContainer(
-        overrides: [
-          pWalletCoin(walletId).overrideWithValue(coin),
-          themeProvider.overrideWithProvider(
-            StateProvider(
-              (ref) => StackTheme.fromJson(json: lightThemeJsonMap),
-            ),
-          ),
-          prefsChangeNotifierProvider.overrideWithValue(prefs),
-          localeServiceChangeNotifierProvider.overrideWithValue(_Locale()),
-        ],
-      );
-      addTearDown(container.dispose);
-      await pump(
-        tester,
-        container,
-        const SalviumCreateStakeView(walletId: walletId),
-      );
-      final field = find.byType(TextField).first;
-      await tester.enterText(field, '1.25');
-      await tester.pump();
-      prefs.changeUnit(AmountUnit.milli);
-      await tester.pump();
-      final text = tester.widget<TextField>(field).controller!.text;
-      final preview = find.widgetWithText(PrimaryButton, 'Preview');
-      expect(tester.widget<PrimaryButton>(preview).enabled, true);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpAndSettle();
-      expect(text, '1250', reason: '1.25 SAL must display as 1250 mSAL');
-    });
-    testWidgets('Salvium stake preserves amount on locale change ($desktop)', (
-      tester,
-    ) async {
-      setupLayout(tester, desktop);
-      final coin = Salvium(CryptoCurrencyNetwork.main);
-      final locale = _Locale();
-      final container = ProviderContainer(
-        overrides: [
-          pWalletCoin(walletId).overrideWithValue(coin),
-          themeProvider.overrideWithProvider(
-            StateProvider(
-              (ref) => StackTheme.fromJson(json: lightThemeJsonMap),
-            ),
-          ),
-          prefsChangeNotifierProvider.overrideWithValue(_Prefs()),
-          localeServiceChangeNotifierProvider.overrideWithValue(locale),
-        ],
-      );
-      addTearDown(container.dispose);
-      await pump(
-        tester,
-        container,
-        const SalviumCreateStakeView(walletId: walletId),
-      );
-      final field = find.byType(TextField).first;
-      await tester.enterText(field, '1.25');
-      await tester.pump();
-      final preview = find.widgetWithText(PrimaryButton, 'Preview');
-      expect(tester.widget<PrimaryButton>(preview).enabled, true);
-      locale.change('de_DE');
-      await tester.pump();
-      final enabled = tester.widget<PrimaryButton>(preview).enabled;
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpAndSettle();
-      expect(
-        enabled,
-        true,
-        reason: 'Relocalizing the stake must preserve the valid amount',
       );
     });
   }

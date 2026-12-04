@@ -12,7 +12,6 @@ import 'package:stackwallet/wallets/crypto_currency/intermediate/cryptonote_curr
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/impl/monero_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/wownero_wallet.dart';
-import 'package:stackwallet/wallets/wallet/impl/salvium_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 
 import '../support/isar_test_utils.dart';
@@ -47,10 +46,6 @@ class _Monero extends MoneroWallet with _PollingProbe {
 
 class _Wownero extends WowneroWallet with _PollingProbe {
   _Wownero() : super(CryptoCurrencyNetwork.main);
-}
-
-class _Salvium extends SalviumWallet with _PollingProbe {
-  _Salvium() : super(CryptoCurrencyNetwork.main);
 }
 
 class _OwnedTimer implements Timer {
@@ -95,7 +90,6 @@ void main() {
   for (final entry in <String, _PollingProbe Function()>{
     "Monero": _Monero.new,
     "Wownero": _Wownero.new,
-    "Salvium": _Salvium.new,
   }.entries) {
     test("native exit stops base polling ${entry.key}", () async {
       final periodic = <_OwnedTimer>[];

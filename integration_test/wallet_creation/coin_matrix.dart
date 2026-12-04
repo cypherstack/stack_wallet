@@ -18,7 +18,6 @@ const defaultWordCounts = <String, int>{
   'nano': 24,
   'particl': 12,
   'peercoin': 12,
-  'salvium': 25,
   'solana': 12,
   'stellar': 24,
   'tezos': 24,

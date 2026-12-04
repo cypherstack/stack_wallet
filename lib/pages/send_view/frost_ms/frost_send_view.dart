@@ -33,7 +33,6 @@ import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../wallets/models/tx_data.dart';
 import '../../../wallets/wallet/impl/bitcoin_frost_wallet.dart';
-import '../../../wallets/wallet/impl/salvium_wallet.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../../widgets/background.dart';
 import '../../../widgets/conditional_parent.dart';
@@ -231,7 +230,6 @@ class _FrostSendViewState extends ConsumerState<FrostSendView> {
 
     final showCoinControl =
         wallet is CoinControlInterface &&
-        wallet is! SalviumWallet &&
         ref.watch(
           prefsChangeNotifierProvider.select(
             (value) => value.enableCoinControl,

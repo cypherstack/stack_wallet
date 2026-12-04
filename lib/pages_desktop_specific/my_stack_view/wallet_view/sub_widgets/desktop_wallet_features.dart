@@ -25,7 +25,6 @@ import '../../../../pages/monkey/monkey_view.dart';
 import '../../../../pages/namecoin_names/namecoin_names_home_view.dart';
 import '../../../../pages/paynym/paynym_claim_view.dart';
 import '../../../../pages/paynym/paynym_home_view.dart';
-import '../../../../pages/salvium_stake/salvium_create_stake_view.dart';
 import '../../../../pages/signing/signing_view.dart';
 import '../../../../pages/spark_names/spark_names_home_view.dart';
 import '../../../../providers/desktop/current_desktop_menu_item.dart';
@@ -44,9 +43,7 @@ import '../../../../wallets/crypto_currency/coins/firo.dart';
 import '../../../../wallets/wallet/impl/bitcoin_wallet.dart';
 import '../../../../wallets/wallet/impl/firo_wallet.dart';
 import '../../../../wallets/wallet/impl/namecoin_wallet.dart';
-import '../../../../wallets/wallet/impl/salvium_wallet.dart';
 import '../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
-import '../../../../wallets/wallet/intermediate/lib_salvium_wallet.dart';
 import '../../../../wallets/wallet/wallet.dart' show Wallet;
 import '../../../../wallets/wallet/wallet_mixin_interfaces/cash_fusion_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
@@ -92,7 +89,6 @@ enum WalletFeature {
   churn("Churn", "Churning"),
   namecoinName("Domains", "Namecoin DNS"),
   sparkNames("Names", "Spark names"),
-  salviumStaking("Staking", "Staking"),
   sign("Sign/Verify", "Sign / Verify messages"),
   masternodes("Masternodes", "Manage masternodes"),
 
@@ -379,39 +375,6 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
         .pushNamed(SparkNamesHomeView.routeName, arguments: widget.walletId);
   }
 
-  Future<void> _onSalviumStakePressed() async {
-    await showDialog<void>(
-      context: context,
-      builder: (context) => DesktopDialog(
-        maxWidth: 500,
-        maxHeight: double.infinity,
-        child: Column(
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(left: 32),
-                  child: Text(
-                    "Create stake transaction",
-                    style: STextStyles.desktopH3(context),
-                  ),
-                ),
-                const DesktopDialogCloseButton(),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 32),
-              child: SalviumCreateStakeView(walletId: widget.walletId),
-            ),
-            const SizedBox(height: 32),
-          ],
-        ),
-      ),
-    );
-  }
-
   Future<void> _onSignPressed() async {
     await showDialog<void>(
       context: context,
@@ -484,13 +447,6 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
       if (showExchange && AppConfig.hasFeature(AppFeature.buy))
         (WalletFeature.buy, Assets.svg.swap, _onBuyPressed),
 
-      if (wallet is LibSalviumWallet)
-        (
-          WalletFeature.salviumStaking,
-          Assets.svg.recycle,
-          _onSalviumStakePressed,
-        ),
-
       if (wallet is SignVerifyInterface &&
           (!isViewOnly || wallet is SparkInterface))
         (WalletFeature.sign, Assets.svg.pencil, _onSignPressed),
@@ -551,7 +507,6 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
             prefsChangeNotifierProvider.select((value) => value.enableExchange),
           ),
       (wallet is CoinControlInterface &&
-          wallet is! SalviumWallet &&
           ref.watch(
             prefsChangeNotifierProvider.select(
               (value) => value.enableCoinControl,
