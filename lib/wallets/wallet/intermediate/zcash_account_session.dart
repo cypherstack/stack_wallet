@@ -252,6 +252,17 @@ class ZcashBroadcastRejectedException implements Exception {
   String toString() => 'ZcashBroadcastRejectedException($errorCode): $message';
 }
 
+/// A transaction that was not handed to a node: nothing left the wallet, so
+/// what it spends is free, unlike after a submission without an answer.
+class ZcashNotSubmittedException implements Exception {
+  const ZcashNotSubmittedException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class ZcashEndpoint {
   const ZcashEndpoint({
     required this.host,
@@ -276,7 +287,7 @@ class ZcashEndpoint {
     if (uri == null ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
-        uri.path.isNotEmpty ||
+        (uri.path.isNotEmpty && uri.path != '/') ||
         uri.hasQuery ||
         uri.hasFragment) {
       throw ArgumentError('Invalid Zcash node host');
@@ -424,10 +435,16 @@ class ZcashAccountSession {
   Future<ZcashSubmissionAcknowledgement> submitTransactionHex(
     String transactionHex,
   ) async {
-    if (_closed) throw StateError('The Zcash account session is closed');
+    if (_closed) {
+      throw const ZcashNotSubmittedException(
+        'The Zcash account session is closed',
+      );
+    }
     final client = _client;
     if (client is! ZcashLightwalletdSendClient) {
-      throw StateError('The active Zcash session cannot submit transactions');
+      throw const ZcashNotSubmittedException(
+        'The active Zcash session cannot submit transactions',
+      );
     }
     final submitter = client as ZcashLightwalletdSendClient;
     final bytes = _decodeTransactionHex(transactionHex);

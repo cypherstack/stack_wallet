@@ -14,6 +14,51 @@ import 'package:stackwallet/wallets/wallet/intermediate/zcash_transparent_receiv
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
 void main() {
+  test('an open under way writes nothing once the wallet is closed', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'zcash_controller_closed_open_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final account = zcash.deriveNativeAccountMetadata(
+      seedHex: zcash
+          .nativeMnemonicToSeed(
+            'abandon abandon abandon abandon abandon abandon abandon abandon '
+            'abandon abandon abandon about',
+          )
+          .seedHex,
+      network: zcash.ZcashNetwork.mainnet,
+    );
+    final secrets = FakeSecureStorage();
+    var closed = false;
+    Future<ZcashWalletStateController> open() =>
+        ZcashWalletStateController.open(
+          store: ZcashEncryptedWalletStateStore(
+            path: '${directory.path}/wallet.state',
+            walletId: 'wallet-closed-open',
+            network: 'main',
+            accountFingerprint: account.fingerprint,
+            secureStorage: secrets,
+          ),
+          accountFingerprint: account.fingerprint,
+          network: 'main',
+          birthdayHeight: 100,
+          // The wallet is closed, to be deleted, while the node is asked.
+          loadBirthdayTreeState: (_) async {
+            closed = true;
+            return zcash.TreeState(hash: '00' * 32, height: 99, time: 1);
+          },
+          scanExecutor: _UnusedScanExecutor(),
+          openSync: (_, _) => _MutableSyncSession(150),
+          requireOpen: () {
+            if (closed) throw StateError('closed');
+          },
+        );
+
+    await expectLater(open(), throwsStateError);
+    expect(File('${directory.path}/wallet.state').existsSync(), isFalse);
+    expect(directory.listSync(), isEmpty);
+  });
+
   test('transparent history persists incremental frontiers and rewinds '
       'them after a reorg', () async {
     final directory = await Directory.systemTemp.createTemp(

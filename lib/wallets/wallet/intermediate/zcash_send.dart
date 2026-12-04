@@ -261,15 +261,31 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
     void refused() => resubmission
         ? pendingSends.markIndeterminate(prepared.txid)
         : pendingSends.releaseRejected(prepared.txid);
+    // The record of the submission is stored before any byte leaves. When
+    // that fails, nothing was submitted.
+    Future<void> recorded() async {
+      try {
+        await persist();
+      } on Object catch (error) {
+        throw ZcashNotSubmittedException(
+          'The send could not be recorded before it was submitted: $error',
+        );
+      }
+    }
+
     // Submits a transaction the backend has no broadcast call for, keeping
     // its record in step with what the node answered.
     Future<void> submitTracked() async {
       pendingSends.markSubmitting(prepared.txid);
-      await persist();
       try {
+        await recorded();
         await submit(prepared.transactionHex);
         pendingSends.markAcknowledged(prepared.txid);
       } on ZcashBroadcastRejectedException {
+        refused();
+        rethrow;
+      } on ZcashNotSubmittedException {
+        // It never left the wallet, which frees its notes as a refusal does.
         refused();
         rethrow;
       } on Object {
@@ -280,18 +296,32 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
 
     switch (prepared) {
       case ZcashPreparedIronwoodSend():
-        await zcash.broadcastIronwoodPayment(
-          payment: prepared.prepared,
-          chainHeight: chainHeight,
-          pendingSends: pendingSends,
-          isRejection: (error) =>
-              !resubmission && error is ZcashBroadcastRejectedException,
-          submit: (transactionHex) async {
-            await persist();
-            await submit(transactionHex);
-            return '';
-          },
-        );
+        ZcashNotSubmittedException? notSubmitted;
+        try {
+          await zcash.broadcastIronwoodPayment(
+            payment: prepared.prepared,
+            chainHeight: chainHeight,
+            pendingSends: pendingSends,
+            isRejection: (error) =>
+                !resubmission &&
+                (error is ZcashBroadcastRejectedException ||
+                    error is ZcashNotSubmittedException),
+            submit: (transactionHex) async {
+              try {
+                await recorded();
+                await submit(transactionHex);
+              } on ZcashNotSubmittedException catch (error) {
+                notSubmitted = error;
+                rethrow;
+              }
+              return '';
+            },
+          );
+        } on zcash.IronwoodBroadcastException {
+          // Reported as what it is, and not as a node's refusal.
+          if (notSubmitted case final error?) throw error;
+          rethrow;
+        }
       case ZcashPreparedIronwoodBatch():
         pendingSends.requireBroadcastablePayments(
           prepared.prepared,

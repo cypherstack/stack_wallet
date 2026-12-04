@@ -439,7 +439,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
           chainHeight: chainHeight,
           persist: () => store.save(pending),
           submit: (transactionHex) {
-            _requirePreparedSession(prepared, session);
+            _requireSubmittable(prepared, session);
             return session.submitTransactionHex(transactionHex);
           },
         );
@@ -486,41 +486,51 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   /// restart.
   @override
   Future<void> recover({required bool isRescan}) async {
-    await _sendMutex.protect(
-      () => refreshMutex.protect(() async {
+    await _sendMutex.protect(() {
+      // A rescan discards what a scan in progress finds, and would wait for
+      // it: the scan stops at its next step.
+      if (isRescan) _scanCancellation?.cancel();
+      return refreshMutex.protect(() async {
         if (isRescan) {
-          await _synchronizer();
-          final store = _stateStore;
-          if (store == null) {
-            throw StateError(
-              'Zcash rescan requires an initialized sync checkpoint',
-            );
-          }
-          await _releaseCurrentPrepared();
+          try {
+            await _synchronizer();
+            final store = _stateStore;
+            if (store == null) {
+              throw StateError(
+                'Zcash rescan requires an initialized sync checkpoint',
+              );
+            }
+            await _releaseCurrentPrepared();
 
-          final persisted = await store.load();
-          if (persisted != null) {
-            final defaultAddress =
-                _viewingKeys?.transparent.defaultExternalAddress;
-            final retained = <String, zcash.ZcashTransparentReceiver>{
-              for (final receiver in _additionalTransparentReceivers)
-                receiver.address: receiver,
-              for (final receiver in persisted.syncState.transparent.receivers)
-                if (receiver.address != defaultAddress)
+            final persisted = await store.load();
+            if (persisted != null) {
+              final defaultAddress =
+                  _viewingKeys?.transparent.defaultExternalAddress;
+              final retained = <String, zcash.ZcashTransparentReceiver>{
+                for (final receiver in _additionalTransparentReceivers)
                   receiver.address: receiver,
-            };
-            _additionalTransparentReceivers = retained.values.toList();
-          }
+                for (final receiver
+                    in persisted.syncState.transparent.receivers)
+                  if (receiver.address != defaultAddress)
+                    receiver.address: receiver,
+              };
+              _additionalTransparentReceivers = retained.values.toList();
+            }
 
-          // Reset only the encrypted chain checkpoint. Receiver rows,
-          // wallet identity, and durable reservations survive a rescan.
-          await store.reset();
-          _dropStateController();
-          await _initializeStateController(_requireAccountSession());
+            // Reset only the encrypted chain checkpoint. Receiver rows,
+            // wallet identity, and durable reservations survive a rescan.
+            await store.reset();
+            _dropStateController();
+            await _initializeStateController(_requireAccountSession());
+          } catch (_) {
+            // The controller of the scan that was stopped is not used again.
+            _dropStateController();
+            rethrow;
+          }
         }
         await _synchronizer();
-      }),
-    );
+      });
+    });
     unawaited(refresh());
   }
 
@@ -877,6 +887,11 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       network: network,
       birthdayHeight: birthdayHeight,
       loadBirthdayTreeState: client.getTreeState,
+      // A wallet that was closed, to be deleted for instance, gets no file
+      // written by an open that was still under way.
+      requireOpen: () {
+        if (_exited) throw StateError('This Zcash wallet is closed');
+      },
       scanExecutor: scanExecutor,
       openSync: (state, executor) => openZcashSyncSession(
         state: state,
@@ -951,6 +966,19 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       throw StateError(
         'The Zcash node changed after preparation; prepare again',
       );
+    }
+  }
+
+  /// [_requirePreparedSession] at the moment before the bytes leave, where
+  /// a refusal says that nothing was submitted.
+  void _requireSubmittable(
+    ZcashPreparedWalletSend prepared,
+    ZcashAccountSession session,
+  ) {
+    try {
+      _requirePreparedSession(prepared, session);
+    } on StateError catch (error) {
+      throw ZcashNotSubmittedException(error.message);
     }
   }
 

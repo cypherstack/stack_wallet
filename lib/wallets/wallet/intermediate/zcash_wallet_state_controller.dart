@@ -565,6 +565,10 @@ class ZcashWalletStateController {
     ZcashTransparentActivityCallback? transparentActivity,
     ZcashTransparentReceiverDiscovery? transparentDiscovery,
     ZcashBlockTimes? blockTimes,
+
+    /// Throws when the wallet no longer wants its state stored. Called
+    /// before each write.
+    void Function()? requireOpen,
   }) async {
     if (birthdayHeight < 1) {
       throw ArgumentError.value(
@@ -619,6 +623,7 @@ class ZcashWalletStateController {
         syncState: state,
         observedChainHeight: treeState.height,
       );
+      requireOpen?.call();
       await store.save(persisted);
     }
     if (persisted.syncState.accountFingerprint != accountFingerprint) {
@@ -642,6 +647,7 @@ class ZcashWalletStateController {
         viewingKeys: viewingKeys,
         additionalReceivers: additionalTransparentReceivers,
       );
+      requireOpen?.call();
       await store.save(persisted);
     }
     final sync = openSync(persisted.syncState, scanExecutor);

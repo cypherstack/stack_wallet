@@ -1112,6 +1112,82 @@ void main() {
     expect(refused.pending.records, isEmpty);
   });
 
+  test('a send that never left the wallet frees its notes', () async {
+    const notSubmitted = ZcashNotSubmittedException(
+      'The Zcash node changed after preparation; prepare again',
+    );
+    // The wallet refuses at the moment of submission, or the record of the
+    // submission cannot be stored before it.
+    for (final recordFails in [false, true]) {
+      final single = await _prepareTransparentIronwoodPayment();
+      final batch = await _prepareMultiIronwoodPayment();
+      for (final (service, prepared, pending) in [
+        (single.service, single.prepared, single.pending),
+        (
+          const ZcashProductionWalletSendService(),
+          batch.prepared,
+          batch.pending,
+        ),
+      ]) {
+        var submissions = 0;
+        await expectLater(
+          service.broadcast(
+            prepared: prepared,
+            pendingSends: pending,
+            chainHeight: 43,
+            persist: () async {
+              if (recordFails) throw StateError('disk full');
+            },
+            submit: (_) async {
+              submissions++;
+              throw notSubmitted;
+            },
+          ),
+          throwsA(
+            isA<ZcashNotSubmittedException>().having(
+              (error) => error.message,
+              'message',
+              contains(recordFails ? 'disk full' : 'node changed'),
+            ),
+          ),
+        );
+        expect(submissions, recordFails ? 0 : 1);
+        expect(pending.records, isEmpty);
+        expect(pending.reservedNullifiersAt(43), isEmpty);
+      }
+    }
+
+    // After a submission without an answer the node may have the send, so
+    // a later refusal by the wallet does not free its notes.
+    final single = await _prepareTransparentIronwoodPayment();
+    final batch = await _prepareMultiIronwoodPayment();
+    for (final (service, prepared, pending) in [
+      (single.service, single.prepared, single.pending),
+      (const ZcashProductionWalletSendService(), batch.prepared, batch.pending),
+    ]) {
+      for (final Object error in [
+        StateError('connection closed'),
+        notSubmitted,
+      ]) {
+        await expectLater(
+          service.broadcast(
+            prepared: prepared,
+            pendingSends: pending,
+            chainHeight: 43,
+            persist: () async {},
+            submit: (_) async => throw error,
+          ),
+          throwsA(anything),
+        );
+        expect(
+          pending.records.single.broadcastState,
+          zcash.IronwoodPendingBroadcastState.indeterminate,
+        );
+      }
+      expect(pending.reservedNullifiersAt(43), isNotEmpty);
+    }
+  });
+
   test(
     'confirmed history omits plaintext shielded recipients and memos',
     () async {

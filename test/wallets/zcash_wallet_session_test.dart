@@ -164,7 +164,8 @@ class SyncWalletSessionClient extends WalletSessionClient
     int maxUtxos = 10000,
   }) async {
     transparentRefreshCalls++;
-    transparentRefreshStarted?.complete();
+    final started = transparentRefreshStarted;
+    if (started != null && !started.isCompleted) started.complete();
     await transparentRefreshRelease?.future;
     receivedMaxRangeSize = maxRangeSize;
     receivedMaxUtxos = maxUtxos;
@@ -636,6 +637,67 @@ void main() {
     await wallet.exit();
     expect(client.closeCalls, 2);
     expect(wallet.accountSessionGeneration, 0);
+  });
+
+  test('a rescan stops the scan in progress and does not wait for what it '
+      'would find', () async {
+    final refreshStarted = Completer<void>();
+    final releaseRefresh = Completer<void>();
+    final client = SyncWalletSessionClient(
+      chainName: 'main',
+      tipHeight: 42,
+      restoredTransparentOutputs: const [
+        (
+          scope: zcash.ZcashTransparentReceiverScope.external,
+          childIndex: 0,
+          valueZatoshis: 75000,
+        ),
+      ],
+      transparentRefreshStarted: refreshStarted,
+      transparentRefreshRelease: releaseRefresh,
+    );
+    final wallet = await Wallet.create(
+      walletInfo: WalletInfo(
+        walletId: 'zcash-rescan-during-scan',
+        name: 'Zcash rescan fixture',
+        mainAddressType: AddressType.zcashUnified,
+        coinName: 'zcash',
+        restoreHeight: 43,
+      ),
+      mainDB: MainDB.instance,
+      secureStorageInterface: MemorySecrets(),
+      nodeService: MutableZcashNodes(
+        walletNode(host: 'https://rescan-scan.example', id: 'rescan-scan'),
+      ),
+      prefs: SessionPrefs(),
+      mnemonic:
+          'abandon abandon abandon abandon abandon abandon abandon abandon '
+          'abandon abandon abandon about',
+      mnemonicPassphrase: '',
+    ) as ZcashWallet;
+    wallet.configureAccountSessionFactory(
+      (network) =>
+          ZcashAccountSession(network: network, clientFactory: (_) => client),
+    );
+    await wallet.init(isRestore: true);
+    final initialTotal = wallet.info.cachedBalance.total.raw;
+
+    // The scan of the restore is under way, at a request to the node.
+    await wallet.recover(isRescan: false).timeout(const Duration(seconds: 5));
+    await refreshStarted.future.timeout(const Duration(seconds: 5));
+
+    final rescan = wallet.recover(isRescan: true);
+    releaseRefresh.complete();
+    await rescan.timeout(const Duration(seconds: 5));
+    // The first scan stopped at its next step and stored nothing.
+    expect(wallet.info.cachedBalance.total.raw, initialTotal);
+
+    // The scan the rescan starts finds the funds.
+    await wallet.refreshMutex.protect(() async {});
+    await wallet.refresh();
+    expect(client.transparentRefreshCalls, greaterThanOrEqualTo(2));
+    expect(wallet.info.cachedBalance.total.raw, BigInt.from(75000));
+    await wallet.exit();
   });
 
   test('transparent receiver refresh reaches balance and history', () async {
