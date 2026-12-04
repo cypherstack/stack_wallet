@@ -1280,7 +1280,12 @@ ZcashSyncSession openZcashSyncSession({
   void Function()? checkCancellation,
   ZcashBlockTimes? blockTimes,
   int rangeSize = 100,
+
+  /// Told after each scanned range the height the scan has reached and the
+  /// height of the chain: how far a long scan is.
+  void Function(int scannedThrough, int chainHeight)? onProgress,
 }) {
+  int? chainHeight;
   Future<T> checked<T>(Future<T> Function() operation) async {
     checkCancellation?.call();
     final result = await operation();
@@ -1290,7 +1295,11 @@ ZcashSyncSession openZcashSyncSession({
 
   return _ZcashChainSyncSession(
     state.syncThrough(
-      chainTip: () => checked(source.getTipHeight),
+      chainTip: () async {
+        final height = await checked(source.getTipHeight);
+        chainHeight = height;
+        return height;
+      },
       fetchRange: (start, end) => checked(() async {
         final range = await source.getBlockRange(start, end);
         blockTimes?.record(range);
@@ -1304,6 +1313,12 @@ ZcashSyncSession openZcashSyncSession({
     ),
     source,
     checkCancellation,
+    onProgress == null
+        ? null
+        : (scannedThrough) {
+            final height = chainHeight;
+            if (height != null) onProgress(scannedThrough, height);
+          },
   );
 }
 
@@ -1312,11 +1327,13 @@ class _ZcashChainSyncSession implements ZcashReorgRecoverableSyncSession {
     this._sync,
     this._source,
     this._checkCancellation,
+    this._onScanned,
   );
 
   final zcash.ZcashChainSync _sync;
   final ZcashSyncDataSource _source;
   final void Function()? _checkCancellation;
+  final void Function(int scannedThrough)? _onScanned;
 
   @override
   Future<zcash.ZcashSyncOutcome> syncToTip({
@@ -1325,6 +1342,7 @@ class _ZcashChainSyncSession implements ZcashReorgRecoverableSyncSession {
     while (true) {
       final outcome = await _sync.step();
       if (outcome is! zcash.ZcashSyncAdvanced) return outcome;
+      _onScanned?.call(outcome.range.end);
       await onAdvanced?.call();
     }
   }

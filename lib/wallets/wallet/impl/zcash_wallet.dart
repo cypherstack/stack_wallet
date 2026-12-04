@@ -11,6 +11,8 @@ import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 import '../../../models/isar/models/blockchain_data/address.dart';
 import '../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../../models/paymint/fee_object_model.dart';
+import '../../../services/event_bus/events/global/refresh_percent_changed_event.dart';
+import '../../../services/event_bus/global_event_bus.dart';
 import '../../../utilities/amount/amount.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/stack_file_system.dart';
@@ -101,6 +103,9 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   /// refresh (see [Wallet.refresh]) and syncs. The transaction and balance
   /// updates that follow use its result and do not sync again.
   ZcashWalletSnapshot? _refreshSnapshot;
+
+  /// When [_reportScanProgress] last reported.
+  DateTime? _scanProgressReported;
 
   @override
   int get isarTransactionVersion => 2;
@@ -1087,6 +1092,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         network: network,
         checkCancellation: cancellation.throwIfCancelled,
         blockTimes: blockTimes,
+        onProgress: _reportScanProgress,
       ),
       blockTimes: blockTimes,
       accountMetadata: accountMetadata,
@@ -1120,6 +1126,44 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     _stateController = controller;
     _scanCancellation = cancellation;
     _scanExecutor = scanExecutor;
+  }
+
+  /// Tells the views how far a scan is: the share of the blocks since the
+  /// wallet's birthday that are scanned. A scan from an old birthday takes a
+  /// long time, and a range is a hundred blocks, so this reports once a
+  /// second at most. The steps of the refresh that follow the scan report
+  /// their own fixed figures, as for every coin, so the figure passes
+  /// through those once the scan is done.
+  void _reportScanProgress(int scannedThrough, int chainHeight) {
+    if (doNotFireRefreshEvents) return;
+    final now = DateTime.now();
+    final last = _scanProgressReported;
+    if (last != null && now.difference(last) < const Duration(seconds: 1)) {
+      return;
+    }
+    _scanProgressReported = now;
+    final fraction = scanFraction(
+      birthday: info.restoreHeight,
+      scannedThrough: scannedThrough,
+      chainHeight: chainHeight,
+    );
+    if (fraction == null) return;
+    GlobalEventBus.instance.fire(
+      RefreshPercentChangedEvent(fraction, walletId),
+    );
+  }
+
+  /// The share of the blocks from [birthday] to [chainHeight] that are
+  /// scanned. Null at the tip, which the refresh reports itself.
+  @visibleForTesting
+  static double? scanFraction({
+    required int birthday,
+    required int scannedThrough,
+    required int chainHeight,
+  }) {
+    final total = chainHeight - birthday + 1;
+    if (total <= 0 || scannedThrough >= chainHeight) return null;
+    return ((scannedThrough - birthday + 1) / total).clamp(0.0, 1.0);
   }
 
   Amount _amount(int zatoshis) => Amount(

@@ -673,6 +673,7 @@ void main() {
       paused: reached30,
       release: release,
     );
+    final progress = <(int, int)>[];
     Future<ZcashWalletStateController> open() {
       final blockTimes = ZcashBlockTimes();
       return ZcashWalletStateController.open(
@@ -689,6 +690,8 @@ void main() {
           network: 'regtest',
           blockTimes: blockTimes,
           rangeSize: 1,
+          onProgress: (scannedThrough, chainHeight) =>
+              progress.add((scannedThrough, chainHeight)),
         ),
         blockTimes: blockTimes,
       );
@@ -701,12 +704,17 @@ void main() {
     // Heights 11 to 29 are scanned: the save after every tenth range has
     // happened once, and an interrupted sync resumes from it.
     final checkpoint = (await store().load())!;
+    // It reports each range it has scanned, against the tip of the chain.
+    expect(progress.first, (11, 35));
+    expect(progress.last, (29, 35));
     expect(checkpoint.syncState.cursor.nextHeight, 21);
     expect(checkpoint.syncState.ironwood.notes.single.height, 15);
     expect(checkpoint.blockTimes, {15: 1700000015});
 
     release.complete();
     final snapshot = await refreshing;
+    expect(progress.last, (35, 35));
+    expect(progress, hasLength(25));
     expect(snapshot.chainHeight, 35);
     expect(snapshot.blockTimes, {15: 1700000015});
 
