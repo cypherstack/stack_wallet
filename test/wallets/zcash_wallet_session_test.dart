@@ -9,6 +9,8 @@ import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import 'package:stackwallet/models/node_model.dart';
+import 'package:stackwallet/services/event_bus/events/global/refresh_percent_changed_event.dart';
+import 'package:stackwallet/services/event_bus/global_event_bus.dart';
 import 'package:stackwallet/services/node_service.dart';
 import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
@@ -1329,6 +1331,41 @@ void main() {
     await wallet.refresh();
     expect(client.treeStateCalls, 0);
     expect(wallet.info.cachedChainHeight, 42);
+    await wallet.exit();
+  });
+
+  test('the share a long scan reached is kept through the steps of the '
+      'refresh after it, and a new refresh starts from nothing', () async {
+    final client = SyncWalletSessionClient(chainName: 'main', tipHeight: 42);
+    final wallet = await syncWallet('zcash-refresh-share', (_) => client);
+    await wallet.init(isRestore: true);
+    final shares = <double>[];
+    final listening = GlobalEventBus.instance
+        .on<RefreshPercentChangedEvent>()
+        .where((event) => event.walletId == wallet.walletId)
+        .listen((event) => shares.add(event.percent));
+    addTearDown(listening.cancel);
+
+    // A scan from the birthday, block 43, has read through block 90 of 100.
+    wallet.reportScanProgress(90, 100);
+    await pumpEventQueue();
+    final scanned = ZcashWallet.scanFraction(
+      birthday: 43,
+      scannedThrough: 90,
+      chainHeight: 100,
+    )!;
+    expect(scanned, greaterThan(0.7));
+    expect(shares, [scanned]);
+    expect(wallet.highestRefreshPercent, scanned);
+
+    // The refresh after it reports its fixed figures, from 0, below what
+    // the scan reached, and the views keep the higher one.
+    shares.clear();
+    await wallet.refresh();
+    await pumpEventQueue();
+    expect(shares.first, 0);
+    expect(shares.last, 1);
+    expect(wallet.highestRefreshPercent, 0);
     await wallet.exit();
   });
 
