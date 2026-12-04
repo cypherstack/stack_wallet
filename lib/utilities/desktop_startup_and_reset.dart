@@ -32,6 +32,7 @@ abstract final class DesktopStartupAndReset {
     'epiccash',
     'mimblewimblecoin',
     'xelis',
+    'zcash',
     'drift',
     'sqlite',
     'mwebd',

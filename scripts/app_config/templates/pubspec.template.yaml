@@ -64,6 +64,16 @@ dependencies:
 #      ref: d4852f3ebaaef20d71a8954098634af8e25c3b50
 # %%END_ENABLE_MWC%%
 
+# zcash_flutter re-exports the Zcash wallet API and builds the zcash-ffi Rust
+# library in its hook. Every app depends on it because lib/ uses that API
+# directly; the ZCASH flag decides whether the library is built and bundled
+# (hooks.user_defines below).
+  zcash_flutter:
+    git:
+      url: https://github.com/ManyMath/zcash.git
+      path: packages/zcash_flutter
+      ref: 061e1b73ffa7d8b8368fd7e1a53784d5a5b174a9
+
 # %%ENABLE_TOR%%
 #  tor_ffi_plugin:
 #    git:
@@ -175,6 +185,7 @@ dependencies:
   event_bus: ^2.0.0
   uuid: ^4.5.2
   crypto: ^3.0.2
+  cryptography: ^2.9.0
   image: ^4.3.0
   wakelock_plus: ^1.2.8
   intl: ^0.19.0
@@ -311,6 +322,15 @@ flutter_native_splash:
     color_dark: "2A2D34"
 
 dependency_overrides:
+  # zcash_flutter depends on the hosted zcash package. Take both packages from
+  # the same commit, whose lightwalletd stubs are generated for the protobuf 4
+  # and grpc 4 that the MWEB and CashFusion packages resolve.
+  zcash:
+    git:
+      url: https://github.com/ManyMath/zcash.git
+      path: packages/zcash
+      ref: 061e1b73ffa7d8b8368fd7e1a53784d5a5b174a9
+
   # required for: native_toolchain_rust >=1.0.3 depends on toml ^0.18.0
   # stellar sdk package needs to get 0.18.0 to remove this override
   toml: ^0.18.0
@@ -384,6 +404,10 @@ hooks:
     flutter_libmwc:
       build: PLACEHOLDER_DNIX_BUILD_MODE
       wsl_distribution: PLACEHOLDER_DNIX_WSL_DISTRIBUTION
+    # Not a dnix package. process_pubspec_deps.dart sets this to true only for
+    # apps configured with ZCASH; the others neither build nor bundle zcash-ffi.
+    zcash_flutter:
+      enabled: PLACEHOLDER_IF_ZCASH
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

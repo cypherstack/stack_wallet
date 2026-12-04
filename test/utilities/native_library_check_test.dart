@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
+import 'package:stackwallet/app_config.dart';
 import 'package:stackwallet/utilities/logger.dart';
 import 'package:stackwallet/utilities/native_library_check.dart';
+import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 
 const _exe = r"C:\Program Files\Stack Wallet\stack_wallet.exe";
 const _dll = "monero_libwallet2_api_c.dll";
@@ -138,6 +140,24 @@ void main() {
       ]);
       expect(failures.first.result.problem, NativeLibraryProblem.missing);
       expect(failures.first.result.path, _path);
+    });
+
+    test("a missing Zcash library is reported only in an app with Zcash", () {
+      addTearDown(() => AppConfig.coinsOverride = null);
+      final others = AppConfig.coins.where((coin) => coin is! Zcash).toList();
+
+      // Stack Duo and Campfire do not build or bundle it.
+      AppConfig.coinsOverride = others;
+      expect(_startup({"zcash_ffi.dll"}), isEmpty);
+
+      AppConfig.coinsOverride = [...others, Zcash(CryptoCurrencyNetwork.main)];
+      final failures = _startup({"zcash_ffi.dll"});
+      expect(failures.map((f) => f.displayName), ["Zcash wallets"]);
+      expect(failures.single.result.problem, NativeLibraryProblem.missing);
+      expect(
+        failures.single.result.path,
+        r"C:\Program Files\Stack Wallet\zcash_ffi.dll",
+      );
     });
 
     test("failures are handed over once", () {
