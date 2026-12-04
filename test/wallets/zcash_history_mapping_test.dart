@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/transaction_v2.dart';
+import 'package:stackwallet/wallets/wallet/impl/zcash_wallet.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_state_controller.dart';
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
@@ -429,5 +430,24 @@ void main() {
       expect(other.total.raw, BigInt.from(8980000));
       expect(other.pendingSpendable.raw, BigInt.from(8980000));
     });
+  });
+
+  test('the share of a scan that is done counts from the birthday', () {
+    double? fraction(int scannedThrough, {int birthday = 1001}) =>
+        ZcashWallet.scanFraction(
+          birthday: birthday,
+          scannedThrough: scannedThrough,
+          chainHeight: 2000,
+        );
+
+    expect(fraction(1000), 0);
+    expect(fraction(1250), 0.25);
+    expect(fraction(1999), closeTo(0.999, 1e-9));
+    // The refresh reports the tip itself.
+    expect(fraction(2000), isNull);
+    // A state scanned from below a birthday that was raised since.
+    expect(fraction(900), 0);
+    // A birthday above the tip: nothing to scan.
+    expect(fraction(1999, birthday: 2001), isNull);
   });
 }
