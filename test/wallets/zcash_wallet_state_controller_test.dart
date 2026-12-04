@@ -802,6 +802,7 @@ void main() {
     Future<ZcashWalletStateController> open(
       _MutableSyncSession sync, {
       required int Function() transparentTip,
+      List<({int start, int end})>? historyRanges,
     }) async {
       final directory = await Directory.systemTemp.createTemp(
         'zcash_controller_tip_round_',
@@ -818,6 +819,10 @@ void main() {
       final viewingKeys = zcash.deriveNativeViewingKeys(
         seedHex: seed.seedHex,
         network: zcash.ZcashNetwork.mainnet,
+      );
+      final discovery = ZcashTransparentReceiverDiscovery(
+        network: zcash.ZcashNetwork.mainnet,
+        viewingKeys: viewingKeys,
       );
       return ZcashWalletStateController.open(
         store: ZcashEncryptedWalletStateStore(
@@ -836,6 +841,20 @@ void main() {
         openSync: (_, _) => sync,
         accountMetadata: account,
         viewingKeys: viewingKeys,
+        additionalTransparentReceivers: historyRanges == null
+            ? const []
+            : discovery.initialReceivers().where(
+                (receiver) =>
+                    receiver.address !=
+                    viewingKeys.transparent.defaultExternalAddress,
+              ),
+        transparentDiscovery: historyRanges == null ? null : discovery,
+        transparentActivity: historyRanges == null
+            ? null
+            : (addresses, start, end) async {
+                historyRanges.add((start: start, end: end));
+                return ZcashTransparentActivityResult.empty;
+              },
         refreshTransparent: (state) async {
           final tip = transparentTip();
           return zcash.ZcashTransparentRefresh(
@@ -883,6 +902,151 @@ void main() {
 
       await expectLater(controller.refresh(), throwsStateError);
       expect(transparentPasses, ZcashWalletStateController.maximumTipRounds);
+    });
+
+    test('has its transparent history read, and not the whole history '
+        'again', () async {
+      final sync = _MutableSyncSession(150);
+      final ranges = <({int start, int end})>[];
+      final controller = await open(
+        sync,
+        transparentTip: () => sync.chainHeight = 151,
+        historyRanges: ranges,
+      );
+
+      final snapshot = await controller.refresh();
+
+      expect(snapshot.chainHeight, 151);
+      // The second round reads on from what the first one read.
+      expect(ranges, [(start: 100, end: 150), (start: 151, end: 151)]);
+    });
+  });
+
+  group('a node that is behind this wallet', () {
+    Future<ZcashWalletStateController> open(
+      _MutableSyncSession sync, {
+      required int Function() transparentTip,
+    }) async {
+      final directory = await Directory.systemTemp.createTemp(
+        'zcash_controller_node_behind_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final seed = zcash.nativeMnemonicToSeed(
+        'abandon abandon abandon abandon abandon abandon abandon abandon '
+        'abandon abandon abandon about',
+      );
+      final account = zcash.deriveNativeAccountMetadata(
+        seedHex: seed.seedHex,
+        network: zcash.ZcashNetwork.mainnet,
+      );
+      return ZcashWalletStateController.open(
+        store: ZcashEncryptedWalletStateStore(
+          path: '${directory.path}/wallet.state',
+          walletId: 'wallet-behind',
+          network: 'main',
+          accountFingerprint: account.fingerprint,
+          secureStorage: FakeSecureStorage(),
+        ),
+        accountFingerprint: account.fingerprint,
+        network: 'main',
+        birthdayHeight: 100,
+        loadBirthdayTreeState: (_) async =>
+            zcash.TreeState(hash: '00' * 32, height: 99, time: 1),
+        scanExecutor: _UnusedScanExecutor(),
+        openSync: (_, _) => sync,
+        accountMetadata: account,
+        viewingKeys: zcash.deriveNativeViewingKeys(
+          seedHex: seed.seedHex,
+          network: zcash.ZcashNetwork.mainnet,
+        ),
+        refreshTransparent: (state) async {
+          final tip = transparentTip();
+          return zcash.ZcashTransparentRefresh(
+            network: state.network,
+            accountFingerprint: state.accountFingerprint,
+            queriedAddresses: state.addresses,
+            chainHeight: tip,
+            chainTipHash: '22' * 32,
+            canonicalBlockHashes: {tip: '22' * 32},
+            unspentOutputs: const [],
+            observedSpends: const [],
+          );
+        },
+      );
+    }
+
+    test('by a block has nothing new, and the refresh ends well', () async {
+      // The wallet is at its birthday, block 99, and the node answers 98.
+      final sync = _MutableSyncSession(98);
+      var transparentPasses = 0;
+      final controller = await open(
+        sync,
+        transparentTip: () {
+          transparentPasses++;
+          return 98;
+        },
+      );
+
+      final snapshot = await controller.refresh();
+
+      expect(snapshot.chainHeight, 99);
+      // Nothing is asked of it about transparent funds either.
+      expect(transparentPasses, 0);
+    });
+
+    test('in its transparent answer only leaves the transparent state for '
+        'the next refresh', () async {
+      final sync = _MutableSyncSession(150);
+      var transparentTip = 149;
+      var transparentPasses = 0;
+      final controller = await open(
+        sync,
+        transparentTip: () {
+          transparentPasses++;
+          return transparentTip;
+        },
+      );
+
+      // It is asked again, in case another node answers, and then left.
+      expect((await controller.refresh()).chainHeight, 150);
+      expect(transparentPasses, ZcashWalletStateController.maximumTipRounds);
+
+      transparentTip = 150;
+      expect((await controller.refresh()).chainHeight, 150);
+      expect(
+        transparentPasses,
+        ZcashWalletStateController.maximumTipRounds + 1,
+      );
+    });
+
+    test('by many blocks fails the refresh and says so', () async {
+      await expectLater(
+        (await open(
+          _MutableSyncSession(90),
+          transparentTip: () => 90,
+        )).refresh(),
+        throwsA(
+          isA<ZcashNodeBehindException>()
+              .having((error) => error.nodeHeight, 'nodeHeight', 90)
+              .having((error) => error.walletHeight, 'walletHeight', 99)
+              .having(
+                (error) => '$error',
+                'what the user is told',
+                contains('use another node'),
+              ),
+        ),
+      );
+      await expectLater(
+        (await open(
+          _MutableSyncSession(150),
+          transparentTip: () => 100,
+        )).refresh(),
+        throwsA(
+          isA<ZcashNodeBehindException>()
+              .having((error) => error.nodeHeight, 'nodeHeight', 100)
+              .having((error) => error.walletHeight, 'walletHeight', 150),
+        ),
+      );
     });
   });
 

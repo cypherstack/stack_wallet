@@ -143,6 +143,23 @@ class ZcashRecoveryLimitException implements Exception {
       '$attempts attempts in one refresh: $cause';
 }
 
+/// The node answers for a chain that ends well below what this wallet has
+/// scanned: it is still syncing, or it is stuck.
+class ZcashNodeBehindException implements Exception {
+  const ZcashNodeBehindException({
+    required this.nodeHeight,
+    required this.walletHeight,
+  });
+
+  final int nodeHeight;
+  final int walletHeight;
+
+  @override
+  String toString() =>
+      'The node is at block $nodeHeight, and this wallet has synced to block '
+      '$walletHeight. Try again later, or use another node.';
+}
+
 class ZcashRecoveryCancelledException implements Exception {
   const ZcashRecoveryCancelledException();
 
@@ -510,6 +527,12 @@ class ZcashWalletStateController {
   /// between its shielded and its transparent pass.
   static const maximumTipRounds = 4;
 
+  /// How far below this wallet's position a node may answer and the refresh
+  /// still ends well. A server in front of several nodes answers from one
+  /// that is a block behind now and then: there is nothing new to read, and
+  /// the next refresh reads on.
+  static const maximumNodeLag = 3;
+
   ZcashWalletStateController._(
     this._store,
     this._state,
@@ -713,8 +736,13 @@ class ZcashWalletStateController {
     var ranges = 0;
     // The shielded and the transparent pass each ask the node for its tip.
     // A block that arrives between them sends the sync round again.
+    // What the transparent pass of an earlier round found, for the round
+    // that follows a new block: it reads on from there.
+    _ZcashTransparentHistoryDiscovery? found;
+    var foundAfterCycles = 0;
     tipLoop:
     for (var round = 1; ; round++) {
+      var nodeBehind = false;
       syncLoop:
       while (true) {
         final zcash.ZcashSyncOutcome outcome;
@@ -744,13 +772,16 @@ class ZcashWalletStateController {
         switch (outcome) {
           case zcash.ZcashSyncCaughtUp(:final chainHeight):
             final scannedThrough = _state.cursor.nextHeight - 1;
-            if (chainHeight < scannedThrough) {
-              throw StateError(
-                'lightwalletd tip $chainHeight is behind persisted scan '
-                'position $scannedThrough',
+            if (scannedThrough - chainHeight > maximumNodeLag) {
+              throw ZcashNodeBehindException(
+                nodeHeight: chainHeight,
+                walletHeight: scannedThrough,
               );
             }
-            caughtUpHeight = chainHeight;
+            // A node a little behind has nothing new: the wallet stays
+            // where it is.
+            nodeBehind = chainHeight < scannedThrough;
+            caughtUpHeight = nodeBehind ? scannedThrough : chainHeight;
             break syncLoop;
           case zcash.ZcashSyncReorged(:final recovery):
             if (recoveryCycles >= maximumRecoveryCyclesPerRefresh) {
@@ -814,16 +845,21 @@ class ZcashWalletStateController {
         }
       }
       final refreshTransparent = _refreshTransparent;
-      if (_state.transparent.addresses.isNotEmpty) {
+      if (_state.transparent.addresses.isNotEmpty && !nodeBehind) {
         if (refreshTransparent == null) {
           throw StateError(
             'transparent receivers require lightwalletd transparent refresh',
           );
         }
+        // A reorganisation since then rewound what an earlier round found.
+        if (foundAfterCycles != recoveryCycles) found = null;
         final transparentHistory = await _discoverTransparentReceivers(
           caughtUpHeight,
           cancellation,
+          found,
         );
+        found = transparentHistory;
+        foundAfterCycles = recoveryCycles;
         cancellation?.throwIfCancelled();
         var refresh = await refreshTransparent(_state.transparent);
         cancellation?.throwIfCancelled();
@@ -833,14 +869,24 @@ class ZcashWalletStateController {
           transactions: transparentHistory.transactions,
         );
         if (refresh.chainHeight != caughtUpHeight) {
-          if (refresh.chainHeight > caughtUpHeight &&
-              round < maximumTipRounds) {
-            continue tipLoop;
+          // A block arrived since the shielded pass, or this answer came
+          // from a node that is behind: the round runs again.
+          if (round < maximumTipRounds) continue tipLoop;
+          if (refresh.chainHeight > caughtUpHeight) {
+            throw StateError(
+              'shielded sync reached $caughtUpHeight while transparent '
+              'refresh reached ${refresh.chainHeight}',
+            );
           }
-          throw StateError(
-            'shielded sync reached $caughtUpHeight while transparent refresh '
-            'reached ${refresh.chainHeight}',
-          );
+          if (caughtUpHeight - refresh.chainHeight > maximumNodeLag) {
+            throw ZcashNodeBehindException(
+              nodeHeight: refresh.chainHeight,
+              walletHeight: caughtUpHeight,
+            );
+          }
+          // The transparent state stays where it was, and the next refresh
+          // reads on from there.
+          break tipLoop;
         }
         _state.transparent.applyRefresh(refresh);
         // The queried ranges become durable only after their transactions and
@@ -904,10 +950,20 @@ class ZcashWalletStateController {
     _blockTimes.clear();
   }
 
+  /// The transparent transactions since the stored frontiers, or since
+  /// [found], which an earlier round of the same refresh read: a round that
+  /// follows a new block then reads that block only, and not the whole
+  /// history again.
   Future<_ZcashTransparentHistoryDiscovery> _discoverTransparentReceivers(
     int chainHeight,
-    ZcashRecoveryCancellationToken? cancellation,
-  ) async {
+    ZcashRecoveryCancellationToken? cancellation, [
+    _ZcashTransparentHistoryDiscovery? found,
+  ]) async {
+    // What was read up to a height above this one is of no use here.
+    if (found != null &&
+        found.frontiers.values.any((height) => height > chainHeight)) {
+      found = null;
+    }
     final discover = _transparentDiscovery;
     final activity = _transparentActivity;
     final account = _accountMetadata;
@@ -924,7 +980,9 @@ class ZcashWalletStateController {
 
     // Keep progress speculative until the enclosing refresh authenticates and
     // applies every result, then persist it atomically with the wallet state.
-    final nextFrontiers = Map<String, int>.of(_transparentHistoryFrontiers);
+    final nextFrontiers = Map<String, int>.of(
+      found?.frontiers ?? _transparentHistoryFrontiers,
+    );
 
     final knownByAddress = {
       for (final receiver in _state.transparent.receivers)
@@ -966,6 +1024,7 @@ class ZcashWalletStateController {
       }
     }
 
+    if (found != null) recordTransactions(found.transactions);
     recordTransactions(initialActivity.transactions);
 
     while (true) {

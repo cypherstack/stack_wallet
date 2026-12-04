@@ -87,6 +87,38 @@ void main() {
     },
   );
 
+  test('loads the blocks of a long history several at a time', () async {
+    // Forty transactions, each in a block of its own.
+    String id(int n) => n.toRadixString(16).padLeft(2, '0') * 32;
+    var loading = 0;
+    var most = 0;
+    final authenticated = await authenticateZcashTransparentTransactions(
+      candidates: [
+        for (var n = 0; n < 40; n++)
+          candidate(
+            summaryTxid: id(n + 1),
+            computedTxid: id(n + 1),
+            height: 100 + n,
+          ),
+      ],
+      startHeight: 100,
+      chainHeight: 200,
+      concurrentBlockLoads: 16,
+      loadBlock: (height) async {
+        most = ++loading > most ? loading : most;
+        await Future<void>.delayed(Duration.zero);
+        loading--;
+        return _block(height: height, displayedTxid: id(height - 99));
+      },
+    );
+
+    expect(authenticated, hasLength(40));
+    expect(most, 16);
+    expect(authenticated.map((transaction) => transaction.height).toSet(), {
+      for (var n = 0; n < 40; n++) 100 + n,
+    });
+  });
+
   test('rejects a decoded txid mismatch before loading a block', () async {
     var loaded = false;
     await expectLater(
