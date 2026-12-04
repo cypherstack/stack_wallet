@@ -72,7 +72,7 @@ dependencies:
     git:
       url: https://github.com/ManyMath/zcash.git
       path: packages/zcash_flutter
-      ref: 35372d4cab62aad033116d0d62a63d359416616d
+      ref: 1726f6bf19f2a29b6f4808643b00e5a01cb45ec0
 
 # %%ENABLE_TOR%%
 #  tor_ffi_plugin:
@@ -329,7 +329,7 @@ dependency_overrides:
     git:
       url: https://github.com/ManyMath/zcash.git
       path: packages/zcash
-      ref: 35372d4cab62aad033116d0d62a63d359416616d
+      ref: 1726f6bf19f2a29b6f4808643b00e5a01cb45ec0
 
   # required for: native_toolchain_rust >=1.0.3 depends on toml ^0.18.0
   # stellar sdk package needs to get 0.18.0 to remove this override
