@@ -50,6 +50,7 @@ class PriceAPI {
     Nano: "nano",
     Banano: "banano",
     Xelis: "xelis",
+    Zcash: "zcash",
     Salvium: "salvium",
   };
 
