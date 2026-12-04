@@ -5,10 +5,14 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_community/isar.dart';
 import 'package:stackwallet/db/isar/main_db.dart';
+import 'package:stackwallet/exceptions/wallet/node_tor_mismatch_config_exception.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import 'package:stackwallet/models/node_model.dart';
+import 'package:stackwallet/services/event_bus/events/global/tor_connection_status_changed_event.dart';
+import 'package:stackwallet/services/event_bus/events/global/tor_status_changed_event.dart';
+import 'package:stackwallet/services/event_bus/global_event_bus.dart';
 import 'package:stackwallet/services/node_service.dart';
 import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
@@ -271,6 +275,137 @@ void main() {
     addTearDown(() async {
       if (MainDB.instance.isar.isOpen) await MainDB.instance.isar.close();
     });
+  });
+
+  test('the way to a node follows Tor, its kill switch and the node', () {
+    final tor = (host: InternetAddress.loopbackIPv4, port: 9050);
+    NodeModel node({required bool torEnabled, required bool clearnetEnabled}) =>
+        NodeModel(
+          host: 'lightwalletd.example',
+          port: 443,
+          name: 'fixture',
+          id: 'fixture',
+          useSSL: true,
+          enabled: true,
+          coinName: 'zcash',
+          isFailover: false,
+          isDown: false,
+          torEnabled: torEnabled,
+          clearnetEnabled: clearnetEnabled,
+          isPrimary: true,
+        );
+    final both = node(torEnabled: true, clearnetEnabled: true);
+    final torOnly = node(torEnabled: true, clearnetEnabled: false);
+    final clearOnly = node(torEnabled: false, clearnetEnabled: true);
+    ZcashProxy? route(
+      NodeModel node, {
+      required bool useTor,
+      bool killSwitch = false,
+      TorConnectionStatus status = TorConnectionStatus.connected,
+    }) => ZcashWallet.torRoute(
+      node: node,
+      useTor: useTor,
+      killSwitch: killSwitch,
+      status: status,
+      proxy: () => tor,
+    );
+    final mismatch = throwsA(isA<NodeTorMismatchConfigException>());
+
+    // Tor in use and connected: through Tor, or not at all.
+    expect(route(both, useTor: true), tor);
+    expect(route(torOnly, useTor: true), tor);
+    expect(() => route(clearOnly, useTor: true), mismatch);
+
+    // Tor not in use: directly, or not at all.
+    expect(route(both, useTor: false), isNull);
+    expect(route(clearOnly, useTor: false), isNull);
+    expect(() => route(torOnly, useTor: false), mismatch);
+
+    // Tor in use and not connected: nothing with the kill switch, and
+    // directly without it, as for the Electrum coins.
+    for (final status in [
+      TorConnectionStatus.connecting,
+      TorConnectionStatus.disconnected,
+    ]) {
+      expect(
+        () => route(both, useTor: true, killSwitch: true, status: status),
+        throwsStateError,
+      );
+      expect(route(both, useTor: true, status: status), isNull);
+      expect(() => route(torOnly, useTor: true, status: status), mismatch);
+    }
+  });
+
+  test('a change of the way to the node closes the connection at once and '
+      'the wallet connects the new way', () async {
+    final node = walletNode(host: 'https://route.example', id: 'route');
+    final tor = (host: InternetAddress.loopbackIPv4, port: 9050);
+    final endpoints = <ZcashEndpoint>[];
+    final clients = <SyncWalletSessionClient>[];
+    final wallet = await Wallet.create(
+      walletInfo: WalletInfo(
+        walletId: 'zcash-route-change',
+        name: 'Zcash route fixture',
+        mainAddressType: AddressType.zcashUnified,
+        coinName: 'zcash',
+      ),
+      mainDB: MainDB.instance,
+      secureStorageInterface: MemorySecrets(),
+      nodeService: MutableZcashNodes(node),
+      prefs: SessionPrefs(),
+      mnemonic:
+          'abandon abandon abandon abandon abandon abandon abandon abandon '
+          'abandon abandon abandon about',
+      mnemonicPassphrase: '',
+    ) as ZcashWallet;
+    wallet.configureAccountSessionFactory(
+      (network) => ZcashAccountSession(
+        network: network,
+        clientFactory: (endpoint) {
+          endpoints.add(endpoint);
+          clients.add(
+            SyncWalletSessionClient(chainName: 'main', tipHeight: 42),
+          );
+          return clients.last;
+        },
+      ),
+    );
+    ZcashProxy? route;
+    wallet.configureRoute((_) => route);
+    await wallet.init(isRestore: false);
+    expect(endpoints.single.proxy, isNull);
+
+    Future<void> settled() async {
+      for (var turn = 0; turn < 200 && endpoints.length < 2; turn++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }
+
+    // Tor connects, with the way unchanged: nothing happens.
+    GlobalEventBus.instance.fire(
+      TorConnectionStatusChangedEvent(TorConnectionStatus.connected, ''),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(clients.single.closeCalls, 0);
+
+    // The user switches Tor on.
+    route = tor;
+    GlobalEventBus.instance.fire(
+      TorPreferenceChangedEvent(status: TorStatus.enabled, message: ''),
+    );
+    await settled();
+    expect(clients.first.closeCalls, 1);
+    expect(endpoints, hasLength(2));
+    expect(endpoints.last.proxy, tor);
+
+    // A closed wallet no longer follows Tor.
+    await wallet.exit();
+    route = null;
+    GlobalEventBus.instance.fire(
+      TorPreferenceChangedEvent(status: TorStatus.disabled, message: ''),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(endpoints, hasLength(2));
   });
 
   test(

@@ -8,14 +8,21 @@ import 'package:meta/meta.dart';
 import 'package:mutex/mutex.dart';
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
+import '../../../app_config.dart';
+import '../../../exceptions/wallet/node_tor_mismatch_config_exception.dart';
 import '../../../models/isar/models/blockchain_data/address.dart';
 import '../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
+import '../../../models/node_model.dart';
 import '../../../models/paymint/fee_object_model.dart';
 import '../../../services/event_bus/events/global/refresh_percent_changed_event.dart';
+import '../../../services/event_bus/events/global/tor_connection_status_changed_event.dart';
+import '../../../services/event_bus/events/global/tor_status_changed_event.dart';
 import '../../../services/event_bus/global_event_bus.dart';
+import '../../../services/tor_service.dart';
 import '../../../utilities/amount/amount.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/stack_file_system.dart';
+import '../../../utilities/tor_plain_net_option_enum.dart';
 import '../../crypto_currency/crypto_currency.dart';
 import '../../models/tx_data.dart';
 import '../intermediate/bip39_wallet.dart';
@@ -68,6 +75,12 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   ZcashAccountSessionFactory _accountSessionFactory = (network) =>
       ZcashAccountSession(network: network);
   ZcashAccountSession? _accountSession;
+
+  /// The proxy [_accountSession] connects through. Null for a direct
+  /// connection.
+  ZcashProxy? _route;
+  ZcashProxy? Function(NodeModel node)? _routeOverride;
+  final _torSubscriptions = <StreamSubscription<dynamic>>[];
   ZcashWalletStateController? _stateController;
   Future<ZcashWalletStateController>? _openingStateController;
   ZcashEncryptedWalletStateStore? _stateStore;
@@ -121,6 +134,106 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       throw StateError('The Zcash account session is already initialized');
     }
     _accountSessionFactory = factory;
+  }
+
+  /// Replaces the choice between Tor and a direct connection, which is
+  /// otherwise made from the app's Tor setting. See [torRoute].
+  @visibleForTesting
+  void configureRoute(ZcashProxy? Function(NodeModel node) route) {
+    _routeOverride = route;
+  }
+
+  /// The proxy a connection to [node] goes through: Tor's while Tor is in
+  /// use and connected, none otherwise. As for the Electrum coins, while Tor
+  /// is in use and not connected the connection is direct unless the kill
+  /// switch is set, and then there is none. Throws when the node's settings
+  /// do not allow the way that is left.
+  @visibleForTesting
+  static ZcashProxy? torRoute({
+    required NodeModel node,
+    required bool useTor,
+    required bool killSwitch,
+    required TorConnectionStatus status,
+    required ZcashProxy Function() proxy,
+  }) {
+    final allowed = TorPlainNetworkOption.fromNodeData(
+      node.torEnabled,
+      node.clearnetEnabled,
+    );
+    if (useTor && status == TorConnectionStatus.connected) {
+      if (!allowed.allowsTor()) {
+        throw NodeTorMismatchConfigException(
+          message: 'TOR enabled but node set to clearnet only',
+        );
+      }
+      return proxy();
+    }
+    if (useTor && killSwitch) {
+      throw StateError('Tor is not connected');
+    }
+    if (!allowed.allowsClear()) {
+      throw NodeTorMismatchConfigException(
+        message: useTor
+            ? 'TOR is not connected and node set to TOR only'
+            : 'TOR off but node set to TOR only',
+      );
+    }
+    return null;
+  }
+
+  ZcashProxy? _routeTo(NodeModel node) {
+    if (_routeOverride case final route?) return route(node);
+    final tor = TorService.sharedInstance;
+    return torRoute(
+      node: node,
+      useTor: AppConfig.hasFeature(AppFeature.tor) && prefs.useTor,
+      killSwitch: prefs.torKillSwitch,
+      status: tor.status,
+      proxy: tor.getProxyInfo,
+    );
+  }
+
+  /// Follows the app's Tor setting and Tor's connection from here to the
+  /// wallet's exit.
+  void _followTor() {
+    if (_torSubscriptions.isNotEmpty) return;
+    final bus = GlobalEventBus.instance;
+    _torSubscriptions.addAll([
+      bus.on<TorPreferenceChangedEvent>().listen((_) => _routeChanged()),
+      bus.on<TorConnectionStatusChangedEvent>().listen((event) {
+        if (event.newStatus != TorConnectionStatus.connecting) _routeChanged();
+      }),
+    ]);
+  }
+
+  /// Tor was switched on or off, or it connected or lost its connection.
+  /// When the node is to be reached another way now, the connection is
+  /// closed at once, so that no further request goes the old way, and the
+  /// refresh this starts connects the new way.
+  void _routeChanged() {
+    if (_exited || _accountSession == null) return;
+    try {
+      if (_routeTo(getCurrentNode()) == _route) return;
+    } catch (_) {
+      // No way is allowed now: the refresh reports why.
+    }
+    unawaited(() async {
+      try {
+        // This also stops a scan that is under way.
+        await _closeAccountSession();
+        await _releaseOrphanedPrepared();
+        // The refresh that scan was part of ends first: one that is asked
+        // for while another runs does nothing.
+        await refreshMutex.protect(() async {});
+        if (!_exited) await refresh();
+      } catch (e, s) {
+        Logging.instance.w(
+          '$runtimeType could not reconnect after a change of Tor',
+          error: e,
+          stackTrace: s,
+        );
+      }
+    }());
   }
 
   void configureSendService(ZcashWalletSendService service) {
@@ -177,6 +290,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     }
     // Opening a wallet that was closed with [exit] makes it usable again.
     _exited = false;
+    _followTor();
     if (info.restoreHeight < 1 && isRestore == true) {
       throw StateError(
         'Restoring Zcash requires an explicit positive block height; '
@@ -730,7 +844,9 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     final session = _accountSession ??= _accountSessionFactory(
       cryptoCurrency.nativeNetwork,
     );
-    final readiness = await session.replaceNode(node);
+    final route = _routeTo(node);
+    final readiness = await session.replaceNode(node, proxy: route);
+    _route = route;
     _dropStateController();
     return readiness;
   }
@@ -1029,6 +1145,10 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     // From here no sync opens a connection or writes wallet state, until
     // [init] opens the wallet again.
     _exited = true;
+    for (final subscription in _torSubscriptions) {
+      unawaited(subscription.cancel());
+    }
+    _torSubscriptions.clear();
     try {
       // A scan stops at its next step, without waiting for the send lock.
       _scanCancellation?.cancel();

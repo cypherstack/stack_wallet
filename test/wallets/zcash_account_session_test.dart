@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -307,6 +308,42 @@ void main() {
       ),
     );
     expect(client.closeCalls, 1);
+  });
+
+  test('connects through the proxy it is given, and waits longer for '
+      'it', () async {
+    final proxy = (host: InternetAddress.loopbackIPv4, port: 9050);
+    final endpoints = <ZcashEndpoint>[];
+    final answer = Completer<zcash.LightdInfo>();
+    final client = FakeLightwalletdClient(
+      chainName: 'main',
+      tipHeight: 42,
+      infoCompleter: answer,
+    );
+    final session = ZcashAccountSession(
+      network: zcash.ZcashNetwork.mainnet,
+      clientFactory: (endpoint) {
+        endpoints.add(endpoint);
+        return client;
+      },
+      requestTimeout: const Duration(milliseconds: 50),
+    );
+    // Later than a node reached directly may answer.
+    Timer(
+      const Duration(milliseconds: 120),
+      () => answer.complete(zcash.LightdInfo(chainName: 'main')),
+    );
+
+    await session.replaceNode(node(), proxy: proxy);
+
+    expect(endpoints.single.proxy, proxy);
+    expect(
+      endpoints.single,
+      isNot(ZcashEndpoint.fromNode(node(), zcash.ZcashNetwork.mainnet)),
+    );
+    await session.replaceNode(node());
+    expect(endpoints.last.proxy, isNull);
+    await session.close();
   });
 
   test('bounds getTipHeight and closes the timed-out candidate', () async {
