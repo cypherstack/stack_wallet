@@ -219,6 +219,38 @@ final class ZcashNativeIronwoodSpendMaterialProvider
   );
 }
 
+/// A send of everything that one transaction cannot make: the funds are in
+/// more notes than a transaction spends.
+class ZcashTooManyNotesException implements Exception {
+  const ZcashTooManyNotesException({
+    required this.notes,
+    required this.maximum,
+    required this.sendableZatoshis,
+  });
+
+  /// How many notes are free to spend.
+  final int notes;
+
+  /// How many of them one transaction spends.
+  final int maximum;
+
+  /// What a send of the [maximum] largest notes pays, after its fee.
+  final int sendableZatoshis;
+
+  @override
+  String toString() {
+    final whole = sendableZatoshis ~/ 100000000;
+    final fraction = (sendableZatoshis % 100000000)
+        .toString()
+        .padLeft(8, '0')
+        .replaceFirst(RegExp(r'0+$'), '');
+    final amount = fraction.isEmpty ? '$whole' : '$whole.$fraction';
+    return 'The funds of this wallet are in $notes notes, and one '
+        'transaction spends $maximum at most. Send $amount ZEC first, which '
+        'is what the $maximum largest hold after the fee, and then the rest.';
+  }
+}
+
 abstract interface class ZcashWalletSendService {
   Future<ZcashPreparedWalletSend> prepare(ZcashSendPreparationRequest request);
 
@@ -462,6 +494,7 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
           note,
     ]..sort((left, right) => right.value.compareTo(left.value));
     final free = candidates.fold(0, (total, note) => total + note.value);
+    final freeNotes = candidates.length;
     if (candidates.length > maxSpendNotes) {
       candidates.removeRange(maxSpendNotes, candidates.length);
     }
@@ -487,6 +520,16 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
           zcash.IronwoodSelectionRefusal.insufficientFunds,
           'the notes that are free to spend hold $held zatoshis, which does '
           'not cover the fee of $fee',
+        );
+      }
+      if (freeNotes > maxSpendNotes) {
+        // One transaction cannot send everything. Paying what the largest
+        // notes hold would be a payment of less than was asked for, with
+        // nothing that says why: the user is told what can be sent.
+        throw ZcashTooManyNotesException(
+          notes: freeNotes,
+          maximum: maxSpendNotes,
+          sendableZatoshis: held - fee,
         );
       }
       final payment = request.payments.single;

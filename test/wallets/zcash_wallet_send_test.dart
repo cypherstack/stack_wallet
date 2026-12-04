@@ -1018,11 +1018,17 @@ void main() {
         zcash.IronwoodPendingSendState pending,
       })
     >
-    sendAll(String recipient, List<int> notes, {int? asked}) async {
+    sendAll(
+      String recipient,
+      List<int> notes, {
+      int? asked,
+      int maxSpendNotes = 50,
+    }) async {
       final pending = zcash.IronwoodPendingSendState();
       final backend = FixtureIronwoodPaymentBackend(zip317: true);
       final prepared =
           await ZcashProductionWalletSendService(
+            maxSpendNotes: maxSpendNotes,
             spendMaterialProvider: FixtureSpendMaterialProvider(),
             ironwoodPaymentBackend: backend,
           ).prepare(
@@ -1116,6 +1122,37 @@ void main() {
         ),
       ),
     );
+
+    // Funds in more notes than one transaction spends cannot all be sent
+    // at once. It is refused with what can be, and not paid short.
+    const many = [50000, 40000, 30000, 20000, 10000];
+    await expectLater(
+      sendAll(address.ua, many, maxSpendNotes: 3),
+      throwsA(
+        isA<ZcashTooManyNotesException>()
+            .having((error) => error.notes, 'notes', 5)
+            .having((error) => error.maximum, 'maximum', 3)
+            .having((error) => error.sendableZatoshis, 'sendable', 105000)
+            .having(
+              (error) => '$error',
+              'what the user is told',
+              'The funds of this wallet are in 5 notes, and one transaction '
+                  'spends 3 at most. Send 0.00105 ZEC first, which is what '
+                  'the 3 largest hold after the fee, and then the rest.',
+            ),
+      ),
+    );
+    // That amount is a send of the three largest, with nothing left of them.
+    final first = await sendAll(
+      address.ua,
+      many,
+      asked: 105000,
+      maxSpendNotes: 3,
+    );
+    expect(first.prepared.amountZatoshis, 105000);
+    expect(first.prepared.feeZatoshis, 15000);
+    expect(first.prepared.changeZatoshis, 0);
+    expect(first.build.ironwoodSpends, hasLength(3));
   });
 
   test('a payment of the whole spendable balance is a send of '
