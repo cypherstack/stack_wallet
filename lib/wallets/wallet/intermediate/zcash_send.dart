@@ -189,8 +189,11 @@ final class ZcashNativeIronwoodSpendMaterialProvider
     this.chunkBlocks = zcash.defaultSpendMaterialChunkBlocks,
   });
 
-  /// How many blocks are downloaded and scanned at once. The sync keeps no
-  /// witnesses, so a send scans the blocks since its oldest note again.
+  /// How many blocks are downloaded and scanned at once, by a send whose
+  /// notes the wallet has kept no witnesses for: it scans the blocks since
+  /// its oldest note again. The wallet keeps them as it syncs, at the
+  /// anchor of a send prepared after a refresh, and such a send reads the
+  /// anchor block only.
   final int chunkBlocks;
 
   @override

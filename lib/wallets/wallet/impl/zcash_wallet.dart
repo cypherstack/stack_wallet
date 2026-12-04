@@ -548,7 +548,11 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
           ),
         );
       }
-      final snapshot = await (await _synchronizer()).refresh();
+      final controller = await _synchronizer();
+      final snapshot = await controller.refresh();
+      // A block since the last refresh moves the anchor of the send: its
+      // notes' witnesses are brought there, which reads the new blocks.
+      await controller.keepWitnesses();
       final session = _requireAccountSession();
       final syncClient = session.syncClient;
       final stateStore = _stateStore;
@@ -1353,10 +1357,21 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
 
   @override
   Future<void> updateBalance() async {
-    final snapshot = _refreshSnapshot ?? await _sync();
+    final refreshed = _refreshSnapshot;
+    final snapshot = refreshed ?? await _sync();
     // The balance is the last update of a refresh.
     _refreshSnapshot = null;
     await _storeBalance(snapshot);
+    if (refreshed != null) {
+      // With the history and the balance stored, the refresh brings the
+      // witnesses of the wallet's notes to the anchor of a send. The sync
+      // made them up to a few blocks below the tip; for notes it did not,
+      // this reads the blocks since the oldest of them again, and the
+      // wallet's funds are shown meanwhile.
+      await (await _synchronizer()).keepWitnesses(
+        cancellation: _scanCancellation,
+      );
+    }
   }
 
   Future<void> _storeBalance(ZcashWalletSnapshot snapshot) async =>
@@ -1519,6 +1534,13 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         checkCancellation: cancellation.throwIfCancelled,
         blockTimes: blockTimes,
         onProgress: _reportScanProgress,
+        onWitnessProgress: _reportWitnessProgress,
+        onWitnessFailure: (error, stackTrace) => Logging.instance.w(
+          "Zcash witnesses were not brought to the anchor of a send: a "
+          "send makes them",
+          error: error,
+          stackTrace: stackTrace,
+        ),
       ),
       blockTimes: blockTimes,
       accountMetadata: accountMetadata,
@@ -1582,6 +1604,25 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   @visibleForTesting
   void reportScanProgress(int scannedThrough, int chainHeight) =>
       _reportScanProgress(scannedThrough, chainHeight);
+
+  /// Tells the views how far a second reading of the wallet's blocks is,
+  /// which makes the witnesses of notes that the sync did not make them
+  /// for: those of a wallet synced by an older build. It is the last step
+  /// of a refresh, after the balance is stored, and its share of those
+  /// blocks is shown as the last tenth of the refresh, which the refresh
+  /// reports as nine tenths done before the balance. The few blocks a
+  /// refresh of a synced wallet reads again are not worth a figure.
+  void _reportWitnessProgress(int scannedBlocks, int totalBlocks) {
+    if (doNotFireRefreshEvents || totalBlocks < 1000) return;
+    final now = DateTime.now();
+    final last = _scanProgressReported;
+    if (last != null && now.difference(last) < const Duration(seconds: 1)) {
+      return;
+    }
+    _scanProgressReported = now;
+    if (scannedBlocks >= totalBlocks) return;
+    _fireRefreshPercent(0.9 + 0.1 * scannedBlocks / totalBlocks);
+  }
 
   /// The share of the blocks from [birthday] to [chainHeight] that are
   /// scanned. Null at the tip, which the refresh reports itself.
