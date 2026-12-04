@@ -33,6 +33,7 @@ abstract final class DesktopStartupAndReset {
     'mimblewimblecoin',
     'grin',
     'xelis',
+    'zcash',
     'drift',
     'sqlite',
     'mwebd',

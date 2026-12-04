@@ -85,6 +85,9 @@ class TestWallet extends XelisWallet {
 
 class SessionPrefs extends Fake implements Prefs {
   @override
+  bool wifiOnly = false;
+
+  @override
   SyncingType get syncType => SyncingType.allWalletsOnStartup;
 }
 
