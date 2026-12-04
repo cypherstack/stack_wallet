@@ -288,6 +288,19 @@ void main() {
     expect(move.type, TransactionType.sentToSelf);
     expect(received(move), BigInt.from(8980000));
     expect(move.getFee(fractionDigits: 8).raw, BigInt.from(1020000));
+
+    // A transfer from Orchard also returns change to Orchard. Its row shows
+    // what the record says was moved, mined as before it was mined.
+    final transfer = _mapper
+        .transactions(
+          _history(sendMinedAt: 131),
+          moveFees: {_sendTxid: 1020000},
+          moveAmounts: {_sendTxid: 5000000},
+        )
+        .first;
+    expect(transfer.type, TransactionType.sentToSelf);
+    expect(received(transfer), BigInt.from(5000000));
+    expect(transfer.getFee(fractionDigits: 8).raw, BigInt.from(1020000));
   });
 
   test('a recorded move is listed as not confirmed until a block holds '

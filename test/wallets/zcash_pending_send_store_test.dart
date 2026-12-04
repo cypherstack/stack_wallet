@@ -144,4 +144,71 @@ void main() {
     expect(moves.keys.toSet(), {'88' * 32, '99' * 32});
     expect(moves.values.map((move) => move.outpoints), everyElement(isEmpty));
   });
+
+  test('the scheduled transfer from Orchard is kept with the pending sends '
+      'and the transparent moves, and saving those keeps it', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'zcash_pending_store_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final secrets = MemorySecrets();
+    final path = '${directory.path}/wallet.pending';
+    ZcashEncryptedPendingSendStore store() => ZcashEncryptedPendingSendStore(
+      path: path,
+      walletId: 'wallet-id',
+      network: 'main',
+      accountFingerprint: 'account-a',
+      secureStorage: secrets,
+    );
+    final scheduled = ZcashOrchardTransferRecord(
+      noteNullifier: '61' * 32,
+      denominationZatoshis: 200000000,
+      feeZatoshis: 15000,
+      broadcastHeight: 3500000,
+      expiryHeight: 3594240,
+    );
+
+    // Nothing was saved yet.
+    expect(await store().loadOrchardTransfer(), isNull);
+    await store().saveOrchardTransfer(scheduled);
+    expect((await store().load()).records, isEmpty);
+    expect(await store().loadMoves(), isEmpty);
+    expect(await File(path).readAsString(), isNot(contains('61' * 32)));
+    var kept = (await store().loadOrchardTransfer())!;
+    expect(kept.noteNullifier, '61' * 32);
+    expect(kept.denominationZatoshis, 200000000);
+    expect(kept.feeZatoshis, 15000);
+    expect(kept.broadcastHeight, 3500000);
+    expect(kept.expiryHeight, 3594240);
+    expect(kept.wasSubmitted, isFalse);
+
+    // A submitted transfer keeps its transaction, to be sent again.
+    await store().saveOrchardTransfer(
+      scheduled.submittedAs(txid: 'AB' * 32, transactionHex: '0a0b'),
+    );
+    // A save of the pending sends, as a refresh makes, and an update of the
+    // transparent moves keep it.
+    await store().save(zcash.IronwoodPendingSendState());
+    await store().updateMoves(
+      (moves) => moves['77' * 32] = const ZcashMoveRecord(
+        feeZatoshis: 15000,
+        expiryHeight: 83,
+      ),
+    );
+    kept = (await store().loadOrchardTransfer())!;
+    expect(kept.wasSubmitted, isTrue);
+    expect(kept.txid, 'ab' * 32);
+    expect(kept.transactionHex, '0a0b');
+    expect(kept.broadcastHeight, 3500000);
+    expect(kept.notSubmitted.wasSubmitted, isFalse);
+    expect(kept.notSubmitted.denominationZatoshis, 200000000);
+
+    // Saving the transfer keeps the moves, and clearing it removes only it.
+    await store().saveOrchardTransfer(kept.notSubmitted);
+    expect((await store().loadMoves()).keys, ['77' * 32]);
+    expect((await store().loadOrchardTransfer())!.wasSubmitted, isFalse);
+    await store().saveOrchardTransfer(null);
+    expect(await store().loadOrchardTransfer(), isNull);
+    expect((await store().loadMoves()).keys, ['77' * 32]);
+  });
 }

@@ -30,8 +30,8 @@ import '../../widgets/rounded_white_container.dart';
 import '../../widgets/stack_dialog.dart';
 import '../send_view/confirm_transaction_view.dart';
 
-/// Moves what a Zcash wallet holds in the Sapling pool, and its transparent
-/// coins, to Ironwood, the pool a send spends from.
+/// Moves what a Zcash wallet holds in the Sapling and Orchard pools, and its
+/// transparent coins, to Ironwood, the pool a send spends from.
 class ZcashMigrationView extends ConsumerStatefulWidget {
   const ZcashMigrationView({super.key, required this.walletId});
 
@@ -44,18 +44,22 @@ class ZcashMigrationView extends ConsumerStatefulWidget {
 }
 
 class _ZcashMigrationViewState extends ConsumerState<ZcashMigrationView> {
-  late Future<Map<ZcashMovablePool, Amount>> _funds;
+  late Future<_Funds> _funds;
   bool _preparing = false;
 
   ZcashWallet get _wallet =>
       ref.read(pWallets).getWallet(widget.walletId) as ZcashWallet;
 
+  Future<_Funds> _load({bool scheduleOrchard = false}) async => (
+    movable: await _wallet.movableFunds(),
+    orchard: await _wallet.orchardMigration(schedule: scheduleOrchard),
+  );
   StreamSubscription<WalletSyncStatusChangedEvent>? _synced;
 
   @override
   void initState() {
     super.initState();
-    _funds = _wallet.movableFunds();
+    _funds = _load();
     // What can be moved changes as the wallet syncs.
     _synced = GlobalEventBus.instance.on<WalletSyncStatusChangedEvent>().listen(
       (event) {
@@ -76,7 +80,15 @@ class _ZcashMigrationViewState extends ConsumerState<ZcashMigrationView> {
   void _reload() {
     if (!mounted) return;
     setState(() {
-      _funds = _wallet.movableFunds();
+      _funds = _load();
+    });
+  }
+
+  /// Draws the next transfer of the Orchard funds and shows when it is due.
+  void _scheduleOrchard() {
+    if (_preparing) return;
+    setState(() {
+      _funds = _load(scheduleOrchard: true);
     });
   }
 
@@ -252,7 +264,7 @@ class _ZcashMigrationViewState extends ConsumerState<ZcashMigrationView> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 640),
-              child: FutureBuilder<Map<ZcashMovablePool, Amount>>(
+              child: FutureBuilder<_Funds>(
                 future: _funds,
                 builder: (context, snapshot) {
                   if (snapshot.hasError) {
@@ -267,9 +279,11 @@ class _ZcashMigrationViewState extends ConsumerState<ZcashMigrationView> {
                   final funds = snapshot.data;
                   if (funds == null) return const LoadingIndicator();
                   return ZcashMigrationPanel(
-                    funds: funds,
+                    funds: funds.movable,
+                    orchard: funds.orchard,
                     format: formatter.format,
                     onMove: (pool) => unawaited(_move(pool)),
+                    onScheduleOrchard: _scheduleOrchard,
                   );
                 },
               ),
@@ -281,22 +295,33 @@ class _ZcashMigrationViewState extends ConsumerState<ZcashMigrationView> {
   }
 }
 
+typedef _Funds = ({
+  Map<ZcashMovablePool, Amount> movable,
+  ZcashOrchardMigration orchard,
+});
+
 /// The pools of [funds], each with what it holds and a button that moves it.
+/// Orchard funds move one scheduled transfer at a time, see [orchard].
 class ZcashMigrationPanel extends StatelessWidget {
   const ZcashMigrationPanel({
     super.key,
     required this.funds,
+    required this.orchard,
     required this.format,
     required this.onMove,
+    required this.onScheduleOrchard,
   });
 
   final Map<ZcashMovablePool, Amount> funds;
+  final ZcashOrchardMigration orchard;
   final String Function(Amount amount) format;
   final ValueChanged<ZcashMovablePool> onMove;
+  final VoidCallback onScheduleOrchard;
 
   static String _title(ZcashMovablePool pool) => switch (pool) {
     ZcashMovablePool.sapling => 'Sapling funds',
     ZcashMovablePool.transparent => 'Transparent funds',
+    ZcashMovablePool.orchard => 'Orchard funds',
   };
 
   static String _detail(ZcashMovablePool pool) => switch (pool) {
@@ -308,7 +333,54 @@ class ZcashMigrationPanel extends StatelessWidget {
       'Funds received on a transparent address of this wallet. The '
           'transaction that moves them shows their amount and where they '
           'came from on the chain.',
+    ZcashMovablePool.orchard =>
+      'Funds this wallet received before the Ironwood upgrade. The amount '
+          'of every transaction that moves them is public, so they move in '
+          'round amounts that many wallets use (1, 2 or 5 times a power of '
+          'ten, 0.01 at least), one transaction for each amount, each with '
+          'a fee of 0.00015. A transaction is sent a random time, usually a '
+          'few hours, after the one before it was mined, so moving '
+          'everything takes several visits to this screen. What is too '
+          'little for an amount and its fee stays in Orchard.',
   };
+
+  /// "about 3 hours", "about 40 minutes".
+  static String _about(Duration wait) {
+    if (wait.inMinutes < 90) {
+      final minutes = wait.inMinutes < 1 ? 1 : wait.inMinutes;
+      return 'about $minutes ${minutes == 1 ? 'minute' : 'minutes'}';
+    }
+    final hours = (wait.inMinutes / 60).round();
+    return 'about $hours hours';
+  }
+
+  /// What [pool] holds that can move, and for Orchard in how many
+  /// transactions.
+  String _amount(ZcashMovablePool pool) {
+    final amount = format(funds[pool]!);
+    final count = orchard.transfersLeft;
+    if (pool != ZcashMovablePool.orchard || count == 0) return amount;
+    return '$amount in $count ${count == 1 ? 'transaction' : 'transactions'}';
+  }
+
+  /// What the Orchard funds are doing, under their amount.
+  String _orchardStatus() {
+    final next = orchard.nextAmount;
+    if (next == null) {
+      return orchard.transfersLeft == 0
+          ? 'Nothing to move.'
+          : 'No transaction is scheduled.';
+    }
+    if (orchard.nextWasSent) {
+      return 'A transaction of ${format(next)} was sent and is not mined '
+          'yet. It can be sent again.';
+    }
+    final wait = orchard.nextWait;
+    return wait == null
+        ? 'The next transaction, of ${format(next)}, is ready.'
+        : 'The next transaction, of ${format(next)}, is scheduled for block '
+              '${orchard.nextHeight}, in ${_about(wait)}.';
+  }
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -335,18 +407,41 @@ class ZcashMigrationPanel extends StatelessWidget {
                 Text(_detail(pool), style: STextStyles.smallMed12(context)),
                 const SizedBox(height: 12),
                 Text(
-                  format(funds[pool]!),
+                  _amount(pool),
                   key: Key('zcash_movable_${pool.name}'),
                   style: STextStyles.w500_14(context),
                 ),
+                if (pool == ZcashMovablePool.orchard) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    _orchardStatus(),
+                    key: const Key('zcash_orchard_status'),
+                    style: STextStyles.smallMed12(context),
+                  ),
+                ],
                 const SizedBox(height: 12),
-                PrimaryButton(
-                  key: Key('zcash_move_${pool.name}'),
-                  buttonHeight: ButtonHeight.l,
-                  label: 'Move to Ironwood',
-                  enabled: funds[pool]!.raw > BigInt.zero,
-                  onPressed: () => onMove(pool),
-                ),
+                if (pool == ZcashMovablePool.orchard &&
+                    orchard.nextAmount == null)
+                  PrimaryButton(
+                    key: const Key('zcash_schedule_orchard'),
+                    buttonHeight: ButtonHeight.l,
+                    label: 'Schedule the next transaction',
+                    enabled: orchard.transfersLeft > 0,
+                    onPressed: onScheduleOrchard,
+                  )
+                else
+                  PrimaryButton(
+                    key: Key('zcash_move_${pool.name}'),
+                    buttonHeight: ButtonHeight.l,
+                    label:
+                        pool == ZcashMovablePool.orchard && orchard.nextWasSent
+                        ? 'Send again'
+                        : 'Move to Ironwood',
+                    enabled: pool == ZcashMovablePool.orchard
+                        ? orchard.nextIsDue
+                        : funds[pool]!.raw > BigInt.zero,
+                    onPressed: () => onMove(pool),
+                  ),
               ],
             ),
           ),

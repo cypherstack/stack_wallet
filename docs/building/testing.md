@@ -47,7 +47,10 @@ a `zebrad` and a `lightwalletd` on free local ports, in a temporary directory,
 and stops them when it ends. It covers a new wallet, receiving, a send with a
 memo from broadcast to confirmation, spending received funds, a restore from
 the recovery phrase and birthday, a payment to a Sapling address, and moving
-Sapling and transparent funds to Ironwood. Run it through the wrapper, on a
+Sapling and transparent funds to Ironwood. A second test starts a chain of
+its own, where NU6.3 activates after the first coinbase matures, funds an
+Orchard note below it, and moves it to Ironwood in a scheduled ZIP 318
+transfer, which takes several hundred blocks. Run it through the wrapper, on a
 Linux or macOS host with an app configured with `ZCASH` enabled:
 
 ```sh
