@@ -348,6 +348,37 @@ void main() {
     expect(client.closeCalls, 0);
   });
 
+  test('a host with a trailing slash names the same endpoint', () {
+    final endpoint = ZcashEndpoint.fromNode(
+      node(host: 'https://lightwalletd.example/'),
+      zcash.ZcashNetwork.mainnet,
+    );
+    expect(endpoint.host, 'lightwalletd.example');
+    expect(
+      endpoint.host,
+      ZcashEndpoint.fromNode(
+        node(host: 'https://lightwalletd.example'),
+        zcash.ZcashNetwork.mainnet,
+      ).host,
+    );
+  });
+
+  test('a closed session reports that nothing was submitted', () async {
+    final client = SubmittingLightwalletdClient();
+    final session = ZcashAccountSession(
+      network: zcash.ZcashNetwork.mainnet,
+      clientFactory: (_) => client,
+    );
+    await session.replaceNode(node());
+    await session.close();
+
+    await expectLater(
+      session.submitTransactionHex('00'),
+      throwsA(isA<ZcashNotSubmittedException>()),
+    );
+    expect(client.submitted, isEmpty);
+  });
+
   test('rejects ambiguous or contradictory Stack node endpoints', () {
     final invalid = [
       node(host: ''),
@@ -355,6 +386,7 @@ void main() {
       node(host: 'http://lightwalletd.example', useSSL: true),
       node(host: 'https://user@lightwalletd.example'),
       node(host: 'https://lightwalletd.example/rpc'),
+      node(host: 'https://lightwalletd.example//'),
       node(host: 'https://lightwalletd.example?network=main'),
       node(host: 'https://lightwalletd.example:9067', port: 443),
       node(port: 0),
