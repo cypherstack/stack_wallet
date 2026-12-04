@@ -57,6 +57,7 @@ bool _hasMonero() => AppConfig.coins.whereType<Monero>().isNotEmpty;
 bool _hasWownero() => AppConfig.coins.whereType<Wownero>().isNotEmpty;
 bool _hasSalvium() => AppConfig.coins.whereType<Salvium>().isNotEmpty;
 bool _hasGrin() => AppConfig.coins.whereType<Grin>().isNotEmpty;
+bool _hasZcash() => AppConfig.coins.whereType<Zcash>().isNotEmpty;
 
 /// coinlib's secp256k1, named as in its secp256k1_io.dart. Every non
 /// cryptonote wallet needs it.
@@ -98,6 +99,13 @@ const nativeLibraries = [
     linux: "libgrin_ffi.so",
     macos: "grin_ffi.framework/grin_ffi",
     isBundled: _hasGrin,
+  ),
+  NativeLibrary(
+    displayName: "Zcash wallets",
+    windows: "zcash_ffi.dll",
+    linux: "libzcash_ffi.so",
+    macos: "zcash_ffi.framework/zcash_ffi",
+    isBundled: _hasZcash,
   ),
   secp256k1NativeLibrary,
 ];

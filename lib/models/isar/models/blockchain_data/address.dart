@@ -177,7 +177,9 @@ enum AddressType {
   cardanoShelley,
   xelis,
   fact0rn,
-  mweb;
+  mweb,
+  zcashUnified,
+  zcashSapling;
 
   String get readableName {
     switch (this) {
@@ -221,6 +223,10 @@ enum AddressType {
         return "FACT0RN";
       case AddressType.mweb:
         return "MWEB";
+      case AddressType.zcashUnified:
+        return "Zcash Unified";
+      case AddressType.zcashSapling:
+        return "Zcash Sapling";
     }
   }
 }
