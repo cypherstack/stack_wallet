@@ -121,7 +121,7 @@ Future<ZcashWallet> wallet(
     ),
   );
   wallet.configureRegtestConsensus(
-    nu63ActivationHeight: ZcashRegtestChain.nu63ActivationHeight,
+    nu63ActivationHeight: chain.nu63ActivationHeight,
   );
   if (_saplingParameters.isNotEmpty) {
     wallet.configureSaplingParameterResolver(
@@ -643,4 +643,130 @@ void main() {
       expect(fee(transparentMove), fromTransparent.fee);
     });
   }, timeout: const Timeout(Duration(minutes: 15)));
+
+  testWidgets('Orchard funds move to Ironwood in scheduled transfers', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      // Orchard takes new funds below NU6.3 only: a chain of its own, where
+      // NU6.3 comes after the first coinbase can be spent.
+      for (final wallet in _open.reversed) {
+        await wallet.exit();
+      }
+      _open.clear();
+      await chain.close();
+      chain = await ZcashRegtestChain.start(
+        zebradPath: _zebrad,
+        lightwalletdPath: _lightwalletd,
+        nu63ActivationHeight: ZcashRegtestChain.coinbaseMaturity + 10,
+      );
+      const orchard = ZcashMovablePool.orchard;
+      const transferFee =
+          ZcashProductionWalletSendService.orchardTransferFeeZatoshis;
+
+      final carol = await wallet('carol');
+      final funding = await chain.fundOrchard(await address(carol));
+      await chain.mine(1);
+      expect(await chain.height(), lessThan(chain.nu63ActivationHeight));
+      await sync(carol);
+      // Orchard funds count towards the total. A send spends Ironwood notes.
+      expect(carol.info.cachedBalance.total, zec(funding.zatoshis));
+      expect(carol.info.cachedBalance.spendable, zec(0));
+
+      // They move in the denominations of ZIP 318, one transaction each.
+      final parts = ZcashProductionWalletSendService.orchardTransferParts(
+        funding.zatoshis,
+      );
+      final total = zec(parts.fold(0, (sum, part) => sum + part));
+      final before = await carol.orchardMigration();
+      expect(before.transfersLeft, parts.length);
+      expect(before.movable, total);
+      expect((await carol.movableFunds())[orchard], total);
+      expect(before.nextAmount, isNull);
+
+      // The first is scheduled a random time after the second boundary of
+      // 144 blocks above the note, and is refused until then.
+      final scheduled = await carol.orchardMigration(schedule: true);
+      final amount = scheduled.nextAmount!;
+      final due = scheduled.nextHeight!;
+      expect(parts, contains(amount.raw.toInt()));
+      expect(due, inInclusiveRange(288, 288 + 576));
+      expect(scheduled.nextIsDue, isFalse);
+      await expectLater(
+        carol.prepareMoveToIronwood(orchard),
+        throwsA(isA<ZcashMoveException>()),
+      );
+
+      await chain.mine(due - await chain.height());
+      await sync(carol);
+      expect((await carol.orchardMigration()).nextIsDue, isTrue);
+      final transfer = await carol.prepareMoveToIronwood(orchard);
+      expect(transfer.recipients!.single.address, await address(carol));
+      expect(transfer.recipients!.single.amount, amount);
+      expect(transfer.fee, zec(transferFee));
+      final txid = (await carol.confirmSend(txData: transfer)).txid!;
+      await chain.waitForMempool(txid);
+
+      // Until it is mined it can be handed to the node again, as the same
+      // transaction. The node has it, which is not a failure.
+      expect((await carol.orchardMigration()).nextWasSent, isTrue);
+      final again = await carol.prepareMoveToIronwood(orchard);
+      expect(again.txid, txid);
+      await carol.confirmSend(txData: again);
+      // It is listed as not confirmed.
+      await sync(carol);
+      final unmined = await row(carol, txid);
+      expect(unmined.height, isNull);
+      expect(unmined.type, TransactionType.sentToSelf);
+      expect(received(unmined), amount);
+      expect(fee(unmined), zec(transferFee));
+
+      await chain.mine(1);
+      await sync(carol);
+      final mined = await row(carol, txid);
+      expect(mined.height, isNotNull);
+      expect(mined.type, TransactionType.sentToSelf);
+      // What moved, without the change that went back to Orchard.
+      expect(received(mined), amount);
+      expect(fee(mined), zec(transferFee));
+      expect(
+        carol.info.cachedBalance.total,
+        zec(funding.zatoshis - transferFee),
+      );
+      // The rest stays in Orchard, as the change of the transfer.
+      final after = await carol.orchardMigration();
+      expect(after.nextAmount, isNull);
+      expect(after.transfersLeft, parts.length - 1);
+      expect(after.movable, total - amount);
+
+      // What moved can be spent once it is below the anchor of a send.
+      await chain.mine(zcashAnchorDepth);
+      await sync(carol);
+      expect(carol.info.cachedBalance.spendable, amount);
+      final dave = await wallet('dave');
+      final paid = zec(amount.raw.toInt() ~/ 2);
+      final sendTxid = (await carol.confirmSend(
+        txData: await carol.prepareSend(
+          txData: payment(await address(dave), paid),
+        ),
+      )).txid!;
+      await chain.waitForMempool(sendTxid);
+      await chain.mine(1);
+      await sync(dave);
+      expect(dave.info.cachedBalance.total, paid);
+
+      // The next transfer is drawn from the change, and waits in turn.
+      await sync(carol);
+      final next = await carol.orchardMigration(schedule: true);
+      expect(next.nextWasSent, isFalse);
+      expect(next.nextIsDue, isFalse);
+      expect(next.nextHeight, greaterThan(due + 144));
+      expect(
+        ZcashProductionWalletSendService.orchardTransferParts(
+          funding.zatoshis - amount.raw.toInt() - transferFee,
+        ),
+        contains(next.nextAmount!.raw.toInt()),
+      );
+    });
+  }, timeout: const Timeout(Duration(minutes: 25)));
 }
