@@ -19,6 +19,7 @@ import '../../../services/event_bus/events/global/tor_connection_status_changed_
 import '../../../services/event_bus/events/global/tor_status_changed_event.dart';
 import '../../../services/event_bus/global_event_bus.dart';
 import '../../../services/tor_service.dart';
+import '../../../services/zcash_sapling_parameters.dart';
 import '../../../utilities/amount/amount.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/stack_file_system.dart';
@@ -40,15 +41,18 @@ typedef ZcashAccountSessionFactory = ZcashAccountSession Function(
 typedef ZcashSaplingParameterResolver =
     Future<zcash.SaplingProvingParameters> Function();
 
-/// A send needs the Sapling proving parameters and the wallet has no source
-/// for them.
+/// A send needs the Sapling proving parameters and the wallet could not get
+/// them, for the [reason] the user is told.
 class ZcashSaplingParametersUnavailableException implements Exception {
-  const ZcashSaplingParametersUnavailableException();
+  const ZcashSaplingParametersUnavailableException([
+    this.reason = 'They are not available.',
+  ]);
+
+  final String reason;
 
   @override
   String toString() =>
-      'This Zcash transaction needs the Sapling proving parameters, which '
-      'are not available';
+      'This Zcash transaction needs the Sapling proving parameters. $reason';
 }
 
 /// A node gave no answer to a transaction that was handed to it, so it may
@@ -88,8 +92,27 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   ZcashScanExecutor? _scanExecutor;
   ZcashWalletSendService _sendService =
       const ZcashProductionWalletSendService();
-  ZcashSaplingParameterResolver _saplingParameterResolver = () =>
-      throw const ZcashSaplingParametersUnavailableException();
+  ZcashSaplingParameterResolver _saplingParameterResolver =
+      _downloadedSaplingParameters;
+
+  /// The parameters from the app's cache, downloaded first when a wallet's
+  /// creation did not already fetch them (see [ZcashSaplingParameters]).
+  static Future<zcash.SaplingProvingParameters>
+  _downloadedSaplingParameters() async {
+    try {
+      return await ZcashSaplingParameters.instance.resolve();
+    } catch (e, s) {
+      Logging.instance.w(
+        'The Sapling parameters are not available',
+        error: e,
+        stackTrace: s,
+      );
+      throw ZcashSaplingParametersUnavailableException(
+        ZcashSaplingParameters.describe(e),
+      );
+    }
+  }
+
   final _sendMutex = Mutex();
 
   /// The txids of the sends a node has answered [_tendSends] for.
@@ -436,7 +459,40 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   Future<void> checkSaveInitialReceivingAddress() async {}
 
   @override
-  Future<TxData> prepareSend({required TxData txData}) => _sendMutex.protect(
+  Future<TxData> prepareSend({required TxData txData}) async {
+    await _fetchSaplingParametersFor(txData);
+    return _prepareSend(txData: txData);
+  }
+
+  /// Downloads the Sapling parameters when [txData] pays a Sapling address
+  /// and they are not on disk yet. The download can take minutes, so it
+  /// happens before the send lock is taken and before the heights of the
+  /// transaction are chosen.
+  Future<void> _fetchSaplingParametersFor(TxData txData) async {
+    for (final recipient in txData.recipients ?? const <TxRecipient>[]) {
+      final bool sapling;
+      try {
+        sapling = ZcashProductionWalletSendService.paysSapling(
+          network: cryptoCurrency.nativeNetwork,
+          recipient: _resolveStackPayment(
+            address: recipient.address,
+            amount: recipient.amount.raw,
+            memo: null,
+          ).address,
+          targetHeight: info.cachedChainHeight + 1,
+        );
+      } catch (_) {
+        // The send reports what is wrong with a recipient.
+        continue;
+      }
+      if (sapling) {
+        await _saplingParameterResolver();
+        return;
+      }
+    }
+  }
+
+  Future<TxData> _prepareSend({required TxData txData}) => _sendMutex.protect(
     () async {
       final recipients = txData.recipients;
       if (recipients == null || recipients.isEmpty) {

@@ -22,6 +22,7 @@ import '../../../pages_desktop_specific/my_stack_view/exit_to_my_stack_button.da
 import '../../../providers/global/secure_store_provider.dart';
 import '../../../providers/providers.dart';
 import '../../../services/transaction_notification_tracker.dart';
+import '../../../services/zcash_sapling_parameters.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/assets.dart';
 import '../../../utilities/logger.dart';
@@ -256,6 +257,9 @@ class _NewWalletRecoveryPhraseWarningViewState
             "Check the connection and the node, then try again.\n\n$e",
           );
         }
+        // Fetch the Sapling parameters now, so that the first send that needs
+        // them does not wait for the download.
+        ZcashSaplingParameters.instance.ensureInBackground();
       } else {
         await wallet.init();
       }
