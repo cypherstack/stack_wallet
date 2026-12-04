@@ -461,6 +461,13 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       // One memo cannot be assigned to several recipients.
       throw ArgumentError('A Zcash memo needs a single recipient');
     }
+    // As for other coins, a payment of the whole spendable balance is a
+    // send of everything, and its fee comes out of the amount. That
+    // balance is the last refresh's: the send service takes the payment
+    // as one of everything only if the free notes still hold exactly it.
+    final sendAll =
+        recipients.length == 1 &&
+        recipients.single.amount.raw == info.cachedBalance.spendable.raw;
     var total = BigInt.zero;
     final resolved = <({String address, BigInt amount, Uint8List? memo})>[];
     for (final requested in recipients) {
@@ -522,6 +529,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         targetHeight: snapshot.chainHeight + 1,
         expiryHeight: snapshot.chainHeight + 41,
         resolveSaplingProvingParameters: _saplingParameterResolver,
+        sendAll: sendAll,
         regtestNu63ActivationHeight: _regtestNu63ActivationHeight,
       ),
     );
@@ -1323,6 +1331,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     var actions = 2;
     var value = BigInt.zero;
     for (final (index, note) in values.indexed) {
+      if (index >= 2 && note <= 5000) break;
       value += BigInt.from(note);
       if (index >= 2) actions = index + 1;
       if (value >= amount + BigInt.from(5000 * actions)) break;

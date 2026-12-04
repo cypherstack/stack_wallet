@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 import 'package:stackwallet/db/isar/main_db.dart';
+import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/services/node_service.dart';
@@ -562,6 +563,8 @@ void main() {
     expect(fee([20000, 20000, 20000, 20000], 46000), 20000);
     // Not enough funds: the fee of spending every note.
     expect(fee([20000, 20000, 20000], 90000), 15000);
+    // Max excludes uneconomic notes. A third note cannot pay its own fee.
+    expect(fee([50000, 20000, 5000, 300], 70000), 10000);
   });
 
   test('prepare and confirm preserve one exact backend artifact', () async {
@@ -1087,6 +1090,381 @@ void main() {
     }
 
     expect(provingParameterResolutions, 1);
+  });
+
+  test('a send of everything pays what the notes hold less its fee, to '
+      'each pool', () async {
+    const phrase =
+        'abandon abandon abandon abandon abandon abandon abandon abandon '
+        'abandon abandon abandon about';
+    final seed = zcash.nativeMnemonicToSeed(phrase);
+    final address = await zcash.deriveAddress(
+      seedHex: seed.seedHex,
+      network: zcash.ZcashNetwork.regtest,
+    );
+    Future<({ZcashPreparedWalletSend prepared, Map<String, Object?> build})>
+    sendAll(
+      String recipient,
+      List<int> notes, {
+      int? asked,
+      int maxSpendNotes = 50,
+    }) async {
+      final backend = _ProposalDatabase(_ironwoodFundedState(values: notes));
+      final prepared =
+          await ZcashProductionWalletSendService(maxSpendNotes: maxSpendNotes)
+              .prepare(
+                ZcashSendPreparationRequest(
+                  network: zcash.ZcashNetwork.regtest,
+                  sessionGeneration: 1,
+                  state: backend.state,
+                  pendingSends: const [],
+                  database: backend.call,
+                  seedHex: seed.seedHex,
+                  payments: [
+                    ZcashSendPayment(
+                      recipient: recipient,
+                      // What the form asked for, the balance: replaced.
+                      amountZatoshis:
+                          asked ??
+                          notes
+                              .where((value) => value > 5000)
+                              .fold(0, (sum, note) => sum + note),
+                    ),
+                  ],
+                  targetHeight: 43,
+                  expiryHeight: 83,
+                  resolveSaplingProvingParameters: _fixtureSaplingParameters,
+                  sendAll: true,
+                  regtestNu63ActivationHeight: 40,
+                ),
+              );
+      return (prepared: prepared, build: backend.preparations.single);
+    }
+
+    // Three notes are three actions. The fourth holds less than the 5000
+    // zatoshis it would cost to spend, and stays.
+    const notes = [100000, 30000, 20000, 4000];
+    for (final (recipient, fee) in [
+      (address.ua, 15000),
+      (address.transparentAddress!, 20000),
+      (address.saplingAddress!, 25000),
+    ]) {
+      final sent = await sendAll(recipient, notes);
+      expect(sent.prepared.feeZatoshis, fee);
+      expect(sent.prepared.amountZatoshis, 150000 - fee);
+      expect(sent.prepared.changeZatoshis, 0);
+      expect(sent.prepared.encodedRecipient, recipient);
+      expect(sent.build['nullifiers'], hasLength(3));
+      expect(sent.build['send_all'], isTrue);
+      expect((sent.build['payments'] as List).single['amount'], 150000 - fee);
+    }
+
+    // Two actions are the minimum, so a second note costs nothing to spend,
+    // however small.
+    final two = await sendAll(address.ua, [100000, 300], asked: 100000);
+    expect(two.prepared.feeZatoshis, 10000);
+    expect(two.prepared.amountZatoshis, 90300);
+    expect(two.build['nullifiers'], hasLength(2));
+
+    await expectLater(
+      sendAll(address.transparentAddress!, [15000]),
+      throwsA(
+        isA<zcash.IronwoodSelectionException>().having(
+          (error) => error.refusal,
+          'refusal',
+          zcash.IronwoodSelectionRefusal.insufficientFunds,
+        ),
+      ),
+    );
+
+    // The balance the form took the amount from was out of date. With more
+    // free by now, the payment is of what was asked, and no more.
+    final more = await sendAll(address.ua, [100000, 30000], asked: 100000);
+    expect(more.prepared.amountZatoshis, 100000);
+    expect(more.prepared.changeZatoshis, 30000 - more.prepared.feeZatoshis);
+    // With less free, it is refused, and not paid short.
+    await expectLater(
+      sendAll(address.ua, [100000, 30000], asked: 200000),
+      throwsA(
+        isA<zcash.IronwoodSelectionException>().having(
+          (error) => error.refusal,
+          'refusal',
+          zcash.IronwoodSelectionRefusal.insufficientFunds,
+        ),
+      ),
+    );
+
+    // Funds in more notes than one transaction spends cannot all be sent
+    // at once. It is refused with what can be, and not paid short.
+    const many = [50000, 40000, 30000, 20000, 10000];
+    await expectLater(
+      sendAll(address.ua, many, maxSpendNotes: 3),
+      throwsA(
+        isA<ZcashTooManyNotesException>()
+            .having((error) => error.notes, 'notes', 5)
+            .having((error) => error.maximum, 'maximum', 3)
+            .having((error) => error.sendableZatoshis, 'sendable', 105000)
+            .having(
+              (error) => error.describe('105000 zatoshis'),
+              'what the user is told',
+              'The funds of this wallet are in 5 notes, and one transaction '
+                  'spends 3 at most. Send 105000 zatoshis first, which is '
+                  'what the 3 largest hold after the fee, and then the rest.',
+            )
+            .having(
+              (error) => error.describe('0.00105 TAZ'),
+              'with the amount as the views format it',
+              contains('Send 0.00105 TAZ first'),
+            ),
+      ),
+    );
+    // Notes that a send of everything leaves are not counted: with them,
+    // three notes are worth spending, and one transaction spends them.
+    final withDust = await sendAll(address.ua, [
+      50000,
+      40000,
+      30000,
+      5000,
+      4000,
+    ], maxSpendNotes: 3);
+    expect(withDust.prepared.amountZatoshis, 105000);
+    expect(withDust.build['nullifiers'], hasLength(3));
+    // Four of them are too many for it, and what it can send is a send of
+    // the three largest.
+    await expectLater(
+      sendAll(address.ua, [
+        50000,
+        40000,
+        30000,
+        20000,
+        5000,
+        4000,
+      ], maxSpendNotes: 3),
+      throwsA(
+        isA<ZcashTooManyNotesException>()
+            .having((error) => error.notes, 'notes', 4)
+            .having((error) => error.sendableZatoshis, 'sendable', 105000),
+      ),
+    );
+    // That amount is a send of the three largest, with nothing left of them.
+    final first = await sendAll(
+      address.ua,
+      many,
+      asked: 105000,
+      maxSpendNotes: 3,
+    );
+    expect(first.prepared.amountZatoshis, 105000);
+    expect(first.prepared.feeZatoshis, 15000);
+    expect(first.prepared.changeZatoshis, 0);
+    expect(first.build['nullifiers'], hasLength(3));
+
+    // An amount the wallet holds, in more notes than one transaction spends,
+    // is refused with what can be sent, and not as funds that are short. So
+    // is one the largest notes hold, but not with the fee of spending them.
+    for (final asked in [120000, 108000]) {
+      await expectLater(
+        sendAll(address.ua, many, asked: asked, maxSpendNotes: 3),
+        throwsA(
+          isA<ZcashTooManyNotesException>()
+              .having((error) => error.notes, 'notes', 5)
+              .having((error) => error.maximum, 'maximum', 3)
+              .having((error) => error.sendableZatoshis, 'sendable', 105000),
+        ),
+      );
+    }
+    // One the notes do not hold with the fee of spending them all is short.
+    await expectLater(
+      sendAll(address.ua, many, asked: 130000, maxSpendNotes: 3),
+      throwsA(
+        isA<zcash.IronwoodSelectionException>().having(
+          (error) => error.refusal,
+          'refusal',
+          zcash.IronwoodSelectionRefusal.insufficientFunds,
+        ),
+      ),
+    );
+  });
+
+  test('a batch the largest notes cannot pay, in notes the wallet holds, '
+      'is refused with what one transaction can send', () async {
+    const phrase =
+        'abandon abandon abandon abandon abandon abandon abandon abandon '
+        'abandon abandon abandon about';
+    final seed = zcash.nativeMnemonicToSeed(phrase);
+    final address = await zcash.deriveAddress(
+      seedHex: seed.seedHex,
+      network: zcash.ZcashNetwork.regtest,
+    );
+    Future<ZcashPreparedWalletSend> batch(int each) =>
+        const ZcashProductionWalletSendService(maxSpendNotes: 3).prepare(
+          ZcashSendPreparationRequest(
+            network: zcash.ZcashNetwork.regtest,
+            sessionGeneration: 1,
+            state: _ironwoodFundedState(
+              values: [100000, 100000, 100000, 100000, 100000],
+            ),
+            pendingSends: const [],
+            database: (_) =>
+                fail('the note cap must be enforced before signing'),
+            seedHex: seed.seedHex,
+            payments: [
+              ZcashSendPayment(
+                recipient: address.transparentAddress!,
+                amountZatoshis: each,
+              ),
+              ZcashSendPayment(recipient: address.ua, amountZatoshis: each),
+            ],
+            targetHeight: 43,
+            expiryHeight: 83,
+            resolveSaplingProvingParameters: _fixtureSaplingParameters,
+            regtestNu63ActivationHeight: 40,
+          ),
+        );
+
+    // The three largest notes hold 300000, and paying a transparent and an
+    // Ironwood recipient from them costs four actions: 280000 is left. The
+    // five notes would pay it.
+    await expectLater(
+      batch(150000),
+      throwsA(
+        isA<ZcashTooManyNotesException>()
+            .having((error) => error.notes, 'notes', 5)
+            .having((error) => error.maximum, 'maximum', 3)
+            .having((error) => error.sendableZatoshis, 'sendable', 280000)
+            .having(
+              (error) => error.describe('280000 zatoshis'),
+              'what the user is told',
+              'The funds of this wallet are in 5 notes, and one transaction '
+                  'spends 3 at most, which hold 280000 zatoshis after the '
+                  'fee. Pay these recipients in separate sends.',
+            ),
+      ),
+    );
+    // More than the five notes hold is short.
+    await expectLater(
+      batch(250000),
+      throwsA(isA<zcash.IronwoodSelectionException>()),
+    );
+  });
+
+  test('a payment its notes cover at the smallest fee, and not at the fee of '
+      'spending them, is refused as insufficient before signing', () async {
+    final seed = zcash.nativeMnemonicToSeed(
+      'abandon abandon abandon abandon abandon abandon abandon abandon '
+      'abandon abandon abandon about',
+    );
+    final address = await zcash.deriveAddress(
+      seedHex: seed.seedHex,
+      network: zcash.ZcashNetwork.regtest,
+    );
+    await expectLater(
+      const ZcashProductionWalletSendService().prepare(
+        ZcashSendPreparationRequest(
+          network: zcash.ZcashNetwork.regtest,
+          sessionGeneration: 1,
+          // Three notes pay 290000 only together, and three notes cost a
+          // fee of 15000 where the smallest fee is 10000.
+          state: _ironwoodFundedState(values: const [100000, 100000, 100000]),
+          pendingSends: const [],
+          database: (_) => fail('must refuse before signing'),
+          seedHex: seed.seedHex,
+          payments: [
+            ZcashSendPayment(recipient: address.ua, amountZatoshis: 290000),
+          ],
+          targetHeight: 43,
+          expiryHeight: 83,
+          resolveSaplingProvingParameters: () =>
+              fail('a send that is refused needs no Sapling parameters'),
+          regtestNu63ActivationHeight: 40,
+        ),
+      ),
+      throwsA(
+        isA<zcash.IronwoodSelectionException>()
+            .having(
+              (error) => error.refusal,
+              'refusal',
+              zcash.IronwoodSelectionRefusal.insufficientFunds,
+            )
+            // The send views write this to the log.
+            .having(
+              (error) => error.toString(),
+              'text',
+              allOf(isNot(contains('300000')), isNot(contains('290000'))),
+            ),
+      ),
+    );
+  });
+
+  test('the fee of a payment counts an action for each recipient', () {
+    const transparent = zcash.ProposalOutputPool.transparent;
+    const sapling = zcash.ProposalOutputPool.sapling;
+    const ironwood = zcash.ProposalOutputPool.ironwood;
+    final fees = zcash.NativeZcashFees(network: 'main', targetHeight: 3589999);
+    int fee(int notes, List<zcash.ProposalOutputPool> pools) =>
+        ZcashProductionWalletSendService.paymentFee(fees, pools)(notes);
+    // Two Ironwood actions, for the notes and the change, and one for each
+    // transparent recipient.
+    expect(fee(2, [transparent, transparent]), 20000);
+    // The change and two recipients in Ironwood.
+    expect(fee(2, [ironwood, ironwood]), 15000);
+    expect(fee(1, [ironwood]), 10000);
+    // Sapling recipients come in a bundle of two outputs at least.
+    expect(fee(1, [sapling]), 20000);
+    expect(fee(1, [sapling, sapling, sapling]), 25000);
+    // A send of everything has no change.
+    for (final pool in [transparent, sapling, ironwood]) {
+      expect(
+        ZcashProductionWalletSendService.paymentFee(fees, [
+          pool,
+        ], change: false)(3),
+        pool == ironwood
+            ? 15000
+            : pool == sapling
+            ? 25000
+            : 20000,
+      );
+    }
+  });
+
+  test('a payment of the whole spendable balance is a send of '
+      'everything', () async {
+    final service = RecordingSendService();
+    final wallet = await _wallet(SendClient(), service, 'send-all');
+    final address = (await wallet.getCurrentReceivingAddress())!.value;
+    Amount zatoshis(int value) =>
+        Amount(rawValue: BigInt.from(value), fractionDigits: 8);
+    await wallet.info.updateBalance(
+      newBalance: Balance(
+        total: zatoshis(90000),
+        spendable: zatoshis(70000),
+        blockedTotal: zatoshis(0),
+        pendingSpendable: zatoshis(20000),
+      ),
+      isar: MainDB.instance.isar,
+    );
+    Future<bool> preparedAsSendAll(List<int> amounts) async {
+      await wallet.prepareSend(
+        txData: TxData(
+          recipients: [
+            for (final amount in amounts)
+              TxRecipient(
+                address: address,
+                amount: zatoshis(amount),
+                isChange: false,
+                addressType: AddressType.zcashUnified,
+              ),
+          ],
+        ),
+      );
+      return service.request!.sendAll;
+    }
+
+    expect(await preparedAsSendAll([70000]), isTrue);
+    expect(await preparedAsSendAll([69999]), isFalse);
+    // The total, which counts funds that cannot be spent yet, is not it.
+    expect(await preparedAsSendAll([90000]), isFalse);
+    expect(await preparedAsSendAll([35000, 35000]), isFalse);
+    await wallet.exit();
   });
 
   test('routed payment broadcast records what became of it', () async {
@@ -1930,6 +2308,37 @@ void main() {
       await restored.exit();
     });
   }
+}
+
+/// Sapling proving parameters of a few bytes, for a backend that proves
+/// nothing.
+Future<zcash.SaplingProvingParameters> _fixtureSaplingParameters() async {
+  final root = await Directory.systemTemp.createTemp('stack_zcash_params_');
+  addTearDown(() => root.delete(recursive: true));
+  const spendBytes = [1, 2, 3];
+  const outputBytes = [4, 5, 6];
+  final manifest = zcash.SaplingParameterManifest(
+    version: 'fixture-v1',
+    spend: zcash.SaplingParameterArtifact(
+      fileName: 'spend.params',
+      expectedBytes: spendBytes.length,
+      sha256Hex: sha256.convert(spendBytes).toString(),
+    ),
+    output: zcash.SaplingParameterArtifact(
+      fileName: 'output.params',
+      expectedBytes: outputBytes.length,
+      sha256Hex: sha256.convert(outputBytes).toString(),
+    ),
+  );
+  return zcash.SaplingProvingParameterCache(
+    cacheRoot: root,
+    manifest: manifest,
+  ).resolve(
+    source: FixtureParameterSource({
+      manifest.spend.fileName: spendBytes,
+      manifest.output.fileName: outputBytes,
+    }),
+  );
 }
 
 zcash.ZcashWalletSyncState _ironwoodFundedState({
