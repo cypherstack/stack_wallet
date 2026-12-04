@@ -495,6 +495,14 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       // One memo cannot be assigned to several recipients.
       throw ArgumentError('A Zcash memo needs a single recipient');
     }
+    // The forms pass a plain address even when it came from an invoice.
+    // Only Send all allows the fee to come out of the amount. A ZIP 321
+    // request passed directly with its own amount always asks for that sum.
+    final sendAll =
+        txData.zcashSendAll &&
+        recipients.length == 1 &&
+        recipients.single.amount.raw == info.cachedBalance.spendable.raw &&
+        !recipients.single.address.toLowerCase().startsWith('zcash:');
     var total = BigInt.zero;
     final resolved = <({String address, BigInt amount, Uint8List? memo})>[];
     for (final requested in recipients) {
@@ -556,6 +564,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         targetHeight: snapshot.chainHeight + 1,
         expiryHeight: snapshot.chainHeight + 41,
         resolveSaplingProvingParameters: _saplingParameterResolver,
+        sendAll: sendAll,
         regtestNu63ActivationHeight: _regtestNu63ActivationHeight,
       ),
     );
@@ -1363,6 +1372,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     var actions = 2;
     var value = BigInt.zero;
     for (final (index, note) in values.indexed) {
+      if (index >= 2 && note <= 5000) break;
       value += BigInt.from(note);
       if (index >= 2) actions = index + 1;
       if (value >= amount + BigInt.from(5000 * actions)) break;

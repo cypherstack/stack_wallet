@@ -117,6 +117,9 @@ class TxData {
   final XelisPreparedTransaction? xelisPreparedTransaction;
   final bool xelisSendAll;
 
+  /// Only an explicit Send all allows the Zcash fee to reduce the payment.
+  final bool zcashSendAll;
+
   final TransactionV2? tempTx;
 
   /// The armored Slatepack a send produced. Left out of [toString].
@@ -173,6 +176,7 @@ class TxData {
     this.otherData,
     this.xelisPreparedTransaction,
     this.xelisSendAll = false,
+    this.zcashSendAll = false,
     this.sparkMints,
     this.sparkSpends,
     this.usedSparkCoins,
@@ -291,6 +295,7 @@ class TxData {
   TxData copyWith({
     XelisPreparedTransaction? xelisPreparedTransaction,
     bool? xelisSendAll,
+    bool? zcashSendAll,
     FeeRateType? feeRateType,
     BigInt? feeRateAmount,
     int? satsPerVByte,
@@ -382,6 +387,7 @@ class TxData {
       xelisPreparedTransaction:
           xelisPreparedTransaction ?? this.xelisPreparedTransaction,
       xelisSendAll: xelisSendAll ?? this.xelisSendAll,
+      zcashSendAll: zcashSendAll ?? this.zcashSendAll,
       pendingSalviumTransaction:
           pendingSalviumTransaction ?? this.pendingSalviumTransaction,
       tezosOperationsList: tezosOperationsList ?? this.tezosOperationsList,
