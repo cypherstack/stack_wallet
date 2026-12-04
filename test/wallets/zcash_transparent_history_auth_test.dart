@@ -1,6 +1,7 @@
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_account_session.dart';
+import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_state_controller.dart';
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
 zcash.ZcashTransactionSummary _summary(
@@ -85,6 +86,38 @@ void main() {
       expect(loads, 1);
     },
   );
+
+  test('loads the blocks of a long history several at a time', () async {
+    // Forty transactions, each in a block of its own.
+    String id(int n) => n.toRadixString(16).padLeft(2, '0') * 32;
+    var loading = 0;
+    var most = 0;
+    final authenticated = await authenticateZcashTransparentTransactions(
+      candidates: [
+        for (var n = 0; n < 40; n++)
+          candidate(
+            summaryTxid: id(n + 1),
+            computedTxid: id(n + 1),
+            height: 100 + n,
+          ),
+      ],
+      startHeight: 100,
+      chainHeight: 200,
+      concurrentBlockLoads: 16,
+      loadBlock: (height) async {
+        most = ++loading > most ? loading : most;
+        await Future<void>.delayed(Duration.zero);
+        loading--;
+        return _block(height: height, displayedTxid: id(height - 99));
+      },
+    );
+
+    expect(authenticated, hasLength(40));
+    expect(most, 16);
+    expect(authenticated.map((transaction) => transaction.height).toSet(), {
+      for (var n = 0; n < 40; n++) 100 + n,
+    });
+  });
 
   test('rejects a decoded txid mismatch before loading a block', () async {
     var loaded = false;
@@ -275,4 +308,219 @@ void main() {
       expect(reads, 4);
     });
   });
+
+  test('rejects conflicting metadata for a duplicate owned outpoint', () {
+    const address = 't1OwnedAddress';
+    const account = zcash.ZcashAccountMetadata(
+      network: zcash.ZcashAddressNetwork.mainnet,
+      accountIndex: 0,
+      ufvk: 'uview-main-account',
+      transparentAccountXpub: 'xpub-account',
+      receivers: zcash.ZcashAccountReceiverSet(
+        orchard: true,
+        sapling: true,
+        transparent: true,
+        p2pkh: true,
+        p2sh: false,
+        unknown: 0,
+        total: 3,
+      ),
+      receiverKinds: [
+        zcash.ZcashAccountReceiverKind(
+          kind: zcash.ZcashAddressReceiverType.p2pkh,
+          pool: zcash.ZcashAddressPool.transparent,
+        ),
+      ],
+    );
+    const viewingKeys = zcash.ZcashViewingKeys(
+      network: zcash.ZcashAddressNetwork.mainnet,
+      accountIndex: 0,
+      transparent: zcash.ZcashTransparentViewingKeys(
+        available: true,
+        externalIvk: 'external-ivk',
+        internalIvk: 'internal-ivk',
+        defaultExternalAddress: address,
+        defaultExternalIndex: 0,
+      ),
+      sapling: zcash.ZcashSaplingViewingKey(available: true),
+      orchard: zcash.ZcashOrchardViewingKey(available: true),
+    );
+    final state = zcash.ZcashTransparentState.fromAccount(
+      account: account,
+      viewingKeys: viewingKeys,
+    );
+    final summary = _summary(
+      txid,
+      outputs: const [
+        {
+          'output_index': 0,
+          'address': address,
+          'script_hex': '51',
+          'value_zatoshis': 1,
+        },
+        {
+          'output_index': 0,
+          'address': address,
+          'script_hex': '52',
+          'value_zatoshis': 2,
+        },
+      ],
+    );
+    final refresh = zcash.ZcashTransparentRefresh(
+      network: state.network,
+      accountFingerprint: state.accountFingerprint,
+      queriedAddresses: state.addresses,
+      chainHeight: 50,
+      chainTipHash: 'aa' * 32,
+      canonicalBlockHashes: {50: 'aa' * 32},
+      unspentOutputs: const [],
+      observedSpends: const [],
+    );
+
+    expect(
+      () => mergeAuthenticatedTransparentHistory(
+        state: state,
+        refresh: refresh,
+        transactions: [
+          ZcashAuthenticatedTransparentTransaction(
+            summary: summary,
+            height: 50,
+            blockHash: 'aa' * 32,
+            blockTime: null,
+          ),
+        ],
+      ),
+      throwsStateError,
+    );
+  });
+
+  test(
+    'an incremental spend joins against an output from the prior refresh',
+    () {
+      const address = 't1OwnedAddress';
+      const spendTxid =
+          '111112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f';
+      const account = zcash.ZcashAccountMetadata(
+        network: zcash.ZcashAddressNetwork.mainnet,
+        accountIndex: 0,
+        ufvk: 'uview-main-account',
+        transparentAccountXpub: 'xpub-account',
+        receivers: zcash.ZcashAccountReceiverSet(
+          orchard: true,
+          sapling: true,
+          transparent: true,
+          p2pkh: true,
+          p2sh: false,
+          unknown: 0,
+          total: 3,
+        ),
+        receiverKinds: [
+          zcash.ZcashAccountReceiverKind(
+            kind: zcash.ZcashAddressReceiverType.p2pkh,
+            pool: zcash.ZcashAddressPool.transparent,
+          ),
+        ],
+      );
+      const viewingKeys = zcash.ZcashViewingKeys(
+        network: zcash.ZcashAddressNetwork.mainnet,
+        accountIndex: 0,
+        transparent: zcash.ZcashTransparentViewingKeys(
+          available: true,
+          externalIvk: 'external-ivk',
+          internalIvk: 'internal-ivk',
+          defaultExternalAddress: address,
+          defaultExternalIndex: 0,
+        ),
+        sapling: zcash.ZcashSaplingViewingKey(available: true),
+        orchard: zcash.ZcashOrchardViewingKey(available: true),
+      );
+      final state = zcash.ZcashTransparentState.fromAccount(
+        account: account,
+        viewingKeys: viewingKeys,
+      );
+      final fundingProtocolTxid = zcash.reverseTxidByteOrder(txid);
+      final first = mergeAuthenticatedTransparentHistory(
+        state: state,
+        refresh: zcash.ZcashTransparentRefresh(
+          network: state.network,
+          accountFingerprint: state.accountFingerprint,
+          queriedAddresses: state.addresses,
+          chainHeight: 50,
+          chainTipHash: 'aa' * 32,
+          canonicalBlockHashes: {50: 'aa' * 32},
+          unspentOutputs: [
+            zcash.ZcashTransparentOutputObservation(
+              address: address,
+              protocolTxid: fundingProtocolTxid,
+              outputIndex: 0,
+              scriptHex: '51',
+              valueZatoshis: 100000,
+              minedHeight: 50,
+              blockHash: 'aa' * 32,
+              blockTime: 1700000000,
+              isCoinbase: false,
+            ),
+          ],
+          observedSpends: const [],
+        ),
+        transactions: [
+          ZcashAuthenticatedTransparentTransaction(
+            summary: _summary(
+              txid,
+              outputs: const [
+                {
+                  'output_index': 0,
+                  'address': address,
+                  'script_hex': '51',
+                  'value_zatoshis': 100000,
+                },
+              ],
+            ),
+            height: 50,
+            blockHash: 'aa' * 32,
+            blockTime: 1700000000,
+          ),
+        ],
+      );
+      state.applyRefresh(first);
+
+      final second = mergeAuthenticatedTransparentHistory(
+        state: state,
+        refresh: zcash.ZcashTransparentRefresh(
+          network: state.network,
+          accountFingerprint: state.accountFingerprint,
+          queriedAddresses: state.addresses,
+          chainHeight: 51,
+          chainTipHash: 'bb' * 32,
+          canonicalBlockHashes: {50: 'aa' * 32, 51: 'bb' * 32},
+          unspentOutputs: const [],
+          observedSpends: const [],
+        ),
+        transactions: [
+          ZcashAuthenticatedTransparentTransaction(
+            summary: _summary(
+              spendTxid,
+              inputs: const [
+                {'prevout_txid': txid, 'prevout_index': 0},
+              ],
+            ),
+            height: 51,
+            blockHash: 'bb' * 32,
+            blockTime: 1700000100,
+          ),
+        ],
+      );
+      state.applyRefresh(second);
+
+      expect(second.observedSpends, hasLength(1));
+      expect(
+        second.observedSpends.single.spentOutpoint,
+        '$fundingProtocolTxid:0',
+      );
+      expect(
+        state.outputs.single.spendingProtocolTxid,
+        zcash.reverseTxidByteOrder(spendTxid),
+      );
+    },
+  );
 }
