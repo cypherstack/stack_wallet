@@ -37,6 +37,21 @@ Map<String, String> _buildHeaders(String url) {
   return result;
 }
 
+/// Adds the history already fetched from newer `account_history` pages to
+/// [page], so the last page reached while paging holds the full history.
+Map<String, dynamic> mergeNanoHistoryPage(
+  Map<String, dynamic> page,
+  Map<String, dynamic>? fetched,
+) {
+  if (fetched?["history"] is List) {
+    page["history"] = [
+      ...fetched!["history"] as List,
+      if (page["history"] is List) ...page["history"] as List,
+    ];
+  }
+  return page;
+}
+
 ({String frontier, String representative, BigInt balanceAfterSend})
 parseNanoSendState(Map<String, dynamic> accountInfo, BigInt sendAmount) {
   if (accountInfo["error"] != null) {
@@ -563,14 +578,12 @@ mixin NanoInterface<T extends NanoCurrency> on Bip39Wallet<T> {
     );
 
     // this should really have proper type checking and error propagation but I'm out of time
-    final newData = Map<String, dynamic>.from(
-      (await jsonDecode(response.body)) as Map,
+    final newData = mergeNanoHistoryPage(
+      Map<String, dynamic>.from((await jsonDecode(response.body)) as Map),
+      data,
     );
 
     if (newData["previous"] is String) {
-      if (data?["history"] is List) {
-        (newData["history"] as List).addAll(data!["history"] as List);
-      }
       return await _fetchAll(
         publicAddress,
         newData["previous"] as String,
