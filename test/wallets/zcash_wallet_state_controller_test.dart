@@ -505,6 +505,25 @@ void main() {
             },
     );
 
+    test('scans each range once, reopens and asks for no old blocks', () async {
+      final first = await open(rangeSize: 20);
+      expect((await first.refresh()).chainHeight, 150);
+      expect(chain.ranges, [(100, 119), (120, 139), (140, 150)]);
+      expect((await store.readDocument())!.keys, isNot(contains('sync_state')));
+      first.close();
+      final next = await open();
+      chain.ranges.clear();
+      chain.trees.clear();
+      await next.refresh();
+      expect(chain.ranges, isEmpty);
+      expect(chain.trees, isEmpty);
+      chain.chainHeight = 151;
+      await next.refresh();
+      expect(chain.ranges, [(151, 151)]);
+      // The tree state the scan starts from.
+      expect(chain.trees, [150]);
+    });
+
     for (final named in [true, false]) {
       test('scans blocks again that the node replaced at the same height, '
           'whose tip has ${named ? 'a' : 'no'} hash', () async {
