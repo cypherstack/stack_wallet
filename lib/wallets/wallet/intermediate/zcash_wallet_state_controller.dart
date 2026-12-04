@@ -390,6 +390,8 @@ class ZcashStackStateMapper {
   /// A send that pays [ownAddresses] only, as a move of funds to Ironwood
   /// does, is a transfer to self. [moveFees] has the fee of each move of
   /// transparent coins, by txid: the wallet has no other record of them.
+  /// [moveAmounts] has what each move brought to Ironwood: a transfer from
+  /// Orchard also returns change to Orchard, which is not what was moved.
   /// Those of [unminedMoves] that [history] does not hold are listed as not
   /// confirmed.
   List<TransactionV2> transactions(
@@ -399,6 +401,7 @@ class ZcashStackStateMapper {
     int? chainHeight,
     Set<String> ownAddresses = const {},
     Map<String, int> moveFees = const {},
+    Map<String, int> moveAmounts = const {},
     List<ZcashUnminedMove> unminedMoves = const [],
   }) {
     final mined = {
@@ -417,6 +420,7 @@ class ZcashStackStateMapper {
           timestamps[entry.txid],
           ownAddresses,
           moveFees[entry.txid.toLowerCase()],
+          moveAmounts[entry.txid.toLowerCase()],
         ),
       if (chainHeight != null)
         for (final record in unminedSends(history, pendingSends, chainHeight))
@@ -459,6 +463,7 @@ class ZcashStackStateMapper {
     int? timestamp,
     Set<String> ownAddresses,
     int? moveFee,
+    int? moveAmount,
   ) {
     // The scan reports a fee only for transparent activity, and the wallet's
     // own sends and moves record theirs. When none does, the amount of a
@@ -494,6 +499,9 @@ class ZcashStackStateMapper {
         // What the wallet sent to itself, not the change with it.
         if (toSelf && pending != null)
           _output(_paymentTotal(pending), walletOwns: true)
+        // What a recorded move moved, not the change with it either.
+        else if (toSelf && moveAmount != null)
+          _output(moveAmount, walletOwns: true)
         else if (entry.receivedZatoshis > 0)
           _output(entry.receivedZatoshis, walletOwns: true),
       ],

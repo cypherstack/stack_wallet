@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -71,6 +72,51 @@ class ZcashSendUnansweredException implements Exception {
       'it syncs, until block $expiryHeight. Do not send it again.';
 }
 
+/// Where the move of a wallet's Orchard funds to Ironwood stands.
+class ZcashOrchardMigration {
+  const ZcashOrchardMigration({
+    required this.movable,
+    required this.transfersLeft,
+    required this.chainHeight,
+    this.nextAmount,
+    this.nextHeight,
+    this.nextWasSent = false,
+    this.secondsPerBlock = 75,
+  });
+
+  /// What the transfers that are left move, in total. The rest of the
+  /// Orchard funds is their fees and what is too little for a transfer.
+  final Amount movable;
+
+  /// How many transfers that takes, one transaction each.
+  final int transfersLeft;
+
+  /// The height of the chain as of the last sync.
+  final int chainHeight;
+
+  /// What the scheduled transfer moves. Null when none is scheduled.
+  final Amount? nextAmount;
+
+  /// The block the scheduled transfer is sent at, not before.
+  final int? nextHeight;
+
+  /// Whether the scheduled transfer was handed to a node and is not mined.
+  final bool nextWasSent;
+
+  /// How long a block takes at [chainHeight].
+  final int secondsPerBlock;
+
+  /// Whether the scheduled transfer can be prepared now.
+  bool get nextIsDue =>
+      nextHeight != null && (nextWasSent || chainHeight >= nextHeight!);
+
+  /// About how long it is until the scheduled transfer can be prepared.
+  /// Null when none is scheduled or it is due.
+  Duration? get nextWait => nextHeight == null || nextIsDue
+      ? null
+      : Duration(seconds: (nextHeight! - chainHeight) * secondsPerBlock);
+}
+
 class ZcashWallet extends Bip39Wallet<Zcash> {
   /// Takes the coin where other wallets take its network: regtest is a
   /// [Zcash] on the test network, which the network alone does not identify.
@@ -114,6 +160,9 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   }
 
   final _sendMutex = Mutex();
+
+  /// What the schedule of a transfer from Orchard is drawn with.
+  Random _orchardRandom = Random.secure();
 
   /// The txids of the sends a node has answered [_tendSends] for.
   final _resubmitted = <String>{};
@@ -276,6 +325,9 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     }
     _saplingParameterResolver = resolver;
   }
+
+  @visibleForTesting
+  void configureOrchardRandom(Random random) => _orchardRandom = random;
 
   void configureRegtestConsensus({required int nu63ActivationHeight}) {
     if (cryptoCurrency.nativeNetwork != zcash.ZcashNetwork.regtest) {
@@ -599,6 +651,44 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     await _releaseCurrentPrepared();
     final pending = await pendingStore.load();
     reconcileLeftoverSends(pending, snapshot);
+    ZcashOrchardTransferRecord? orchardTransfer;
+    if (moveFrom == ZcashMovablePool.orchard) {
+      orchardTransfer = await _orchardTransfer(
+        pendingStore,
+        persisted.syncState,
+        snapshot.chainHeight,
+        schedule: true,
+      );
+      if (orchardTransfer == null) {
+        throw const ZcashMoveException(
+          'This wallet has no Orchard funds that a transfer can move.',
+        );
+      }
+      if (orchardTransfer.wasSubmitted) {
+        final sent = orchardTransfer;
+        final prepared = ZcashPreparedOrchardTransfer(
+          transfer: sent,
+          transactionHex: sent.transactionHex!,
+          txid: sent.txid!,
+          noteZatoshis: ZcashProductionWalletSendService.unspentOrchardNotes(
+            persisted.syncState,
+          ).firstWhere((note) => note.nullifier == sent.noteNullifier).value,
+          sessionGeneration: session.generation,
+          encodedRecipient: ironwoodChange,
+        );
+        await pendingStore.save(pending);
+        _preparedSend = prepared;
+        _preparedSession = session;
+        return prepared;
+      }
+      if (snapshot.chainHeight < orchardTransfer.broadcastHeight) {
+        throw ZcashMoveException(
+          'The next transfer is scheduled for block '
+          '${orchardTransfer.broadcastHeight}. The chain is at block '
+          '${snapshot.chainHeight}.',
+        );
+      }
+    }
     final prepared = await _sendService.prepare(
       ZcashSendPreparationRequest(
         network: cryptoCurrency.nativeNetwork,
@@ -620,6 +710,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         unavailableOutpoints: await _unavailableOutpointsAt(
           snapshot.chainHeight,
         ),
+        orchardTransfer: orchardTransfer,
         onWitnessProgress: onWitnessProgress,
       ),
     );
@@ -665,7 +756,101 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         ZcashMovablePool.transparent,
         transparent.map((coin) => coin.valueZatoshis),
       ),
+      ZcashMovablePool.orchard: _amount(
+        _orchardParts(persisted.syncState).fold(0, (sum, part) => sum + part),
+      ),
     };
+  }
+
+  /// The denominations the transfers of ZIP 318 still move out of the
+  /// Orchard notes of [state].
+  static List<int> _orchardParts(zcash.ZcashWalletSyncState state) => [
+    for (final note in ZcashProductionWalletSendService.unspentOrchardNotes(
+      state,
+    ))
+      ...ZcashProductionWalletSendService.orchardTransferParts(note.value),
+  ];
+
+  /// Where the move of the wallet's Orchard funds to Ironwood stands, as of
+  /// the last sync. With [schedule], the next transfer is drawn first when
+  /// none is scheduled: its amount, and the block it is sent at.
+  ///
+  /// Orchard funds move as ZIP 318 describes, so that the amounts that cross
+  /// between the pools say little about the wallet: in transfers of 1, 2 or
+  /// 5 times a power of ten, 0.01 ZEC at least, one transaction each, each
+  /// sent a random time after the one before it was mined.
+  Future<ZcashOrchardMigration> orchardMigration({bool schedule = false}) =>
+      _sendMutex.protect(() async {
+        final persisted = await _stateStore?.load();
+        final store = _pendingSendStore;
+        if (persisted == null || store == null) {
+          return ZcashOrchardMigration(
+            movable: _amount(0),
+            transfersLeft: 0,
+            chainHeight: 0,
+          );
+        }
+        final height = persisted.observedChainHeight;
+        final parts = _orchardParts(persisted.syncState);
+        final next = await _orchardTransfer(
+          store,
+          persisted.syncState,
+          height,
+          schedule: schedule,
+        );
+        return ZcashOrchardMigration(
+          movable: _amount(parts.fold(0, (sum, part) => sum + part)),
+          transfersLeft: parts.length,
+          chainHeight: height,
+          nextAmount: next == null ? null : _amount(next.denominationZatoshis),
+          nextHeight: next?.broadcastHeight,
+          nextWasSent: next?.wasSubmitted ?? false,
+          // A block takes 75 seconds, and a third of that from NU7 on.
+          secondsPerBlock:
+              75 ~/
+              ZcashProductionWalletSendService.orchardTransferParameters(
+                cryptoCurrency.nativeNetwork,
+                _regtestNu63ActivationHeight,
+              ).blockSpacing.blocksPerReferenceBlock(height),
+        );
+      });
+
+  /// The wallet's next transfer of Orchard funds as of [chainHeight]: the
+  /// stored one, while its note is unspent and it can still be mined. When
+  /// that one was mined or can no longer be, [schedule] draws the next and
+  /// stores it. Null when none is scheduled, or no note funds one.
+  Future<ZcashOrchardTransferRecord?> _orchardTransfer(
+    ZcashEncryptedPendingSendStore store,
+    zcash.ZcashWalletSyncState state,
+    int chainHeight, {
+    required bool schedule,
+  }) async {
+    final stored = await store.loadOrchardTransfer();
+    if (stored != null &&
+        chainHeight < stored.expiryHeight &&
+        ZcashProductionWalletSendService.unspentOrchardNotes(state)
+            .any((note) => note.nullifier == stored.noteNullifier)) {
+      return stored;
+    }
+    if (!schedule) return null;
+    final ZcashOrchardTransferRecord? next;
+    try {
+      next = ZcashProductionWalletSendService.scheduleOrchardTransfer(
+        state: state,
+        chainHeight: chainHeight,
+        parameters: ZcashProductionWalletSendService.orchardTransferParameters(
+          cryptoCurrency.nativeNetwork,
+          _regtestNu63ActivationHeight,
+        ),
+        random: _orchardRandom,
+      );
+    } on zcash.ZcashModelException catch (e) {
+      throw ZcashMoveException(
+        'The next transfer could not be scheduled: ${e.message}',
+      );
+    }
+    if (next != null || stored != null) await store.saveOrchardTransfer(next);
+    return next;
   }
 
   /// Prepares a transaction that moves the funds of [pool] to the wallet's
@@ -675,8 +860,14 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   /// One transaction moves at most the 50 largest notes or coins. What is
   /// left takes another move.
   ///
-  /// A move of Sapling funds reads the blocks since its oldest note for the
-  /// notes' witnesses, which can be many. [onWitnessProgress] is told how
+  /// From Orchard, the transaction is the next transfer of
+  /// [orchardMigration], which is scheduled first when none is. It is
+  /// refused with a [ZcashMoveException] until the block it is scheduled
+  /// for. A transfer that was sent and is not mined is prepared again as the
+  /// same transaction, so that confirming it hands it to the node again.
+  ///
+  /// A move of Sapling or Orchard funds reads the blocks since its oldest
+  /// note for the notes' witnesses, which can be many. [onWitnessProgress] is told how
   /// many of them are read, a piece at a time. Once [cancellation] is
   /// cancelled the reading stops at the next piece, a move that was prepared
   /// all the same is dropped, and this throws [ZcashMoveCancelledException].
@@ -841,6 +1032,31 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
                   chainHeight,
                   transactionHex,
                 );
+            // A transfer from Orchard is kept with its transaction from its
+            // first submission on, so that it can be handed to a node again.
+            final firstTransfer =
+                prepared is ZcashPreparedOrchardTransfer &&
+                    !prepared.isResubmission
+                ? prepared.transfer
+                : null;
+            if (firstTransfer != null) {
+              await store.saveOrchardTransfer(
+                firstTransfer.submittedAs(
+                  txid: prepared.txid,
+                  transactionHex: transactionHex,
+                ),
+              );
+              // Recorded as the other moves are: listed until a block holds
+              // it, with the fee the node does not report.
+              await store.updateMoves(
+                (moves) => moves[prepared.txid.toLowerCase()] = ZcashMoveRecord(
+                  feeZatoshis: firstTransfer.feeZatoshis,
+                  expiryHeight: firstTransfer.expiryHeight,
+                  movedZatoshis: firstTransfer.denominationZatoshis,
+                  pool: 'orchard',
+                ),
+              );
+            }
             try {
               final txid = await session.submitTransactionHex(transactionHex);
               if (prepared is ZcashPreparedTransparentMove) {
@@ -851,12 +1067,16 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
               // Only a first submission that the node refused, or that
               // never left the wallet, says the coins are free: an earlier
               // one may have reached the node.
-              if (recorded &&
-                  (error is ZcashBroadcastRejectedException ||
-                      error is ZcashNotSubmittedException)) {
+              final free =
+                  error is ZcashBroadcastRejectedException ||
+                  error is ZcashNotSubmittedException;
+              if (free && (recorded || firstTransfer != null)) {
                 await store.updateMoves(
                   (moves) => moves.remove(prepared.txid.toLowerCase()),
                 );
+              }
+              if (free && firstTransfer != null) {
+                await store.saveOrchardTransfer(firstTransfer.notSubmitted);
               }
               rethrow;
             }
@@ -873,7 +1093,11 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
                   record.txid.toLowerCase() == prepared.txid.toLowerCase(),
             )
             .firstOrNull;
-        if (prepared is ZcashPreparedTransparentMove) {
+        if (prepared is ZcashPreparedOrchardTransfer) {
+          // Its record says whether a node may have it. Preparing it again
+          // reads that record.
+          _preparedSend = null;
+        } else if (prepared is ZcashPreparedTransparentMove) {
           // It has no pending record. The wallet's own record of it says
           // whether a submission may have reached the node.
           final moves = await store.loadMoves();
@@ -1210,6 +1434,11 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       ownAddresses: {await _ironwoodChangeAddress()},
       moveFees: {
         for (final entry in moves.entries) entry.key: entry.value.feeZatoshis,
+      },
+      moveAmounts: {
+        for (final entry in moves.entries)
+          if (entry.value.movedZatoshis > 0)
+            entry.key: entry.value.movedZatoshis,
       },
       unminedMoves: unminedMoves,
     );

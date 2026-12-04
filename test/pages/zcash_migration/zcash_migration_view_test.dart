@@ -36,6 +36,24 @@ final _coin = Zcash(CryptoCurrencyNetwork.main);
 Amount _zatoshis(int value) =>
     Amount(rawValue: BigInt.from(value), fractionDigits: _coin.fractionDigits);
 
+ZcashOrchardMigration _orchard({
+  int movable = 0,
+  int transfersLeft = 0,
+  int chainHeight = 1000,
+  int? nextAmount,
+  int? nextHeight,
+  bool nextWasSent = false,
+  int secondsPerBlock = 75,
+}) => ZcashOrchardMigration(
+  movable: _zatoshis(movable),
+  transfersLeft: transfersLeft,
+  chainHeight: chainHeight,
+  nextAmount: nextAmount == null ? null : _zatoshis(nextAmount),
+  nextHeight: nextHeight,
+  nextWasSent: nextWasSent,
+  secondsPerBlock: secondsPerBlock,
+);
+
 bool _enabled(WidgetTester tester, ZcashMovablePool pool) => tester
     .widget<PrimaryButton>(find.byKey(Key('zcash_move_${pool.name}')))
     .enabled;
@@ -87,9 +105,12 @@ void main() {
           funds: {
             ZcashMovablePool.sapling: _zatoshis(250000),
             ZcashMovablePool.transparent: _zatoshis(0),
+            ZcashMovablePool.orchard: _zatoshis(0),
           },
+          orchard: _orchard(),
           format: (amount) => '${amount.raw} zatoshis',
           onMove: moved.add,
+          onScheduleOrchard: () {},
         ),
       ),
     );
@@ -110,6 +131,121 @@ void main() {
     await tester.tap(find.byKey(const Key('zcash_move_transparent')));
     await tester.tap(find.byKey(const Key('zcash_move_sapling')));
     expect(moved, [ZcashMovablePool.sapling]);
+
+    // A wallet without Orchard funds has nothing to schedule.
+    expect(find.text('Nothing to move.'), findsOneWidget);
+    expect(
+      tester
+          .widget<PrimaryButton>(
+            find.byKey(const Key('zcash_schedule_orchard')),
+          )
+          .enabled,
+      isFalse,
+    );
+  });
+
+  testWidgets('the Orchard funds move one scheduled transaction at a time', (
+    tester,
+  ) async {
+    final moved = <ZcashMovablePool>[];
+    var scheduled = 0;
+    Future<void> show(ZcashOrchardMigration orchard) => pump(
+      tester,
+      Scaffold(
+        body: ZcashMigrationPanel(
+          funds: {
+            ZcashMovablePool.sapling: _zatoshis(0),
+            ZcashMovablePool.transparent: _zatoshis(0),
+            ZcashMovablePool.orchard: orchard.movable,
+          },
+          orchard: orchard,
+          format: (amount) => '${amount.raw} zatoshis',
+          onMove: moved.add,
+          onScheduleOrchard: () => scheduled++,
+        ),
+      ),
+    );
+    String status() => tester
+        .widget<Text>(find.byKey(const Key('zcash_orchard_status')))
+        .data!;
+
+    // Nothing is scheduled: the one button draws the next transaction.
+    await show(_orchard(movable: 370000000, transfersLeft: 4));
+    expect(
+      tester.widget<Text>(find.byKey(const Key('zcash_movable_orchard'))).data,
+      '370000000 zatoshis in 4 transactions',
+    );
+    expect(status(), 'No transaction is scheduled.');
+    expect(find.byKey(const Key('zcash_move_orchard')), findsNothing);
+    await tester.tap(find.byKey(const Key('zcash_schedule_orchard')));
+    expect(scheduled, 1);
+
+    // Scheduled for a later block: it cannot be moved yet.
+    await show(
+      _orchard(
+        movable: 370000000,
+        transfersLeft: 4,
+        chainHeight: 1000,
+        nextAmount: 200000000,
+        nextHeight: 1144,
+      ),
+    );
+    expect(
+      status(),
+      'The next transaction, of 200000000 zatoshis, is scheduled for block '
+      '1144, in about 3 hours.',
+    );
+    expect(find.byKey(const Key('zcash_schedule_orchard')), findsNothing);
+    expect(_enabled(tester, ZcashMovablePool.orchard), isFalse);
+    await tester.tap(find.byKey(const Key('zcash_move_orchard')));
+    expect(moved, isEmpty);
+
+    // The chain reached its block.
+    await show(
+      _orchard(
+        movable: 370000000,
+        transfersLeft: 4,
+        chainHeight: 1144,
+        nextAmount: 200000000,
+        nextHeight: 1144,
+      ),
+    );
+    expect(status(), 'The next transaction, of 200000000 zatoshis, is ready.');
+    expect(_enabled(tester, ZcashMovablePool.orchard), isTrue);
+    await tester.tap(find.byKey(const Key('zcash_move_orchard')));
+    expect(moved, [ZcashMovablePool.orchard]);
+
+    // Sent and not mined: the same transaction can be sent again.
+    await show(
+      _orchard(
+        movable: 370000000,
+        transfersLeft: 4,
+        chainHeight: 1150,
+        nextAmount: 200000000,
+        nextHeight: 1144,
+        nextWasSent: true,
+      ),
+    );
+    expect(status(), contains('was sent and is not mined yet'));
+    expect(find.text('Send again'), findsOneWidget);
+    expect(_enabled(tester, ZcashMovablePool.orchard), isTrue);
+
+    // One transaction left, due in under an hour and a half.
+    await show(
+      _orchard(
+        movable: 1000000,
+        transfersLeft: 1,
+        chainHeight: 1000,
+        nextAmount: 1000000,
+        nextHeight: 1040,
+        secondsPerBlock: 25,
+      ),
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('zcash_movable_orchard'))).data,
+      '1000000 zatoshis in 1 transaction',
+    );
+    expect(status(), contains('in about 16 minutes.'));
   });
 
   for (final os in ['android', 'linux']) {
@@ -118,6 +254,7 @@ void main() {
       Util.layoutPlatform = platform.FakePlatform(operatingSystem: os);
       final wallet = _Wallets.wallet
         ..prepared.clear()
+        ..scheduled.clear()
         ..refusal = const ZcashMoveException(
           'These Sapling funds were received more than 20000 blocks ago.',
         );
@@ -137,6 +274,8 @@ void main() {
 
       expect(wallet.prepared, [ZcashMovablePool.sapling]);
       expect(find.text('The funds were not moved'), findsOneWidget);
+      // The Orchard funds were read without scheduling anything.
+      expect(wallet.scheduled, [false]);
       expect(
         find.text(
           'These Sapling funds were received more than 20000 blocks ago.',
@@ -178,6 +317,29 @@ void main() {
       expect(find.byType(ConfirmTransactionView), findsNothing);
       expect(find.byType(ZcashMigrationView), findsOneWidget);
       expect(wallet.cancelled.single.vExtraData, wallet.txData.vExtraData);
+    });
+
+    testWidgets('$os: scheduling the next Orchard transaction shows when it '
+        'is due', (tester) async {
+      Util.layoutPlatform = platform.FakePlatform(operatingSystem: os);
+      final wallet = _Wallets.wallet
+        ..prepared.clear()
+        ..scheduled.clear()
+        ..refusal = null;
+      await pump(tester, const ZcashMigrationView(walletId: 'zcash'));
+      await tester.pump();
+      expect(find.text('No transaction is scheduled.'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('zcash_schedule_orchard')));
+      await tester.pumpAndSettle();
+
+      expect(wallet.scheduled, [false, true]);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('zcash_orchard_status'))).data,
+        contains('is scheduled for block 1144'),
+      );
+      expect(_enabled(tester, ZcashMovablePool.orchard), isFalse);
+      expect(wallet.prepared, isEmpty);
     });
 
     testWidgets('$os: the dialog of a move says how many blocks are read, '
@@ -323,6 +485,9 @@ class _Prefs extends ChangeNotifier implements Prefs {
 class _Wallet extends Fake implements ZcashWallet {
   final prepared = <ZcashMovablePool>[];
   final cancelled = <TxData>[];
+
+  /// Whether each read of the Orchard funds asked to schedule a transaction.
+  final scheduled = <bool>[];
   Exception? refusal;
 
   /// The Sapling funds the wallet reports as movable.
@@ -355,11 +520,27 @@ class _Wallet extends Fake implements ZcashWallet {
   Future<Map<ZcashMovablePool, Amount>> movableFunds() async => {
     ZcashMovablePool.sapling: _zatoshis(sapling),
     ZcashMovablePool.transparent: _zatoshis(0),
+    ZcashMovablePool.orchard: _zatoshis(370000000),
   };
 
   /// What the view gave the move that is being prepared.
   void Function(int scannedBlocks, int totalBlocks)? reportRead;
   ZcashMoveCancellation? cancellation;
+
+  @override
+  Future<ZcashOrchardMigration> orchardMigration({
+    bool schedule = false,
+  }) async {
+    scheduled.add(schedule);
+    return scheduled.contains(true)
+        ? _orchard(
+            movable: 370000000,
+            transfersLeft: 4,
+            nextAmount: 200000000,
+            nextHeight: 1144,
+          )
+        : _orchard(movable: 370000000, transfersLeft: 4);
+  }
 
   @override
   Future<TxData> prepareMoveToIronwood(

@@ -72,6 +72,85 @@ final class ZcashMoveRecord {
   };
 }
 
+/// The next transfer of the wallet's Orchard funds to Ironwood (ZIP 318):
+/// what was drawn for it when it was scheduled, and its transaction once
+/// that was handed to a node. The pending sends are for Sapling and Ironwood
+/// notes, so such a transfer has no record there.
+final class ZcashOrchardTransferRecord {
+  const ZcashOrchardTransferRecord({
+    required this.noteNullifier,
+    required this.denominationZatoshis,
+    required this.feeZatoshis,
+    required this.broadcastHeight,
+    required this.expiryHeight,
+    this.txid,
+    this.transactionHex,
+  }) : assert((txid == null) == (transactionHex == null));
+
+  factory ZcashOrchardTransferRecord.fromJson(Map<String, Object?> json) =>
+      ZcashOrchardTransferRecord(
+        noteNullifier: json['note'] as String,
+        denominationZatoshis: json['denomination'] as int,
+        feeZatoshis: json['fee'] as int,
+        broadcastHeight: json['broadcast'] as int,
+        expiryHeight: json['expiry'] as int,
+        txid: json['txid'] as String?,
+        transactionHex: json['transaction'] as String?,
+      );
+
+  /// The nullifier of the Orchard note that funds the transfer.
+  final String noteNullifier;
+
+  /// What crosses to Ironwood: one of ZIP 318's denominations.
+  final int denominationZatoshis;
+  final int feeZatoshis;
+
+  /// The transfer is not sent before this height. Drawn once, so that asking
+  /// again does not draw a shorter wait.
+  final int broadcastHeight;
+
+  /// The transfer cannot be mined from this height on.
+  final int expiryHeight;
+
+  /// Set from the first submission on, with the transaction, which is kept
+  /// so that it can be handed to a node again.
+  final String? txid;
+  final String? transactionHex;
+
+  bool get wasSubmitted => txid != null;
+
+  ZcashOrchardTransferRecord submittedAs({
+    required String txid,
+    required String transactionHex,
+  }) => ZcashOrchardTransferRecord(
+    noteNullifier: noteNullifier,
+    denominationZatoshis: denominationZatoshis,
+    feeZatoshis: feeZatoshis,
+    broadcastHeight: broadcastHeight,
+    expiryHeight: expiryHeight,
+    txid: txid.toLowerCase(),
+    transactionHex: transactionHex,
+  );
+
+  ZcashOrchardTransferRecord get notSubmitted => ZcashOrchardTransferRecord(
+    noteNullifier: noteNullifier,
+    denominationZatoshis: denominationZatoshis,
+    feeZatoshis: feeZatoshis,
+    broadcastHeight: broadcastHeight,
+    expiryHeight: expiryHeight,
+  );
+
+  Map<String, Object?> toJson() => {
+    'note': noteNullifier,
+    'denomination': denominationZatoshis,
+    'fee': feeZatoshis,
+    'broadcast': broadcastHeight,
+    'expiry': expiryHeight,
+    'txid': ?txid,
+    'transaction': ?transactionHex,
+  };
+}
+
 /// An account-bound store kept separate from the sync checkpoint.
 ///
 /// Sync checkpoints and send reservations have different commit points. A
@@ -91,6 +170,9 @@ final class ZcashEncryptedPendingSendStore {
 
   /// Optional in the payload: absent until a move is recorded.
   static const _movesField = 'moves';
+
+  /// Optional in the payload: absent while no Orchard transfer is scheduled.
+  static const _orchardField = 'orchard_transfer';
   static final _cipher = AesGcm.with256bits();
 
   final String path;
@@ -111,13 +193,17 @@ final class ZcashEncryptedPendingSendStore {
 
   Future<void> save(zcash.IronwoodPendingSendState state) =>
       withZcashFileLock(path, () async {
-        Object? moves;
+        Map<String, Object?>? payload;
         try {
-          moves = (await _loadPayload())?[_movesField];
+          payload = await _loadPayload();
         } on ZcashStatePersistenceException {
           // A file that cannot be read is replaced, as before it held moves.
         }
-        await _save(pending: state.toJson(), moves: moves);
+        await _save(
+          pending: state.toJson(),
+          moves: payload?[_movesField],
+          orchard: payload?[_orchardField],
+        );
       });
 
   /// The recorded moves, by lower-case txid.
@@ -135,8 +221,38 @@ final class ZcashEncryptedPendingSendStore {
     await _save(
       pending: _pendingOf(payload).toJson(),
       moves: {for (final move in moves.entries) move.key: move.value.toJson()},
+      orchard: payload?[_orchardField],
     );
   });
+
+  /// The next transfer of Orchard funds, or null when none is scheduled.
+  Future<ZcashOrchardTransferRecord?> loadOrchardTransfer() =>
+      withZcashFileLock(path, () async => _orchardOf(await _loadPayload()));
+
+  /// Stores [transfer] as the next transfer of Orchard funds, or none.
+  Future<void> saveOrchardTransfer(ZcashOrchardTransferRecord? transfer) =>
+      withZcashFileLock(path, () async {
+        final payload = await _loadPayload();
+        await _save(
+          pending: _pendingOf(payload).toJson(),
+          moves: payload?[_movesField],
+          orchard: transfer?.toJson(),
+        );
+      });
+
+  static ZcashOrchardTransferRecord? _orchardOf(Map<String, Object?>? payload) {
+    final stored = payload?[_orchardField];
+    if (stored == null) return null;
+    try {
+      return ZcashOrchardTransferRecord.fromJson(
+        (stored as Map).cast<String, Object?>(),
+      );
+    } on Object {
+      throw const ZcashStatePersistenceException(
+        'pending-send state holds a malformed Orchard transfer',
+      );
+    }
+  }
 
   static zcash.IronwoodPendingSendState _pendingOf(
     Map<String, Object?>? payload,
@@ -218,6 +334,7 @@ final class ZcashEncryptedPendingSendStore {
   Future<void> _save({
     required Map<String, Object?> pending,
     required Object? moves,
+    required Object? orchard,
   }) async {
     await _refuseSymlink(path);
     await _refuseSymlink('$path.tmp');
@@ -235,6 +352,7 @@ final class ZcashEncryptedPendingSendStore {
         'account_fingerprint': accountFingerprint,
         'pending': pending,
         _movesField: ?moves,
+        _orchardField: ?orchard,
       }),
     );
     final box = await _cipher.encrypt(
