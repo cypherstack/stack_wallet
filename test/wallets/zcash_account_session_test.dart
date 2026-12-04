@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fake_async/fake_async.dart';
@@ -320,6 +321,81 @@ void main() {
     expect(client.closeCalls, 1);
   });
 
+  test('connects through the proxy it is given, with the deadline of a '
+      'direct connection', () async {
+    final proxy = (host: InternetAddress.loopbackIPv4, port: 9050);
+    final endpoints = <ZcashEndpoint>[];
+    var answers = true;
+    final session = ZcashAccountSession(
+      network: zcash.ZcashNetwork.mainnet,
+      clientFactory: (endpoint) {
+        endpoints.add(endpoint);
+        return FakeLightwalletdClient(
+          chainName: 'main',
+          tipHeight: 42,
+          neverInfo: !answers,
+        );
+      },
+      requestTimeout: const Duration(milliseconds: 50),
+    );
+
+    await session.replaceNode(node(), proxy: proxy);
+
+    expect(endpoints.single.proxy, proxy);
+    expect(
+      endpoints.single,
+      isNot(ZcashEndpoint.fromNode(node(), zcash.ZcashNetwork.mainnet)),
+    );
+
+    // The deadline of a direct connection, 30 seconds by default, leaves the
+    // first request through Tor time to wait for a circuit.
+    answers = false;
+    await expectLater(
+      session.replaceNode(node(), proxy: proxy),
+      throwsA(
+        isA<ZcashReadinessTimeoutException>().having(
+          (error) => error.timeout,
+          'timeout',
+          const Duration(milliseconds: 50),
+        ),
+      ),
+    );
+
+    answers = true;
+    await session.replaceNode(node());
+    expect(endpoints.last.proxy, isNull);
+    await session.close();
+  });
+
+  test('an onion node is reached only through the proxy, which resolves its '
+      'name', () async {
+    final endpoints = <ZcashEndpoint>[];
+    final session = ZcashAccountSession(
+      network: zcash.ZcashNetwork.mainnet,
+      clientFactory: (endpoint) {
+        endpoints.add(endpoint);
+        return FakeLightwalletdClient(chainName: 'main', tipHeight: 42);
+      },
+    );
+    final name = 'a' * 56;
+
+    // Without it the system's resolver would be asked for the name.
+    for (final host in ['https://$name.onion', '$name.ONION', '$name.onion.']) {
+      await expectLater(
+        session.replaceNode(node(host: host)),
+        throwsA(isA<ZcashNodeSettingsException>()),
+        reason: host,
+      );
+    }
+    expect(endpoints, isEmpty);
+
+    final proxy = (host: InternetAddress.loopbackIPv4, port: 9050);
+    await session.replaceNode(node(host: '$name.onion'), proxy: proxy);
+    expect(endpoints.single.proxy, proxy);
+    expect(endpoints.single.host, '$name.onion');
+    await session.close();
+  });
+
   test('bounds getTipHeight and closes the timed-out candidate', () async {
     final client = FakeLightwalletdClient(
       chainName: 'main',
@@ -525,6 +601,63 @@ void main() {
     },
   );
 
+  test('only the validated endpoint and route can submit', () async {
+    final client = SubmittingLightwalletdClient();
+    final session = ZcashAccountSession(
+      network: zcash.ZcashNetwork.mainnet,
+      clientFactory: (_) => client,
+    );
+    addTearDown(session.close);
+    final proxy = (host: InternetAddress.loopbackIPv4, port: 9050);
+    expect(session.canSubmit, isFalse);
+    await session.replaceNode(node(), proxy: proxy);
+    expect(session.canSubmit, isTrue);
+    expect(session.isReadyFor(node(), proxy: proxy), isTrue);
+    expect(session.isReadyFor(node()), isFalse);
+    expect(
+      session.isReadyFor(node(host: 'another.example'), proxy: proxy),
+      isFalse,
+    );
+    session.invalidateDispatch();
+    expect(client.closeCalls, 1);
+    expect(await session.ping(), isFalse);
+    expect(session.isReadyFor(node(), proxy: proxy), isFalse);
+    expect(session.canSubmit, isFalse);
+    await expectLater(
+      session.submitTransactionHex('00'),
+      throwsA(isA<ZcashNotSubmittedException>()),
+    );
+    expect(client.submitted, isEmpty);
+  });
+
+  test('a pending replacement prevents dispatch to the old node', () async {
+    final active = SubmittingLightwalletdClient();
+    final answer = Completer<zcash.LightdInfo>();
+    final candidate = FakeLightwalletdClient(
+      chainName: 'main',
+      tipHeight: 43,
+      infoCompleter: answer,
+    );
+    final clients = [active, candidate];
+    final session = ZcashAccountSession(
+      network: zcash.ZcashNetwork.mainnet,
+      clientFactory: (_) => clients.removeAt(0),
+    );
+    addTearDown(session.close);
+    await session.replaceNode(node());
+    final opening = session.replaceNode(node(host: 'replacement.example'));
+    try {
+      await expectLater(
+        session.submitTransactionHex('00'),
+        throwsA(isA<ZcashNotSubmittedException>()),
+      );
+      expect(active.submitted, isEmpty);
+    } finally {
+      answer.complete(zcash.LightdInfo(chainName: 'main'));
+      await opening;
+    }
+  });
+
   test('close prevents an in-flight replacement from installing', () async {
     final active = FakeLightwalletdClient(chainName: 'main', tipHeight: 42);
     final delayedInfo = Completer<zcash.LightdInfo>();
@@ -545,10 +678,13 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(candidate.infoCalls, 1);
 
+    // The close ends the replacement at once, so listen before it.
+    final closed = expectLater(replacement, throwsStateError);
     await session.close();
+    await closed;
     delayedInfo.complete(zcash.LightdInfo(chainName: 'main'));
+    await Future<void>.delayed(Duration.zero);
 
-    await expectLater(replacement, throwsStateError);
     expect(session.generation, 2);
     expect(active.closeCalls, 1);
     expect(candidate.closeCalls, 1);

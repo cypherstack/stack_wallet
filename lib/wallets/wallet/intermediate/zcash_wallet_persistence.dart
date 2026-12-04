@@ -36,8 +36,14 @@ String zcashWalletPersistencePath({
 String zcashWalletDatabaseKey(String walletId) =>
     'zcash_wallet_db_key_$walletId';
 
+/// The username and password the wallet gives Tor's proxy for its own
+/// connection to the node.
+String zcashTorIsolationKey(String walletId) =>
+    'zcash_tor_isolation_v1_$walletId';
+
 List<String> zcashWalletPersistenceKeys(String walletId) => [
   zcashWalletDatabaseKey(walletId),
+  zcashTorIsolationKey(walletId),
 ];
 
 class ZcashStatePersistenceException implements Exception {
