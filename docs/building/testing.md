@@ -46,9 +46,9 @@ the app's own `zcash-ffi` library, against a private regtest chain. It starts
 a `zebrad` and a `lightwalletd` on free local ports, in a temporary directory,
 and stops them when it ends. It covers a new wallet, receiving, a send with a
 memo from broadcast to confirmation, spending received funds, a restore from
-the recovery phrase and birthday, and a payment to a Sapling address. Run it
-through the wrapper, on a Linux
-or macOS host with an app configured with `ZCASH` enabled:
+the recovery phrase and birthday, a payment to a Sapling address, and moving
+Sapling and transparent funds to Ironwood. Run it through the wrapper, on a
+Linux or macOS host with an app configured with `ZCASH` enabled:
 
 ```sh
 bash scripts/zcash_e2e_test.sh          # host desktop

@@ -8,6 +8,70 @@ import '../../../utilities/flutter_secure_storage_interface.dart';
 import 'zcash_wallet_state.dart';
 import 'zcash_wallet_persistence.dart';
 
+/// A move to Ironwood that was handed to the node and that the pending
+/// sends, which are for payments from shielded notes, have no record of: a
+/// move of transparent coins.
+final class ZcashMoveRecord {
+  const ZcashMoveRecord({
+    required this.feeZatoshis,
+    required this.expiryHeight,
+    this.movedZatoshis = 0,
+    this.pool = 'transparent',
+    this.outpoints = const {},
+    this.transactionHex,
+  });
+
+  factory ZcashMoveRecord.fromJson(Map<String, Object?> json) =>
+      ZcashMoveRecord(
+        feeZatoshis: json['fee'] as int,
+        expiryHeight: json['expiry'] as int,
+        movedZatoshis: json['moved'] as int? ?? 0,
+        pool: json['pool'] as String? ?? 'transparent',
+        outpoints: {...(json['outpoints'] as List? ?? const []).cast<String>()},
+        transactionHex: json['tx'] as String?,
+      );
+
+  /// The node does not report the fee of the mined transaction.
+  final int feeZatoshis;
+
+  /// What arrives in Ironwood. The history lists the move with it while no
+  /// block holds the transaction.
+  final int movedZatoshis;
+
+  /// The pool the funds leave.
+  final String pool;
+
+  /// The move cannot be mined from this height on.
+  final int expiryHeight;
+
+  /// The coins the move spends, as `txid:index`. Empty once they are no
+  /// longer held back.
+  final Set<String> outpoints;
+
+  /// The transaction, while no node has answered a submission of it: the
+  /// wallet hands it to the node again as it syncs.
+  final String? transactionHex;
+
+  /// This record once a node has answered, or once the move is in a block
+  /// or can no longer be mined.
+  ZcashMoveRecord get answered => ZcashMoveRecord(
+    feeZatoshis: feeZatoshis,
+    expiryHeight: expiryHeight,
+    movedZatoshis: movedZatoshis,
+    pool: pool,
+    outpoints: outpoints,
+  );
+
+  Map<String, Object?> toJson() => {
+    'fee': feeZatoshis,
+    'expiry': expiryHeight,
+    'moved': movedZatoshis,
+    'pool': pool,
+    'outpoints': outpoints.toList(),
+    'tx': ?transactionHex,
+  };
+}
+
 /// An account-bound store kept separate from the sync checkpoint.
 ///
 /// Sync checkpoints and send reservations have different commit points. A
@@ -24,6 +88,9 @@ final class ZcashEncryptedPendingSendStore {
 
   static const _envelopeVersion = 1;
   static const _payloadVersion = 1;
+
+  /// Optional in the payload: absent until a move is recorded.
+  static const _movesField = 'moves';
   static final _cipher = AesGcm.with256bits();
 
   final String path;
@@ -40,16 +107,68 @@ final class ZcashEncryptedPendingSendStore {
   );
 
   Future<zcash.IronwoodPendingSendState> load() =>
-      withZcashFileLock(path, _load);
+      withZcashFileLock(path, () async => _pendingOf(await _loadPayload()));
 
   Future<void> save(zcash.IronwoodPendingSendState state) =>
-      withZcashFileLock(path, () => _save(state));
+      withZcashFileLock(path, () async {
+        Object? moves;
+        try {
+          moves = (await _loadPayload())?[_movesField];
+        } on ZcashStatePersistenceException {
+          // A file that cannot be read is replaced, as before it held moves.
+        }
+        await _save(pending: state.toJson(), moves: moves);
+      });
 
-  Future<zcash.IronwoodPendingSendState> _load() async {
+  /// The recorded moves, by lower-case txid.
+  Future<Map<String, ZcashMoveRecord>> loadMoves() =>
+      withZcashFileLock(path, () async => _movesOf(await _loadPayload()));
+
+  /// Applies [change] to the recorded moves and stores the result, as one
+  /// step that no other load or save of this store runs into.
+  Future<void> updateMoves(
+    void Function(Map<String, ZcashMoveRecord> moves) change,
+  ) => withZcashFileLock(path, () async {
+    final payload = await _loadPayload();
+    final moves = _movesOf(payload);
+    change(moves);
+    await _save(
+      pending: _pendingOf(payload).toJson(),
+      moves: {for (final move in moves.entries) move.key: move.value.toJson()},
+    );
+  });
+
+  static zcash.IronwoodPendingSendState _pendingOf(
+    Map<String, Object?>? payload,
+  ) => payload == null
+      ? zcash.IronwoodPendingSendState()
+      : zcash.IronwoodPendingSendState.fromJson(
+          (payload['pending'] as Map).cast<String, Object?>(),
+        );
+
+  static Map<String, ZcashMoveRecord> _movesOf(Map<String, Object?>? payload) {
+    final stored = payload?[_movesField];
+    try {
+      return {
+        if (stored is Map)
+          for (final move in stored.entries)
+            move.key as String: ZcashMoveRecord.fromJson(
+              (move.value as Map).cast<String, Object?>(),
+            ),
+      };
+    } on Object {
+      throw const ZcashStatePersistenceException(
+        'pending-send state holds a malformed transparent move',
+      );
+    }
+  }
+
+  /// The decrypted payload, or null when nothing was saved yet.
+  Future<Map<String, Object?>?> _loadPayload() async {
     await _refuseSymlink(path);
     await _removeInterruptedWrite();
     final file = File(path);
-    if (!await file.exists()) return zcash.IronwoodPendingSendState();
+    if (!await file.exists()) return null;
     final encodedKey = await secureStorage.read(key: _keyName);
     if (encodedKey == null) {
       throw const ZcashStatePersistenceException(
@@ -83,9 +202,9 @@ final class ZcashEncryptedPendingSendStore {
           'pending-send payload belongs to another wallet or is malformed',
         );
       }
-      return zcash.IronwoodPendingSendState.fromJson(
-        (payload['pending'] as Map).cast<String, Object?>(),
-      );
+      // Read here, so that a malformed state is reported as a corrupt file.
+      _pendingOf(payload);
+      return payload;
     } on ZcashStatePersistenceException {
       rethrow;
     } on Object {
@@ -96,7 +215,10 @@ final class ZcashEncryptedPendingSendStore {
     }
   }
 
-  Future<void> _save(zcash.IronwoodPendingSendState state) async {
+  Future<void> _save({
+    required Map<String, Object?> pending,
+    required Object? moves,
+  }) async {
     await _refuseSymlink(path);
     await _refuseSymlink('$path.tmp');
     var encodedKey = await secureStorage.read(key: _keyName);
@@ -111,7 +233,8 @@ final class ZcashEncryptedPendingSendStore {
         'version': _payloadVersion,
         'network': network,
         'account_fingerprint': accountFingerprint,
-        'pending': state.toJson(),
+        'pending': pending,
+        _movesField: ?moves,
       }),
     );
     final box = await _cipher.encrypt(

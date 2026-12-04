@@ -10,7 +10,8 @@ set -euo pipefail
 # ZEBRAD_BIN and LIGHTWALLETD_BIN, or from PATH. The suite is tested with
 # zebrad 7.0.0 and lightwalletd 0.6.1.
 #
-# One payment needs the Sapling proving parameters. The wallets download them
+# A payment to a Sapling address and a move of Sapling funds need the Sapling
+# proving parameters. The wallets download them
 # unless SAPLING_PARAMS_DIR names a directory that holds sapling-spend.params
 # and sapling-output.params.
 #
