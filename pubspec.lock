@@ -2750,8 +2750,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "packages/zcash"
-      ref: a9c86f2b1f14f82f01518806eb5eb74699de5352
-      resolved-ref: a9c86f2b1f14f82f01518806eb5eb74699de5352
+      ref: "4fbdd3820df8f8053de52bd953a3492534ebf81b"
+      resolved-ref: "4fbdd3820df8f8053de52bd953a3492534ebf81b"
       url: "https://github.com/ManyMath/zcash.git"
     source: git
     version: "0.0.8"
@@ -2759,8 +2759,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/zcash_flutter"
-      ref: a9c86f2b1f14f82f01518806eb5eb74699de5352
-      resolved-ref: a9c86f2b1f14f82f01518806eb5eb74699de5352
+      ref: "4fbdd3820df8f8053de52bd953a3492534ebf81b"
+      resolved-ref: "4fbdd3820df8f8053de52bd953a3492534ebf81b"
       url: "https://github.com/ManyMath/zcash.git"
     source: git
     version: "0.0.3"
