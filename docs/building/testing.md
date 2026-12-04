@@ -45,8 +45,9 @@ The unit tests in `test/wallets/zcash_*_test.dart` use fakes and need no node.
 the app's own `zcash-ffi` library, against a private regtest chain. It starts
 a `zebrad` and a `lightwalletd` on free local ports, in a temporary directory,
 and stops them when it ends. It covers a new wallet, receiving, a send with a
-memo from broadcast to confirmation, spending received funds, and a restore
-from the recovery phrase and birthday. Run it through the wrapper, on a Linux
+memo from broadcast to confirmation, spending received funds, a restore from
+the recovery phrase and birthday, and a payment to a Sapling address. Run it
+through the wrapper, on a Linux
 or macOS host with an app configured with `ZCASH` enabled:
 
 ```sh
@@ -60,6 +61,10 @@ lightwalletd 0.6.1. The Linux app links the JsonCPP and libsecret that
 `build_app.sh` builds, so a checkout configured another way needs
 `scripts/linux/build_secure_storage_deps.sh` run once. A Linux host without a
 display needs `xvfb-run -a` in front of the command.
+
+The Sapling payment needs the Sapling proving parameters. The wallets download
+them (about 52 MB) as the app does, unless `SAPLING_PARAMS_DIR` names a
+directory that holds `sapling-spend.params` and `sapling-output.params`.
 
 ## Xelis integration tests
 
