@@ -136,9 +136,7 @@ class TxIcon extends ConsumerWidget {
                 height: size.height,
               )
             : SvgPicture.file(
-                File(
-                  assetName,
-                ),
+                File(assetName),
                 width: size.width,
                 height: size.height,
               ),
