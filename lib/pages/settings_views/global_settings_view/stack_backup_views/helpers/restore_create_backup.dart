@@ -42,6 +42,7 @@ import '../../../../../services/trade_notes_service.dart';
 import '../../../../../services/trade_sent_from_stack_service.dart';
 import '../../../../../services/trade_service.dart';
 import '../../../../../services/wallets.dart';
+import '../../../../../services/zcash_sapling_parameters.dart';
 import '../../../../../utilities/enums/backup_frequency_type.dart';
 import '../../../../../utilities/enums/stack_restoring_status.dart';
 import '../../../../../utilities/enums/sync_type_enum.dart';
@@ -501,6 +502,7 @@ abstract class SWB {
 
         case ZcashWallet():
           await wallet.init(isRestore: true);
+          ZcashSaplingParameters.instance.ensureInBackground();
           break;
 
         default:

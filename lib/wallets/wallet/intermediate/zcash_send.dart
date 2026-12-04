@@ -385,7 +385,13 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
       throw ArgumentError('Sending everything takes a single recipient');
     }
     final outputs = [
-      for (final payment in request.payments) _resolveOutput(request, payment),
+      for (final payment in request.payments)
+        _resolveOutput(
+          network: request.network,
+          payment: payment,
+          targetHeight: request.targetHeight,
+          expiryHeight: request.expiryHeight,
+        ),
     ];
     return _prepareIronwood(request, outputs);
   }
@@ -426,20 +432,37 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
     return notes.length;
   }
 
-  zcash.ProposalOutput _resolveOutput(
-    ZcashSendPreparationRequest request,
-    ZcashSendPayment payment,
-  ) {
-    final nativeNetwork = request.network;
+  /// Whether a payment to [recipient], in a transaction that targets
+  /// [targetHeight], has a Sapling output. Such a transaction is proven with
+  /// the Sapling parameters.
+  static bool paysSapling({
+    required zcash.ZcashNetwork network,
+    required String recipient,
+    required int targetHeight,
+  }) =>
+      _resolveOutput(
+        network: network,
+        payment: ZcashSendPayment(recipient: recipient, amountZatoshis: 1),
+        targetHeight: targetHeight,
+        expiryHeight: targetHeight,
+      ).actualOutputPool ==
+      zcash.ProposalOutputPool.sapling;
+
+  static zcash.ProposalOutput _resolveOutput({
+    required zcash.ZcashNetwork network,
+    required ZcashSendPayment payment,
+    required int targetHeight,
+    required int expiryHeight,
+  }) {
     final metadata = zcash.decodeNativeAddress(
       address: payment.recipient,
-      network: nativeNetwork,
+      network: network,
     );
     final inventory =
         metadata.receiverType == zcash.ZcashAddressReceiverType.unified
         ? zcash.inventoryUnifiedAddressReceivers(
             address: payment.recipient,
-            network: nativeNetwork,
+            network: network,
           )
         : null;
     return zcash.resolveProposalOutput(
@@ -450,9 +473,9 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
       ),
       address: metadata,
       unifiedReceivers: inventory,
-      network: zcash.ZcashAddressNetwork.fromJson(request.network.ffiLabel),
-      targetHeight: request.targetHeight,
-      transactionExpiryHeight: request.expiryHeight,
+      network: zcash.ZcashAddressNetwork.fromJson(network.ffiLabel),
+      targetHeight: targetHeight,
+      transactionExpiryHeight: expiryHeight,
       currentUnixTime: DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000,
     );
   }
@@ -535,12 +558,14 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
       final payment = request.payments.single;
       outputs = [
         _resolveOutput(
-          request,
-          ZcashSendPayment(
+          network: request.network,
+          payment: ZcashSendPayment(
             recipient: payment.recipient,
             amountZatoshis: held - fee,
             memo: payment.memo,
           ),
+          targetHeight: request.targetHeight,
+          expiryHeight: request.expiryHeight,
         ),
       ];
     } else {

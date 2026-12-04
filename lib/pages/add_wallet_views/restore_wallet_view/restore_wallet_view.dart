@@ -29,6 +29,7 @@ import '../../../providers/global/secure_store_provider.dart';
 import '../../../providers/providers.dart';
 import '../../../services/transaction_notification_tracker.dart';
 import '../../../services/wallets.dart';
+import '../../../services/zcash_sapling_parameters.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/address_utils.dart';
 import '../../../utilities/assets.dart';
@@ -375,6 +376,7 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
 
             case ZcashWallet():
               await wallet.init(isRestore: true);
+              ZcashSaplingParameters.instance.ensureInBackground();
               break;
 
             default:

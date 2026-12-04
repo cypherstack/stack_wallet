@@ -578,6 +578,56 @@ void main() {
     await wallet.exit();
   });
 
+  test('a payment to a Sapling address fetches the Sapling parameters '
+      'before it takes the send lock', () async {
+    final fetching = Completer<void>();
+    final fetched = Completer<zcash.SaplingProvingParameters>();
+    final wallet = await _wallet(
+      SendClient(),
+      RecordingSendService(),
+      'sapling-parameters-first',
+      saplingParameterResolver: () {
+        fetching.complete();
+        return fetched.future;
+      },
+    );
+    final seed = zcash.nativeMnemonicToSeed(
+      'abandon abandon abandon abandon abandon abandon abandon abandon '
+      'abandon abandon abandon about',
+    );
+    final address = await zcash.deriveAddress(
+      seedHex: seed.seedHex,
+      network: zcash.ZcashNetwork.mainnet,
+    );
+    TxData payment(String to, AddressType type) => TxData(
+      recipients: [
+        TxRecipient(
+          address: to,
+          amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+          isChange: false,
+          addressType: type,
+        ),
+      ],
+    );
+
+    // A payment to a Unified Address has no Sapling output: no download.
+    await wallet.prepareSend(
+      txData: payment(address.ua, AddressType.zcashUnified),
+    );
+    expect(fetching.isCompleted, isFalse);
+
+    final preparing = wallet.prepareSend(
+      txData: payment(address.saplingAddress!, AddressType.zcashSapling),
+    );
+    await fetching.future;
+
+    // The download can take minutes. It does not hold the send lock, which
+    // closing the wallet needs.
+    await wallet.exit().timeout(const Duration(seconds: 1));
+    fetched.completeError(StateError('the download failed'));
+    await expectLater(preparing, throwsStateError);
+  });
+
   test('wallet surfaces a missing Sapling parameter source', () async {
     final wallet = await _wallet(
       SendClient(),
