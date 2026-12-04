@@ -34,6 +34,7 @@ import '../wallets/wallet/impl/grin_wallet.dart';
 import '../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../wallets/wallet/intermediate/lib_salvium_wallet.dart';
+import '../wallets/wallet/intermediate/zcash_wallet_persistence.dart';
 import '../wallets/wallet/wallet.dart';
 import '../wallets/wallet/wallet_mixin_interfaces/electrumx_interface.dart';
 import 'event_bus/events/wallet_added_event.dart';
@@ -215,6 +216,13 @@ class Wallets {
     final coin = info?.coin;
     if (coin is CryptonoteCurrency) {
       return _deleteCryptonoteWalletFilesHelper(info!);
+    }
+    if (coin is Zcash) {
+      return deleteZcashWalletPersistence(
+        applicationRoot: await StackFileSystem.applicationRootDirectory(),
+        walletId: walletId,
+        secureStorage: secureStorage,
+      );
     }
     if (coin != null && coin is! Epiccash && coin is! Mimblewimblecoin) return;
 
@@ -923,7 +931,7 @@ class Wallets {
         storage,
         includeFrost: isFrostWallet,
       );
-      if (coin is Epiccash || coin is Mimblewimblecoin) {
+      if (coin is Epiccash || coin is Mimblewimblecoin || coin is Zcash) {
         await _deleteWalletFiles(walletId, info, storage, unopened: true);
       }
     } catch (e) {
