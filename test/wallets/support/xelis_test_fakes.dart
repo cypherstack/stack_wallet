@@ -89,6 +89,18 @@ class SessionPrefs extends Fake implements Prefs {
 
   @override
   SyncingType get syncType => SyncingType.allWalletsOnStartup;
+
+  @override
+  bool get useTor => false;
+
+  @override
+  bool get torKillSwitch => false;
+
+  @override
+  void addListener(VoidCallback listener) {}
+
+  @override
+  void removeListener(VoidCallback listener) {}
 }
 
 class ConfirmationWallets extends Fake implements Wallets {
