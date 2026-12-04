@@ -92,15 +92,16 @@ ZcashWalletSnapshot _snapshot({
   int? sendMinedAt,
   bool otherNote = false,
   Map<int, int> blockTimes = const {},
+  int chainHeight = 131,
 }) {
   final state = _state(sendMinedAt: sendMinedAt, otherNote: otherNote);
   return ZcashWalletSnapshot(
-    chainHeight: 131,
+    chainHeight: chainHeight,
     balance: state.balance(),
     history: state.history(),
     blockTimes: blockTimes,
     spendableNotes: ZcashWalletSnapshot.spendableNotesOf(state),
-    unanchoredNotes: ZcashWalletSnapshot.unanchoredNotesOf(state, 131),
+    unanchoredNotes: ZcashWalletSnapshot.unanchoredNotesOf(state, chainHeight),
   );
 }
 
@@ -407,6 +408,52 @@ void main() {
       expect(other.total.raw, BigInt.from(8980000));
       expect(other.pendingSpendable.raw, BigInt.from(8980000));
     });
+  });
+
+  test('a send mined a hundred blocks below the tip drops its transaction '
+      'and keeps its row', () {
+    String row(zcash.IronwoodPendingSendState pending, int chainHeight) =>
+        _mapper
+            .transactions(
+              _history(sendMinedAt: 131),
+              pendingSends: pending,
+              timestamps: {_sendTxid: 1700000500},
+              chainHeight: chainHeight,
+            )
+            .singleWhere((transaction) => transaction.txid == _sendTxid)
+            .toString();
+
+    final pending = _pending();
+    final before = row(pending, 231);
+
+    // In no block yet, however far the chain is.
+    expect(
+      ZcashWallet.dropSettledSends(pending, _snapshot(chainHeight: 9999)),
+      isFalse,
+    );
+    // A node can still reorganise 99 blocks.
+    expect(
+      ZcashWallet.dropSettledSends(
+        pending,
+        _snapshot(sendMinedAt: 131, chainHeight: 230),
+      ),
+      isFalse,
+    );
+    expect(pending.records.single.transactionHex, '00');
+
+    final settled = _snapshot(sendMinedAt: 131, chainHeight: 231);
+    expect(ZcashWallet.dropSettledSends(pending, settled), isTrue);
+    expect(ZcashWallet.dropSettledSends(pending, settled), isFalse);
+    final record = zcash.IronwoodPendingSendState.fromJson(pending.toJson())
+        .records
+        .single;
+    expect(record.transactionHex, isEmpty);
+    expect(record.settledHeight, 131);
+    // The row has the fee and the recipient it had.
+    expect(row(pending, 231), before);
+    // A later reconciliation keeps the record.
+    ZcashWallet.reconcileLeftoverSends(pending, settled);
+    expect(pending.records, hasLength(1));
   });
 
   test('the records of sends that were never mined and cannot be any more '

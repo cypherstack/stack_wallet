@@ -465,10 +465,14 @@ final class RefusingSendClient extends SendClient {
   bool refuse = false;
   bool lose = false;
 
+  /// How many transactions it was handed, whatever it answered.
+  int attempts = 0;
+
   @override
   Future<ZcashSubmissionAcknowledgement> submitTransaction(
     Uint8List transaction,
   ) async {
+    attempts++;
     if (lose) throw StateError('the connection was lost');
     return refuse
         ? const ZcashSubmissionAcknowledgement(
@@ -1419,7 +1423,17 @@ void main() {
     (
       'left submitting',
       'a new send keeps the notes of one that was being submitted before a '
-          'restart',
+          'restart, and a refresh submits it again',
+    ),
+    (
+      'left submitting, node has it',
+      'a send that was being submitted before a restart stays as it is when '
+          'the node refuses its copy',
+    ),
+    (
+      'no answer',
+      'a send the node gave no answer to is reported as that, and a refresh '
+          'submits it again once it is no longer the prepared one',
     ),
   ]) {
     test(name, () async {
@@ -1479,7 +1493,8 @@ void main() {
         caughtUpScan,
         accountFingerprint: fixture.state.accountFingerprint,
       );
-      if (scenario == 'left submitting') {
+      if (scenario == 'left submitting' ||
+          scenario == 'left submitting, node has it') {
         // The wallet closed while the node had not answered.
         fixture.pending.markSubmitting(fixture.pending.records.single.txid);
       }
@@ -1529,6 +1544,74 @@ void main() {
             ZcashAccountSession(network: network, clientFactory: (_) => client),
       );
       restored.configureRegtestConsensus(nu63ActivationHeight: 130);
+      if (scenario == 'no answer') {
+        restored.configureSendService(
+          ZcashProductionWalletSendService(
+            spendMaterialProvider: FixtureSpendMaterialProvider(),
+            ironwoodPaymentBackend: FixtureIronwoodPaymentBackend(),
+          ),
+        );
+        await restored.init();
+        final prepared = await restored.prepareSend(
+          txData: TxData(
+            recipients: [
+              TxRecipient(
+                address: (await restored.getCurrentReceivingAddress())!.value,
+                amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+                isChange: false,
+                addressType: AddressType.zcashUnified,
+              ),
+            ],
+          ),
+        );
+        Future<zcash.IronwoodPendingBroadcastState> onFile() async =>
+            (await pendingStore.load()).records
+                .singleWhere((record) => record.txid == prepared.txid)
+                .broadcastState;
+
+        client.lose = true;
+        await expectLater(
+          restored.confirmSend(txData: prepared),
+          throwsA(
+            isA<ZcashSendUnansweredException>()
+                .having((error) => error.expiryHeight, 'expiryHeight', 83)
+                .having(
+                  (error) => '$error',
+                  'what the user is told',
+                  contains('Do not send it again'),
+                ),
+          ),
+        );
+        expect(client.attempts, 1);
+        expect(
+          await onFile(),
+          zcash.IronwoodPendingBroadcastState.indeterminate,
+        );
+
+        // While the confirmation view holds it, a refresh leaves it there:
+        // confirming again submits it.
+        client.lose = false;
+        await restored.updateTransactions();
+        expect(client.attempts, 1);
+
+        // The user leaves the view. The send is on file, and the next
+        // refresh hands it to the node again, as they were told.
+        await restored.cancelSend(txData: prepared);
+        await restored.updateTransactions();
+        expect(client.attempts, 2);
+        expect(
+          await onFile(),
+          zcash.IronwoodPendingBroadcastState.acknowledged,
+        );
+        expect(
+          client.submitted.single
+              .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+              .join(),
+          prepared.raw,
+        );
+        await restored.exit();
+        return;
+      }
       // The user prepares another send.
       restored.configureSendService(RecordingSendService());
       await restored.init();
@@ -1555,6 +1638,46 @@ void main() {
           left.single.broadcastState,
           zcash.IronwoodPendingBroadcastState.indeterminate,
         );
+
+        Future<zcash.IronwoodPendingBroadcastState> afterRefresh() async {
+          await restored.updateTransactions();
+          return (await pendingStore.load()).records
+              .singleWhere((record) => record.txid == fixture.prepared.txid)
+              .broadcastState;
+        }
+
+        // A refresh hands it to the node again. Without an answer it is as
+        // it was, and the next refresh tries again.
+        client.lose = true;
+        expect(
+          await afterRefresh(),
+          zcash.IronwoodPendingBroadcastState.indeterminate,
+        );
+        expect(client.attempts, 1);
+        client.lose = false;
+        if (scenario == 'left submitting') {
+          expect(
+            await afterRefresh(),
+            zcash.IronwoodPendingBroadcastState.acknowledged,
+          );
+          expect(
+            client.submitted.single
+                .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+                .join(),
+            fixture.prepared.transactionHex,
+          );
+        } else {
+          // A node refuses a transaction it has, and one it will never
+          // take: the send is not asked about again.
+          client.refuse = true;
+          expect(
+            await afterRefresh(),
+            zcash.IronwoodPendingBroadcastState.indeterminate,
+          );
+        }
+        expect(client.attempts, 2);
+        await afterRefresh();
+        expect(client.attempts, 2);
       }
       await restored.exit();
     });

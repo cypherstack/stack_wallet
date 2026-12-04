@@ -42,6 +42,22 @@ class ZcashSaplingParametersUnavailableException implements Exception {
       'are not available';
 }
 
+/// A node gave no answer to a transaction that was handed to it, so it may
+/// or may not have it. The send stays on file, and each refresh hands it to
+/// the node again until [expiryHeight].
+class ZcashSendUnansweredException implements Exception {
+  const ZcashSendUnansweredException(this.expiryHeight);
+
+  /// The transaction cannot be mined from this height on.
+  final int expiryHeight;
+
+  @override
+  String toString() =>
+      'The node did not answer, so this transaction may or may not have been '
+      'sent. It is listed as unconfirmed, and the wallet sends it again as '
+      'it syncs, until block $expiryHeight. Do not send it again.';
+}
+
 class ZcashWallet extends Bip39Wallet<Zcash> {
   /// Takes the coin where other wallets take its network: regtest is a
   /// [Zcash] on the test network, which the network alone does not identify.
@@ -60,6 +76,9 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   ZcashSaplingParameterResolver _saplingParameterResolver = () =>
       throw const ZcashSaplingParametersUnavailableException();
   final _sendMutex = Mutex();
+
+  /// The txids of the sends a node has answered [_tendSends] for.
+  final _resubmitted = <String>{};
 
   /// Stops the scans of the current [_stateController] at their next step.
   ZcashRecoveryCancellationToken? _scanCancellation;
@@ -451,7 +470,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
             return session.submitTransactionHex(transactionHex);
           },
         );
-      } catch (_) {
+      } catch (error, stackTrace) {
         // A send that can never be submitted again is no longer prepared:
         // the node refused it and its notes were released, or it expired
         // before it left. One without a known outcome stays, so that
@@ -469,6 +488,17 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
             left.isExpiredAt(chainHeight)) {
           pending.releaseRejected(prepared.txid);
           _preparedSend = null;
+        } else if (left.broadcastState ==
+                zcash.IronwoodPendingBroadcastState.indeterminate &&
+            _unanswered(error)) {
+          // The refreshes that follow hand it to the node again, and the
+          // user is told so, in place of the error of the connection.
+          Logging.instance.w(
+            '$runtimeType got no answer to a submitted send',
+            error: error,
+            stackTrace: stackTrace,
+          );
+          throw ZcashSendUnansweredException(left.expiryHeight);
         }
         rethrow;
       } finally {
@@ -478,6 +508,17 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       return txData;
     },
   );
+
+  /// Whether [error] of a submission says that no answer came, and not that
+  /// the node refused the transaction or that it never left the wallet.
+  static bool _unanswered(Object error) => switch (error) {
+    ZcashBroadcastRejectedException() || ZcashNotSubmittedException() => false,
+    zcash.IronwoodBroadcastException(:final refusal, :final cause) =>
+      refusal == zcash.IronwoodBroadcastRefusal.undetermined &&
+          cause is! ZcashBroadcastRejectedException &&
+          cause is! ZcashNotSubmittedException,
+    _ => true,
+  };
 
   @override
   Future<void> cancelSend({required TxData txData}) =>
@@ -658,7 +699,8 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   ///
   /// Also drops the records of sends that no block of [snapshot] holds and
   /// none can hold any more: nothing reads them. The record of a mined send
-  /// stays, for the fee and the recipients of its history row.
+  /// stays, for the fee and the recipients of its history row, and a
+  /// refresh drops its transaction once it is settled.
   @visibleForTesting
   static void reconcileLeftoverSends(
     zcash.IronwoodPendingSendState pending,
@@ -753,6 +795,143 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       ]);
       await mainDB.isar.transactionV2s.putAll(transactions);
     });
+    if (pending != null) await _tendSends(pending, snapshot);
+  }
+
+  /// Drops from [pending] the transaction of each send that [snapshot]
+  /// holds in a block too deep to be reorganised away, and reports whether
+  /// there was one.
+  @visibleForTesting
+  static bool dropSettledSends(
+    zcash.IronwoodPendingSendState pending,
+    ZcashWalletSnapshot snapshot,
+  ) {
+    final minedHeights = {
+      for (final entry in snapshot.history.entries)
+        entry.txid.toLowerCase(): entry.height,
+    };
+    return pending.dropSettledTransactions(
+      chainHeight: snapshot.chainHeight,
+      minedHeightOf: (txid) => minedHeights[txid.toLowerCase()],
+    );
+  }
+
+  /// The sends of [pending] whose submission has no known outcome, which no
+  /// block of [snapshot] holds and one still can: those of an earlier run of
+  /// the wallet, which nothing else submits again. The send that is
+  /// prepared now is confirmed again by the user.
+  List<zcash.IronwoodPendingSendRecord> _unansweredSends(
+    zcash.IronwoodPendingSendState pending,
+    ZcashWalletSnapshot snapshot,
+  ) {
+    final mined = {
+      for (final entry in snapshot.history.entries) entry.txid.toLowerCase(),
+    };
+    final prepared = _preparedSend?.txid.toLowerCase();
+    return [
+      for (final record in pending.records)
+        if ((record.broadcastState ==
+                    zcash.IronwoodPendingBroadcastState.indeterminate ||
+                record.broadcastState ==
+                    zcash.IronwoodPendingBroadcastState.submitting) &&
+            !record.isExpiredAt(snapshot.chainHeight) &&
+            !mined.contains(record.txid.toLowerCase()) &&
+            record.txid.toLowerCase() != prepared &&
+            !_resubmitted.contains(record.txid.toLowerCase()))
+          record,
+    ];
+  }
+
+  /// What a refresh does for the sends on file. [listed] is the copy the
+  /// history was made from, asked first: most refreshes find nothing to do.
+  ///
+  /// It drops the transaction of each send mined too deep to be reorganised
+  /// away: the file is read at each refresh and would otherwise grow by a
+  /// transaction with each send. The record stays, for the fee and the
+  /// recipients of its history row.
+  ///
+  /// And it hands to the node again each send that an earlier run of the
+  /// wallet submitted without learning the outcome, until the node answers.
+  /// Such a send holds its notes until it is mined or expires, and may
+  /// never have arrived. A node that has it refuses the copy, which changes
+  /// nothing.
+  ///
+  /// A refresh must not wait for a send: a rescan holds [_sendMutex] while
+  /// it waits for the refresh. So this leaves the file alone while a send
+  /// is under way, and the next refresh sees to it.
+  Future<void> _tendSends(
+    zcash.IronwoodPendingSendState listed,
+    ZcashWalletSnapshot snapshot,
+  ) {
+    final store = _pendingSendStore;
+    if (store == null ||
+        _sendMutex.isLocked ||
+        !(dropSettledSends(listed, snapshot) ||
+            _unansweredSends(listed, snapshot).isNotEmpty)) {
+      return Future.value();
+    }
+    return _sendMutex.protect(() async {
+      // A wallet that was closed, to be deleted for instance, gets no file
+      // written by a refresh that was still under way.
+      if (_exited) return;
+      try {
+        await _tendSendsLocked(store, snapshot);
+      } catch (e, s) {
+        // The refresh does not fail for it: the next one tends them again.
+        Logging.instance.w(
+          '$runtimeType could not tend the sends on file',
+          error: e,
+          stackTrace: s,
+        );
+      }
+    });
+  }
+
+  Future<void> _tendSendsLocked(
+    ZcashEncryptedPendingSendStore store,
+    ZcashWalletSnapshot snapshot,
+  ) async {
+    final pending = await store.load();
+    var changed = dropSettledSends(pending, snapshot);
+    final session = _accountSession;
+    final unanswered = session == null
+        ? const <zcash.IronwoodPendingSendRecord>[]
+        : _unansweredSends(pending, snapshot);
+    if (unanswered.isNotEmpty) {
+      // No send of this wallet is being submitted under the lock: one that
+      // says so was interrupted.
+      pending.recoverInterruptedSubmissions();
+    }
+    try {
+      for (final record in unanswered) {
+        pending.markSubmitting(record.txid);
+        changed = true;
+        await store.save(pending);
+        try {
+          await session!.submitTransactionHex(record.transactionHex);
+          pending.markAcknowledged(record.txid);
+          _resubmitted.add(record.txid.toLowerCase());
+        } on ZcashBroadcastRejectedException {
+          // The node has it already, or will never take it: which of the
+          // two it does not say. Asking again would not tell either.
+          pending.markIndeterminate(record.txid);
+          _resubmitted.add(record.txid.toLowerCase());
+        } catch (e, s) {
+          // No answer again: the next refresh tries. The others wait for
+          // it too, so that a silent node holds the send lock for one
+          // submission and not for each of them.
+          pending.markIndeterminate(record.txid);
+          Logging.instance.w(
+            '$runtimeType could not submit an unanswered send again',
+            error: e,
+            stackTrace: s,
+          );
+          break;
+        }
+      }
+    } finally {
+      if (changed) await store.save(pending);
+    }
   }
 
   @override
