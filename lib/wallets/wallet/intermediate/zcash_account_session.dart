@@ -20,7 +20,8 @@ abstract interface class ZcashLightwalletdClient {
 
 /// What a sync reads from the chain.
 abstract interface class ZcashSyncDataSource {
-  Future<int> getTipHeight();
+  /// The last block of the node. Its hash is empty when the node leaves it out.
+  Future<({int height, String hash})> getTip();
 
   Future<zcash.ZcashLightwalletdScanSource> getBlockRange(int start, int end);
 
@@ -45,6 +46,7 @@ abstract interface class ZcashLightwalletdTransparentClient {
     zcash.ZcashTransparentState state, {
     int maxRangeSize = 1000,
     int? maxUtxos,
+    Set<String> knownSpentOutpoints = const {},
   });
 }
 
@@ -205,6 +207,10 @@ authenticateZcashTransparentTransactions({
   required int chainHeight,
   required Future<zcash.CompactBlock> Function(int height) loadBlock,
   int maxTransactions = 10000,
+
+  /// How many blocks are asked for at once: one after the other, a history
+  /// of a few hundred transactions takes longer than a block.
+  int concurrentBlockLoads = 16,
 }) async {
   final unique = <String, ZcashDecodedTransparentTransactionCandidate>{};
   for (final value in candidates) {
@@ -228,23 +234,37 @@ authenticateZcashTransparentTransactions({
     }
   }
 
-  final blocks = <int, zcash.CompactBlock>{};
-  for (final height in unique.values.map((value) => value.height).toSet()) {
-    final block = await loadBlock(height);
-    if (block.height.toInt() != height || block.hash.length != 32) {
-      throw StateError(
-        'lightwalletd returned an invalid block for transparent history',
+  // Of each block, what the check below needs: a block with its transparent
+  // data is large, and a long history has many.
+  final blocks = <int, ({String hash, int? time, Set<String> txids})>{};
+  final heights = unique.values.map((value) => value.height).toSet().toList();
+  for (var from = 0; from < heights.length; from += concurrentBlockLoads) {
+    final to = from + concurrentBlockLoads < heights.length
+        ? from + concurrentBlockLoads
+        : heights.length;
+    final batch = heights.sublist(from, to);
+    final loaded = await Future.wait([
+      for (final height in batch) loadBlock(height),
+    ]);
+    for (var i = 0; i < batch.length; i++) {
+      final block = loaded[i];
+      if (block.height.toInt() != batch[i] || block.hash.length != 32) {
+        throw StateError(
+          'lightwalletd returned an invalid block for transparent history',
+        );
+      }
+      blocks[batch[i]] = (
+        hash: _hex(block.hash),
+        time: block.hasTime() && block.time > 0 ? block.time : null,
+        txids: {for (final transaction in block.vtx) _hex(transaction.txid)},
       );
     }
-    blocks[height] = block;
   }
   final authenticated = <ZcashAuthenticatedTransparentTransaction>[];
   for (final candidate in unique.values) {
     final block = blocks[candidate.height]!;
     final protocolTxid = zcash.reverseTxidByteOrder(candidate.computedTxid);
-    if (!block.vtx.any(
-      (transaction) => _hex(transaction.txid) == protocolTxid,
-    )) {
+    if (!block.txids.contains(protocolTxid)) {
       throw StateError(
         'transparent transaction is absent from its claimed canonical block',
       );
@@ -254,8 +274,8 @@ authenticateZcashTransparentTransactions({
         summary: candidate.summary,
         rawTransactionHex: candidate.rawTransactionHex,
         height: candidate.height,
-        blockHash: _hex(block.hash),
-        blockTime: block.hasTime() && block.time > 0 ? block.time : null,
+        blockHash: block.hash,
+        blockTime: block.time,
       ),
     );
   }
@@ -725,6 +745,12 @@ class _ProductionZcashLightwalletdClient
   @override
   Future<int> getTipHeight() => _client.getTipHeight();
 
+  @override
+  Future<({int height, String hash})> getTip() async {
+    final tip = await _client.getLatestBlock();
+    return (height: tip.height.toInt(), hash: _hex(tip.hash));
+  }
+
   /// The most blocks asked for in one request, so that each call to the
   /// node stays short. The client limits the wait for each block of a
   /// range, not for the whole of it.
@@ -773,11 +799,13 @@ class _ProductionZcashLightwalletdClient
     zcash.ZcashTransparentState state, {
     int maxRangeSize = 1000,
     int? maxUtxos,
+    Set<String> knownSpentOutpoints = const {},
   }) => zcash.fetchTransparentRefreshFromLightwalletd(
     state: state,
     client: _client,
     maxRangeSize: maxRangeSize,
     maxUtxos: maxUtxos,
+    knownSpentOutpoints: knownSpentOutpoints,
   );
 
   @override
