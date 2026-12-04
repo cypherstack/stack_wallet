@@ -100,6 +100,20 @@ abstract interface class ZcashReorgRecoverableSyncSession
   Future<void> resumeFrom(zcash.ZcashReorgRecovery recovery);
 }
 
+/// A session that keeps the witnesses of the wallet's Ironwood notes at the
+/// anchor of a send, see [zcashAnchorDepth], so that a send reads no blocks
+/// to make them.
+abstract interface class ZcashWitnessKeepingSession
+    implements ZcashSyncSession {
+  /// Brings the witnesses to the anchor of a send prepared now. To call
+  /// when the sync has caught up. [onAdvanced] is awaited after each piece
+  /// of the blocks it reads.
+  ///
+  /// It fails only when the sync was cancelled: a send makes the witnesses
+  /// it does not find.
+  Future<void> keepWitnesses({Future<void> Function()? onAdvanced});
+}
+
 typedef ZcashSyncSessionFactory = ZcashSyncSession Function(
   zcash.ZcashWalletSyncState state,
   ZcashScanExecutor scanExecutor,
@@ -222,8 +236,8 @@ class ZcashWalletSnapshot {
   /// Ironwood notes. Funds of the other pools count towards the total only.
   ///
   /// The backend's own spendable count is not used. It wants each note's
-  /// witness in the scan, which the sync does not ask for: a send fetches
-  /// the witnesses of the notes it spends.
+  /// witness, which the wallet keeps only up to the anchor of a send, and
+  /// which a send makes when it does not find it.
   final Map<String, int> spendableNotes;
 
   /// The nullifiers of the [spendableNotes] that are above the anchor of a
@@ -810,6 +824,10 @@ class ZcashWalletStateController {
             _state.sapling.rollbackTo(recovery.forkHeight);
             _state.orchard.rollbackTo(recovery.forkHeight);
             _state.ironwood.rollbackTo(recovery.forkHeight);
+            // Witnesses rooted above the fork are of the other chain.
+            if ((_state.witnessedThrough ?? 0) > recovery.forkHeight) {
+              _state.forgetIronwoodWitnesses();
+            }
             final transparentHeight = _state.transparent.refreshedThroughHeight;
             if (transparentHeight != null &&
                 transparentHeight > recovery.forkHeight) {
@@ -897,6 +915,13 @@ class ZcashWalletStateController {
     }
     cancellation?.throwIfCancelled();
     _observedChainHeight = caughtUpHeight;
+    final sync = _sync;
+    if (sync is ZcashWitnessKeepingSession) {
+      // After a restore this reads the blocks since the oldest unspent
+      // note again, so what it has done is saved as it goes.
+      await sync.keepWitnesses(onAdvanced: () => _saveState(cancellation));
+      cancellation?.throwIfCancelled();
+    }
     await _saveState(cancellation);
     cancellation?.throwIfCancelled();
     return snapshot;
@@ -1343,6 +1368,13 @@ ZcashSyncSession openZcashSyncSession({
   /// Told after each scanned range the height the scan has reached and the
   /// height of the chain: how far a long scan is.
   void Function(int scannedThrough, int chainHeight)? onProgress,
+
+  /// Told how many of the blocks that are read again for the witnesses of
+  /// the wallet's notes have been read.
+  void Function(int scannedBlocks, int totalBlocks)? onWitnessProgress,
+
+  /// Told why the witnesses could not be brought to the anchor of a send.
+  void Function(Object error, StackTrace stackTrace)? onWitnessFailure,
 }) {
   int? chainHeight;
   Future<T> checked<T>(Future<T> Function() operation) async {
@@ -1378,16 +1410,43 @@ ZcashSyncSession openZcashSyncSession({
             final height = chainHeight;
             if (height != null) onProgress(scannedThrough, height);
           },
+    ({onAdvanced}) async {
+      try {
+        await state.keepIronwoodWitnesses(
+          fetchRange: (start, end) =>
+              checked(() => source.getBlockRange(start, end)),
+          fetchTreeState: (height) =>
+              checked(() => source.getTreeState(height)),
+          scan: (envelope) => checked(() => scanExecutor.scan(envelope)),
+          depth: zcashAnchorDepth,
+          onAdvanced: onAdvanced,
+          onProgress: onWitnessProgress,
+        );
+      } catch (error, stackTrace) {
+        // A cancelled sync ends here, as it would anywhere else.
+        checkCancellation?.call();
+        onWitnessFailure?.call(error, stackTrace);
+      }
+    },
   );
 }
 
-class _ZcashChainSyncSession implements ZcashReorgRecoverableSyncSession {
+class _ZcashChainSyncSession
+    implements ZcashReorgRecoverableSyncSession, ZcashWitnessKeepingSession {
   const _ZcashChainSyncSession(
     this._sync,
     this._source,
     this._checkCancellation,
     this._onScanned,
+    this._keepWitnesses,
   );
+
+  final Future<void> Function({Future<void> Function()? onAdvanced})
+  _keepWitnesses;
+
+  @override
+  Future<void> keepWitnesses({Future<void> Function()? onAdvanced}) =>
+      _keepWitnesses(onAdvanced: onAdvanced);
 
   final zcash.ZcashChainSync _sync;
   final ZcashSyncDataSource _source;

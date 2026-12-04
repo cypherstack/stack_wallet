@@ -331,7 +331,28 @@ final class FixtureSpendMaterialProvider
       scannedBlocks: 1,
       discoveredNotes: candidates.length,
       totalValue: candidates.fold(0, (sum, note) => sum + note.value),
-      notes: candidates,
+      // With a witness each, as an acquisition returns them. The wallet's
+      // own notes have one only where its sync has kept it.
+      notes: [
+        for (final note in candidates)
+          zcash.ZcashScannedNote(
+            height: note.height,
+            tx: note.tx,
+            output: note.output,
+            value: note.value,
+            pool: note.pool,
+            nullifier: note.nullifier,
+            commitmentPosition: note.commitmentPosition,
+            isChange: note.isChange,
+            witness: note.witness ?? 'aa',
+            recipient: note.recipient,
+            rseed: note.rseed,
+            rcm: note.rcm,
+            rho: note.rho,
+            noteVersion: note.noteVersion,
+            blockHash: note.blockHash,
+          ),
+      ],
       scannedHeightRange: zcash.CompactBlockScanRange(
         start: candidates
             .map((note) => note.height)

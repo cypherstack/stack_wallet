@@ -1213,6 +1213,13 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         checkCancellation: cancellation.throwIfCancelled,
         blockTimes: blockTimes,
         onProgress: _reportScanProgress,
+        onWitnessProgress: _reportWitnessProgress,
+        onWitnessFailure: (error, stackTrace) => Logging.instance.w(
+          "Zcash witnesses were not brought to the anchor of a send: a "
+          "send makes them",
+          error: error,
+          stackTrace: stackTrace,
+        ),
       ),
       blockTimes: blockTimes,
       accountMetadata: accountMetadata,
@@ -1270,6 +1277,24 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     if (fraction == null) return;
     GlobalEventBus.instance.fire(
       RefreshPercentChangedEvent(fraction, walletId),
+    );
+  }
+
+  /// Tells the views how far the second reading of a restored wallet's
+  /// blocks is, which makes the witnesses of its notes: the share of those
+  /// blocks that are read. The few blocks a refresh of a synced wallet
+  /// reads again are not worth a figure.
+  void _reportWitnessProgress(int scannedBlocks, int totalBlocks) {
+    if (doNotFireRefreshEvents || totalBlocks < 1000) return;
+    final now = DateTime.now();
+    final last = _scanProgressReported;
+    if (last != null && now.difference(last) < const Duration(seconds: 1)) {
+      return;
+    }
+    _scanProgressReported = now;
+    if (scannedBlocks >= totalBlocks) return;
+    GlobalEventBus.instance.fire(
+      RefreshPercentChangedEvent(scannedBlocks / totalBlocks, walletId),
     );
   }
 

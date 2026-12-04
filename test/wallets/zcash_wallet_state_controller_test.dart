@@ -736,6 +736,79 @@ void main() {
     expect(reopened.snapshot.spendableNotes, {'11' * 32: 1000});
   });
 
+  test('a refresh keeps the witnesses of the wallet\'s notes at the anchor '
+      'of a send, and reads only the new blocks for them', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'zcash_controller_witness_test_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final secrets = FakeSecureStorage();
+    ZcashEncryptedWalletStateStore store() => ZcashEncryptedWalletStateStore(
+      path: '${directory.path}/wallet.state',
+      walletId: 'wallet-1',
+      network: 'regtest',
+      accountFingerprint: 'account-a',
+      secureStorage: secrets,
+    );
+    final source = _GrowingChainSource(35);
+    final executor = _WitnessingScanExecutor(noteHeight: 15);
+    final failures = <Object>[];
+    final progress = <(int, int)>[];
+    final controller = await ZcashWalletStateController.open(
+      store: store(),
+      accountFingerprint: 'account-a',
+      network: 'regtest',
+      birthdayHeight: 11,
+      loadBirthdayTreeState: source.getTreeState,
+      scanExecutor: executor,
+      openSync: (state, executor) => openZcashSyncSession(
+        state: state,
+        source: source,
+        scanExecutor: executor,
+        network: 'regtest',
+        onWitnessProgress: (scanned, total) => progress.add((scanned, total)),
+        onWitnessFailure: (error, _) => failures.add(error),
+      ),
+    );
+
+    await controller.refresh();
+
+    // The blocks from the note to three below the tip are read again, with
+    // witnesses, once the sync has caught up.
+    expect(executor.witnessed, [(15, 32)]);
+    expect(progress, [(18, 18)]);
+    var saved = (await store().load())!.syncState;
+    expect(saved.cursor.nextHeight, 36);
+    expect(saved.witnessedThrough, 32);
+    expect(saved.witnessedBlockHash, _cancelHashHex(32));
+    expect(saved.ironwood.notes.single.witness, _WitnessingScanExecutor.at(32));
+
+    // Two blocks later, those two.
+    source.tip = 37;
+    await controller.refresh();
+    expect(executor.witnessed, [(15, 32), (33, 34)]);
+    expect(executor.tracked.last.values, [_WitnessingScanExecutor.at(32)]);
+    saved = (await store().load())!.syncState;
+    expect(saved.witnessedThrough, 34);
+    expect(saved.ironwood.notes.single.witness, _WitnessingScanExecutor.at(34));
+
+    // Nothing new: nothing is read.
+    await controller.refresh();
+    expect(executor.witnessed, hasLength(2));
+
+    // A scan that fails for them fails no refresh: a send makes the
+    // witnesses it does not find.
+    source.tip = 38;
+    executor.failsWitnesses = true;
+    final snapshot = await controller.refresh();
+    expect(snapshot.chainHeight, 38);
+    expect(failures.single, isA<StateError>());
+    saved = (await store().load())!.syncState;
+    expect(saved.cursor.nextHeight, 39);
+    expect(saved.witnessedThrough, 34);
+    expect(failures, hasLength(1));
+  });
+
   test('a sync that is still running when its wallet closes saves nothing '
       'more', () async {
     final directory = await Directory.systemTemp.createTemp(
@@ -1591,6 +1664,81 @@ class _ChainSource implements ZcashSyncDataSource {
 
   @override
   Future<int> getTipHeight() async => tip;
+}
+
+/// A [_ChainSource] whose tip moves.
+class _GrowingChainSource implements ZcashSyncDataSource {
+  _GrowingChainSource(this.tip);
+
+  int tip;
+
+  _ChainSource get _chain => _ChainSource(tip: tip);
+
+  @override
+  Future<String?> getBlockHash(int height) => _chain.getBlockHash(height);
+
+  @override
+  Future<zcash.ZcashLightwalletdScanSource> getBlockRange(int start, int end) =>
+      _chain.getBlockRange(start, end);
+
+  @override
+  Future<zcash.TreeState> getTreeState(int height) =>
+      _chain.getTreeState(height);
+
+  @override
+  Future<int> getTipHeight() async => tip;
+}
+
+/// Finds one note, in the block at [noteHeight]. A scan that is asked for
+/// witnesses gives the note the witness of the height it ends on, and
+/// advances the witnesses it is given to that height.
+class _WitnessingScanExecutor implements ZcashScanExecutor {
+  _WitnessingScanExecutor({required this.noteHeight});
+
+  final int noteHeight;
+  final List<(int, int)> witnessed = [];
+  final List<Map<String, String>> tracked = [];
+  var failsWitnesses = false;
+
+  static String at(int height) => height.toRadixString(16).padLeft(4, '0');
+
+  @override
+  Future<zcash.ZcashScanResult> scan(zcash.ScanInputEnvelope envelope) async {
+    final range = envelope.range!;
+    final witnesses = envelope.includeOrchardWitnesses;
+    final given = envelope.trackedWitnesses?.ironwood ?? const {};
+    if (witnesses) {
+      if (failsWitnesses) throw StateError('the scan failed');
+      witnessed.add((range.start, range.end));
+      tracked.add(given);
+    }
+    final found = range.start <= noteHeight && noteHeight <= range.end;
+    return zcash.ZcashScanResult(
+      scannedBlocks: range.end - range.start + 1,
+      discoveredNotes: found ? 1 : 0,
+      totalValue: found ? 1000 : 0,
+      scannedHeightRange: range,
+      notes: [
+        if (found)
+          zcash.ZcashScannedNote(
+            height: noteHeight,
+            tx: _cancelHashHex(noteHeight),
+            output: 0,
+            value: 1000,
+            pool: 'ironwood',
+            nullifier: '11' * 32,
+            commitmentPosition: 7,
+            witness: witnesses ? at(range.end) : null,
+            blockHash: _cancelHashHex(noteHeight),
+          ),
+      ],
+      advancedWitnesses: witnesses
+          ? zcash.ZcashTrackedWitnesses(
+              ironwood: {for (final id in given.keys) id: at(range.end)},
+            )
+          : null,
+    );
+  }
 }
 
 /// Finds one note, in the block at [noteHeight], and waits for [release]
