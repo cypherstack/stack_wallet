@@ -71,6 +71,12 @@ dependencies:
       path: packages/grin_native
       ref: 76f455f4f06106fe763e4c67d0050a4b4269a385
 
+# zcash_flutter re-exports the Zcash wallet API and builds the zcash-ffi Rust
+# library in its hook. Every app depends on it because lib/ uses that API
+# directly; the ZCASH flag decides whether the library is built and bundled
+# (hooks.user_defines below).
+  zcash_flutter: 0.0.6+1
+
 # %%ENABLE_TOR%%
 #  tor_ffi_plugin:
 #    git:
@@ -395,6 +401,10 @@ hooks:
       enabled: PLACEHOLDER_IF_GRIN
       build: PLACEHOLDER_DNIX_BUILD_MODE
       wsl_distribution: PLACEHOLDER_DNIX_WSL_DISTRIBUTION
+    # Not a dnix package. process_pubspec_deps.dart sets this to true only for
+    # apps configured with ZCASH; the others neither build nor bundle zcash-ffi.
+    zcash_flutter:
+      enabled: PLACEHOLDER_IF_ZCASH
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
