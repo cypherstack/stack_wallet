@@ -30,6 +30,7 @@ import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../wallets/isar/models/wallet_info.dart';
+import '../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../wallets/wallet/wallet.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/mnemonic_interface.dart';
@@ -240,6 +241,21 @@ class _NewWalletRecoveryPhraseWarningViewState
 
       if (wallet is CryptonoteWallet) {
         await wallet.init(wordCount: wordCount);
+      } else if (wallet is ZcashWallet) {
+        // A new wallet starts scanning at the chain tip, which it asks its
+        // node for. Without an answer there is no wallet to keep.
+        final wallets = ref.read(pWallets);
+        final secureStore = ref.read(secureStoreProvider);
+        try {
+          await wallet.init(isRestore: false);
+        } catch (e) {
+          await wallet.exit();
+          await wallets.deleteWallet(info, secureStore);
+          throw Exception(
+            "A new Zcash wallet asks its node for the current block. "
+            "Check the connection and the node, then try again.\n\n$e",
+          );
+        }
       } else {
         await wallet.init();
       }
