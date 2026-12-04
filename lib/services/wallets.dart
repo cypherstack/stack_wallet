@@ -750,9 +750,38 @@ class Wallets {
         )
         .toList();
 
-    Future<void> _refreshFutures(List<String> idsToRefresh) async {
+    Future<void> _refreshFutures(List<String> ids) async {
       final start = DateTime.now();
       Logging.instance.d("Initial refresh start: ${start.toUtc()}");
+      // A Zcash refresh scans the blocks since the wallet last synced, which
+      // takes long after a restore or a long time offline: it does not hold
+      // up the wallets after it. The Zcash wallets scan one after another,
+      // as a scan takes the device's processors and the node's bandwidth.
+      final idsToRefresh = <String>[];
+      final zcashIds = <String>[];
+      for (final id in ids) {
+        if (_wallets[id]?.cryptoCurrency is Zcash) {
+          zcashIds.add(id);
+        } else {
+          idsToRefresh.add(id);
+        }
+      }
+      unawaited(() async {
+        for (final id in zcashIds) {
+          // One deleted while the one before it refreshed is not refreshed.
+          final wallet = _wallets[id];
+          if (wallet == null) continue;
+          try {
+            await wallet.refresh();
+          } catch (e, s) {
+            Logging.instance.e(
+              "Initial refresh of $id failed",
+              error: e,
+              stackTrace: s,
+            );
+          }
+        }
+      }());
       const groupCount = 3;
       for (int i = 0; i < idsToRefresh.length; i += groupCount) {
         final List<Future<void>> futures = [];

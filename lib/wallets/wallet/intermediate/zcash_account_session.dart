@@ -313,6 +313,17 @@ class ZcashBroadcastRejectedException implements Exception {
   String toString() => 'ZcashBroadcastRejectedException($errorCode): $message';
 }
 
+/// A transaction that was not handed to a node: nothing left the wallet, so
+/// what it spends is free, unlike after a submission without an answer.
+class ZcashNotSubmittedException implements Exception {
+  const ZcashNotSubmittedException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class ZcashEndpoint {
   const ZcashEndpoint({
     required this.host,
@@ -339,7 +350,7 @@ class ZcashEndpoint {
     if (uri == null ||
         uri.host.isEmpty ||
         uri.userInfo.isNotEmpty ||
-        uri.path.isNotEmpty ||
+        (uri.path.isNotEmpty && uri.path != '/') ||
         uri.hasQuery ||
         uri.hasFragment) {
       throw const ZcashNodeSettingsException(
@@ -467,6 +478,8 @@ class ZcashAccountSession {
   final ZcashLightwalletdClientFactory _clientFactory;
 
   ZcashLightwalletdClient? _client;
+  ZcashEndpoint? _readyEndpoint;
+  Future<void>? _retiring;
   int _generation = 0;
   int _replacementRequest = 0;
   bool _closed = false;
@@ -475,7 +488,27 @@ class ZcashAccountSession {
   /// prepared against an earlier account session.
   int get generation => _generation;
 
+  /// Retire the wallet's transport before waiting for Wi-Fi or Tor. Sync
+  /// and witness jobs can hold a direct reference to this client.
+  void invalidateDispatch() {
+    _stopDispatch();
+    _retiring ??= _closeClient(_client);
+  }
+
+  void _stopDispatch() {
+    _readyEndpoint = null;
+    _replacementRequest++;
+  }
+
+  bool get canSubmit =>
+      _readyEndpoint != null && _client is ZcashLightwalletdSendClient;
+
+  bool isReadyFor(NodeModel node) =>
+      _readyEndpoint != null &&
+      _readyEndpoint == ZcashEndpoint.fromNode(node, network);
+
   ZcashLightwalletdSyncClient? get syncClient {
+    if (_readyEndpoint == null) return null;
     final client = _client;
     return client is ZcashLightwalletdSyncClient ? client : null;
   }
@@ -484,8 +517,10 @@ class ZcashAccountSession {
     if (_closed) {
       throw StateError('The Zcash account session is closed');
     }
-    final replacementRequest = ++_replacementRequest;
-    final replacement = _clientFactory(ZcashEndpoint.fromNode(node, network));
+    _stopDispatch();
+    final replacementRequest = _replacementRequest;
+    final endpoint = ZcashEndpoint.fromNode(node, network);
+    final replacement = _clientFactory(endpoint);
     late final ZcashSessionReadiness readiness;
     try {
       readiness = await _readiness(replacement);
@@ -499,14 +534,17 @@ class ZcashAccountSession {
     }
 
     final previous = _client;
+    final retiring = _retiring;
+    _retiring = null;
     _client = replacement;
+    _readyEndpoint = endpoint;
     _generation++;
-    await _closeClient(previous);
+    await (retiring ?? _closeClient(previous));
     return readiness;
   }
 
   Future<bool> ping() async {
-    if (_closed) return false;
+    if (_closed || _retiring != null) return false;
     final client = _client;
     if (client == null) return false;
     try {
@@ -520,10 +558,16 @@ class ZcashAccountSession {
   Future<ZcashSubmissionAcknowledgement> submitTransactionHex(
     String transactionHex,
   ) async {
-    if (_closed) throw StateError('The Zcash account session is closed');
+    if (_closed) {
+      throw const ZcashNotSubmittedException(
+        'The Zcash account session is closed',
+      );
+    }
     final client = _client;
-    if (client is! ZcashLightwalletdSendClient) {
-      throw StateError('The active Zcash session cannot submit transactions');
+    if (_readyEndpoint == null || client is! ZcashLightwalletdSendClient) {
+      throw const ZcashNotSubmittedException(
+        'The active Zcash session cannot submit transactions',
+      );
     }
     final submitter = client as ZcashLightwalletdSendClient;
     final bytes = _decodeTransactionHex(transactionHex);
@@ -591,11 +635,10 @@ class ZcashAccountSession {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    _replacementRequest++;
-    final client = _client;
+    invalidateDispatch();
+    if (_client != null) _generation++;
     _client = null;
-    if (client != null) _generation++;
-    await _closeClient(client);
+    await _retiring;
   }
 
   Future<void> _closeClient(ZcashLightwalletdClient? client) async {

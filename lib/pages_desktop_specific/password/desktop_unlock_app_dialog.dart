@@ -62,7 +62,7 @@ class _DesktopUnlockAppDialogState
 
       if (mounted) {
         if (passwordIsValid == true) {
-          Navigator.of(context, rootNavigator: true).pop();
+          Navigator.of(context, rootNavigator: true).pop(true);
         } else {
           unawaited(
             showFloatingFlushBar(
