@@ -1003,7 +1003,9 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
           ),
         );
       } else {
-        final memo = coin is Stellar ? memoController.text : null;
+        final memo = coin is Stellar || coin is Zcash
+            ? memoController.text
+            : null;
         txDataFuture = wallet.prepareSend(
           txData: TxData(
             xelisSendAll: coin is Xelis && _xelisSendAll,
@@ -1212,7 +1214,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
     coin = widget.coin;
     isFiro = coin is Firo;
     isEth = coin is Ethereum;
-    hasOptionalMemo = coin is Stellar || coin is Solana;
+    hasOptionalMemo = coin is Stellar || coin is Solana || coin is Zcash;
 
     _data = widget.autoFillData;
     walletId = widget.walletId;

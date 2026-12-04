@@ -36,6 +36,7 @@ Highlights include:
     - [Tezos](https://tezos.com/)
     - [Wownero](https://wownero.org/)
     - [Xelis](https://xelis.org/)
+    - [Zcash](https://z.cash/)
 - All private keys and seeds stay on device and are never shared.
 - Easy backup and restore feature to save all the information that's important to you.
 - Trading cryptocurrencies through our partners.

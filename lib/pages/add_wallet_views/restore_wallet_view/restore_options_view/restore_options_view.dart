@@ -103,7 +103,13 @@ class _RestoreOptionsViewState extends ConsumerState<RestoreOptionsView> {
     _blockHeightController.addListener(() {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          if (!ref.read(_pIsUsingDate)) {
+          if (coin is Zcash) {
+            // Zcash cannot scan from height 0.
+            setState(() {
+              _hasBlockHeight =
+                  (int.tryParse(_blockHeightController.text) ?? 0) > 0;
+            });
+          } else if (!ref.read(_pIsUsingDate)) {
             setState(() {
               _hasBlockHeight = _blockHeightController.text.isNotEmpty;
             });
@@ -138,7 +144,7 @@ class _RestoreOptionsViewState extends ConsumerState<RestoreOptionsView> {
 
       if (mounted) {
         int height = 0;
-        if (ref.read(_pIsUsingDate)) {
+        if (coin is! Zcash && ref.read(_pIsUsingDate)) {
           height = getBlockHeightFromDate(_restoreFromDate);
         } else {
           height = int.tryParse(_blockHeightController.text) ?? 0;
@@ -357,7 +363,9 @@ class _RestoreOptionsViewState extends ConsumerState<RestoreOptionsView> {
               SizedBox(height: isDesktop ? 32 : 12),
               RestoreOptionsNextButton(
                 isDesktop: isDesktop,
-                onPressed: ref.watch(_pIsUsingDate) || _hasBlockHeight
+                onPressed:
+                    (coin is! Zcash && ref.watch(_pIsUsingDate)) ||
+                        _hasBlockHeight
                     ? nextPressed
                     : null,
               ),
@@ -410,6 +418,16 @@ class _SeedRestoreOptionState extends ConsumerState<SeedRestoreOption> {
 
     final isCnAnd25 = widget.coin is CryptonoteCurrency && currentLength == 25;
 
+    // A Zcash wallet scans from the block height it was made at. Nothing
+    // here turns a date into a Zcash height, so it takes the height only.
+    final heightOnly = widget.coin is Zcash;
+    final hasRestoreHeight =
+        isCnAnd25 ||
+        widget.coin is Epiccash ||
+        widget.coin is Mimblewimblecoin ||
+        heightOnly;
+    final usingDate = !heightOnly && ref.watch(_pIsUsingDate);
+
     final bool supportsPassphrase;
     if (widget.coin.hasMnemonicPassphraseSupport) {
       supportsPassphrase = true;
@@ -423,14 +441,12 @@ class _SeedRestoreOptionState extends ConsumerState<SeedRestoreOption> {
 
     return Column(
       children: [
-        if (isCnAnd25 ||
-            widget.coin is Epiccash ||
-            widget.coin is Mimblewimblecoin)
+        if (hasRestoreHeight)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                ref.watch(_pIsUsingDate) ? "Choose start date" : "Block height",
+                usingDate ? "Choose start date" : "Block height",
                 style: Util.isDesktop
                     ? STextStyles.desktopTextExtraSmall(context).copyWith(
                         color: Theme.of(context)
@@ -440,24 +456,17 @@ class _SeedRestoreOptionState extends ConsumerState<SeedRestoreOption> {
                     : STextStyles.smallMed12(context),
                 textAlign: TextAlign.left,
               ),
-              CustomTextButton(
-                text: ref.watch(_pIsUsingDate)
-                    ? "Use block height"
-                    : "Use date",
-                onTap: () => ref.read(_pIsUsingDate.notifier).state = !ref.read(
-                  _pIsUsingDate,
+              if (!heightOnly)
+                CustomTextButton(
+                  text: usingDate ? "Use block height" : "Use date",
+                  onTap: () => ref.read(_pIsUsingDate.notifier).state = !ref
+                      .read(_pIsUsingDate),
                 ),
-              ),
             ],
           ),
-        if (isCnAnd25 ||
-            widget.coin is Epiccash ||
-            widget.coin is Mimblewimblecoin)
-          SizedBox(height: Util.isDesktop ? 16 : 8),
-        if (isCnAnd25 ||
-            widget.coin is Epiccash ||
-            widget.coin is Mimblewimblecoin)
-          ref.watch(_pIsUsingDate)
+        if (hasRestoreHeight) SizedBox(height: Util.isDesktop ? 16 : 8),
+        if (hasRestoreHeight)
+          usingDate
               ? RestoreFromDatePicker(
                   onTap: widget.dateChooserFunction,
                   controller: widget.dateController,
@@ -510,17 +519,12 @@ class _SeedRestoreOptionState extends ConsumerState<SeedRestoreOption> {
                         ),
                   ),
                 ),
-        if (isCnAnd25 ||
-            widget.coin is Epiccash ||
-            widget.coin is Mimblewimblecoin)
-          const SizedBox(height: 8),
-        if (isCnAnd25 ||
-            widget.coin is Epiccash ||
-            widget.coin is Mimblewimblecoin)
+        if (hasRestoreHeight) const SizedBox(height: 8),
+        if (hasRestoreHeight)
           RoundedWhiteContainer(
             child: Center(
               child: Text(
-                ref.watch(_pIsUsingDate)
+                usingDate
                     ? "Choose the date you made the wallet (approximate is fine)"
                     : "Enter the initial block height of the wallet",
                 style: Util.isDesktop
@@ -533,10 +537,7 @@ class _SeedRestoreOptionState extends ConsumerState<SeedRestoreOption> {
               ),
             ),
           ),
-        if (isCnAnd25 ||
-            widget.coin is Epiccash ||
-            widget.coin is Mimblewimblecoin)
-          SizedBox(height: Util.isDesktop ? 24 : 16),
+        if (hasRestoreHeight) SizedBox(height: Util.isDesktop ? 24 : 16),
         Text(
           "Choose recovery phrase length",
           style: Util.isDesktop

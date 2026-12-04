@@ -193,7 +193,10 @@ bool _isFeeAmountIndependent(CryptoCurrency coin) =>
 
 /// Stellar and Cardano give the same fee at every rate.
 bool canPickFeeRateType(CryptoCurrency coin, BalanceType balanceType) =>
-    !_isSparkFee(coin, balanceType) && coin is! Stellar && coin is! Cardano;
+    !_isSparkFee(coin, balanceType) &&
+    coin is! Stellar &&
+    coin is! Cardano &&
+    coin is! Zcash;
 
 bool canUseCustomFee(CryptoCurrency coin) =>
     coin is ElectrumXCurrencyInterface || coin is Ethereum;

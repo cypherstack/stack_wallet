@@ -44,6 +44,7 @@ import '../../../wallets/isar/models/wallet_info.dart';
 import '../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../wallets/wallet/impl/xelis_wallet.dart';
+import '../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../wallets/wallet/intermediate/external_wallet.dart';
 import '../../../wallets/wallet/supporting/epiccash_wallet_info_extension.dart';
@@ -307,13 +308,17 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
 
                     if (mounted) setState(() => _hideSeedWords = false);
 
+                    final cancelled = restored;
+                    // A Zcash restore saves its scan state as it goes, so
+                    // it stops before its files are deleted.
+                    if (cancelled is ZcashWallet) await cancelled.exit();
+
                     await ref
                         .read(pWallets)
                         .deleteWallet(info, ref.read(secureStoreProvider));
 
                     // Stop the cancelled restore's network work now: its
                     // recover() fails and the wallet is never added.
-                    final cancelled = restored;
                     if (cancelled is ElectrumXInterface) {
                       await cancelled.electrumXClient.closeAdapter();
                     }
@@ -365,6 +370,10 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
               break;
 
             case XelisWallet():
+              await wallet.init(isRestore: true);
+              break;
+
+            case ZcashWallet():
               await wallet.init(isRestore: true);
               break;
 
@@ -495,6 +504,11 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
           if (unused is ElectrumXInterface &&
               !Wallets.sharedInstance.wallets.contains(unused)) {
             await unused.electrumXClient.closeAdapter();
+          }
+          // Nor its connection to a Zcash node.
+          if (unused is ZcashWallet &&
+              !Wallets.sharedInstance.wallets.contains(unused)) {
+            await unused.exit();
           }
         }
 

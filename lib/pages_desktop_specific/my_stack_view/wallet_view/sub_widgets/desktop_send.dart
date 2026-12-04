@@ -1324,7 +1324,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
     coin = ref.read(pWalletInfo(walletId)).coin;
     clipboard = widget.clipboard;
 
-    hasOptionalMemo = coin is Stellar || coin is Solana;
+    hasOptionalMemo = coin is Stellar || coin is Solana || coin is Zcash;
     usesSlatepacks =
         ref.read(pWallets).getWallet(walletId) is SlatepackInterface;
 
