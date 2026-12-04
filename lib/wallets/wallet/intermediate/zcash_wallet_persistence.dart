@@ -58,9 +58,15 @@ String zcashWalletStateKey(String walletId) =>
 String zcashPendingSendKey(String walletId) =>
     'zcash_pending_send_key_v1_$walletId';
 
+/// The username and password the wallet gives Tor's proxy for its own
+/// connection to the node.
+String zcashTorIsolationKey(String walletId) =>
+    'zcash_tor_isolation_v1_$walletId';
+
 List<String> zcashWalletPersistenceKeys(String walletId) => [
   zcashWalletStateKey(walletId),
   zcashPendingSendKey(walletId),
+  zcashTorIsolationKey(walletId),
 ];
 
 /// Removes exactly one wallet's Zcash checkpoints and their encryption keys.
