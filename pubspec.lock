@@ -420,7 +420,7 @@ packages:
     source: hosted
     version: "3.0.7"
   cryptography:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: cryptography
       sha256: "3eda3029d34ec9095a27a198ac9785630fe525c0eb6a49f3d575272f8e792ef0"
@@ -2746,6 +2746,24 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.0"
+  zcash:
+    dependency: "direct overridden"
+    description:
+      path: "packages/zcash"
+      ref: "35372d4cab62aad033116d0d62a63d359416616d"
+      resolved-ref: "35372d4cab62aad033116d0d62a63d359416616d"
+      url: "https://github.com/ManyMath/zcash.git"
+    source: git
+    version: "0.0.8"
+  zcash_flutter:
+    dependency: "direct main"
+    description:
+      path: "packages/zcash_flutter"
+      ref: "35372d4cab62aad033116d0d62a63d359416616d"
+      resolved-ref: "35372d4cab62aad033116d0d62a63d359416616d"
+      url: "https://github.com/ManyMath/zcash.git"
+    source: git
+    version: "0.0.3"
   zxcvbn:
     dependency: "direct main"
     description:
