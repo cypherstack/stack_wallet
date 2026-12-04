@@ -30,4 +30,21 @@ void main() {
       ),
     );
   });
+
+  test('Nano history paging keeps every page', () {
+    final first = mergeNanoHistoryPage({
+      'history': [
+        {'hash': 'c'},
+        {'hash': 'b'},
+      ],
+      'previous': 'a',
+    }, null);
+    final last = mergeNanoHistoryPage({
+      'history': [
+        {'hash': 'a'},
+      ],
+    }, first);
+
+    expect((last['history'] as List).map((e) => e['hash']), ['c', 'b', 'a']);
+  });
 }
