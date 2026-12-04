@@ -56,9 +56,9 @@ void main() {
       expect(node.id, DefaultNodes.buildId(coin));
       expect(node.isPrimary, isTrue);
       expect(node.clearnetEnabled, isTrue);
-      expect(node.torEnabled, isFalse);
+      expect(node.torEnabled, isTrue);
     }
-    expect(mainnet.torSupport, isFalse);
+    expect(mainnet.torSupport, isTrue);
   });
 
   test('mainnet and testnet transactions have an explorer', () {

@@ -119,16 +119,16 @@ class Zcash extends Bip39Currency {
       coinName: identifier,
       isFailover: true,
       isDown: false,
-      torEnabled: false,
+      torEnabled: true,
       clearnetEnabled: true,
       isPrimary: isPrimary,
     );
   }
 
-  // The lightwalletd connection is gRPC over a direct socket and is not
-  // routed through Tor.
+  // With Tor in use, the lightwalletd connection goes through Tor's SOCKS5
+  // proxy, which also resolves the node's name.
   @override
-  bool get torSupport => false;
+  bool get torSupport => true;
 
   @override
   int get defaultSeedPhraseLength => 24;

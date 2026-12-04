@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -309,6 +310,42 @@ void main() {
     expect(client.closeCalls, 1);
   });
 
+  test('connects through the proxy it is given, and waits longer for '
+      'it', () async {
+    final proxy = (host: InternetAddress.loopbackIPv4, port: 9050);
+    final endpoints = <ZcashEndpoint>[];
+    final answer = Completer<zcash.LightdInfo>();
+    final client = FakeLightwalletdClient(
+      chainName: 'main',
+      tipHeight: 42,
+      infoCompleter: answer,
+    );
+    final session = ZcashAccountSession(
+      network: zcash.ZcashNetwork.mainnet,
+      clientFactory: (endpoint) {
+        endpoints.add(endpoint);
+        return client;
+      },
+      requestTimeout: const Duration(milliseconds: 50),
+    );
+    // Later than a node reached directly may answer.
+    Timer(
+      const Duration(milliseconds: 120),
+      () => answer.complete(zcash.LightdInfo(chainName: 'main')),
+    );
+
+    await session.replaceNode(node(), proxy: proxy);
+
+    expect(endpoints.single.proxy, proxy);
+    expect(
+      endpoints.single,
+      isNot(ZcashEndpoint.fromNode(node(), zcash.ZcashNetwork.mainnet)),
+    );
+    await session.replaceNode(node());
+    expect(endpoints.last.proxy, isNull);
+    await session.close();
+  });
+
   test('bounds getTipHeight and closes the timed-out candidate', () async {
     final client = FakeLightwalletdClient(
       chainName: 'main',
@@ -451,10 +488,13 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(candidate.infoCalls, 1);
 
+    // The close ends the replacement at once, so listen before it.
+    final closed = expectLater(replacement, throwsStateError);
     await session.close();
+    await closed;
     delayedInfo.complete(zcash.LightdInfo(chainName: 'main'));
+    await Future<void>.delayed(Duration.zero);
 
-    await expectLater(replacement, throwsStateError);
     expect(session.generation, 2);
     expect(active.closeCalls, 1);
     expect(candidate.closeCalls, 1);

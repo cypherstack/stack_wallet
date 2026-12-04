@@ -614,6 +614,28 @@ void main() {
     expect(fee([20000, 20000, 20000], 90000), 15000);
   });
 
+  test('a wallet closed while a restore connects to the node closes at once, '
+      'and the restore stops', () async {
+    final client = SendClient();
+    final wallet = await _wallet(
+      client,
+      RecordingSendService(),
+      'restore-exit',
+    );
+    // The node takes its time to answer, as one through Tor can.
+    final reached = Completer<void>();
+    client
+      ..nextTipHeightEntered = reached
+      ..nextTipHeightGate = Completer<void>().future;
+    final restoring = expectLater(
+      wallet.recover(isRescan: false),
+      throwsStateError,
+    );
+    await reached.future;
+    await wallet.exit().timeout(const Duration(seconds: 5));
+    await restoring;
+  });
+
   test('prepare and confirm preserve one exact backend artifact', () async {
     final client = SendClient();
     final service = RecordingSendService();

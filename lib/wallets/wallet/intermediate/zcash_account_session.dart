@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fixnum/fixnum.dart';
@@ -329,15 +330,32 @@ class ZcashNotSubmittedException implements Exception {
   String toString() => message;
 }
 
+/// A SOCKS5 proxy a connection is made through: Tor's.
+typedef ZcashProxy = ({InternetAddress host, int port});
+
+/// Tor is in use and not connected, and its killswitch allows no other way
+/// to the node.
+class ZcashTorNotConnectedException implements Exception {
+  const ZcashTorNotConnectedException();
+
+  @override
+  String toString() => 'Tor is not connected';
+}
+
 class ZcashEndpoint {
   const ZcashEndpoint({
     required this.host,
     required this.port,
     required this.useTls,
     required this.network,
+    this.proxy,
   });
 
-  factory ZcashEndpoint.fromNode(NodeModel node, zcash.ZcashNetwork network) {
+  factory ZcashEndpoint.fromNode(
+    NodeModel node,
+    zcash.ZcashNetwork network, {
+    ZcashProxy? proxy,
+  }) {
     final value = node.host.trim();
     if (value.isEmpty) {
       throw const ZcashNodeSettingsException('The node has no address.');
@@ -387,6 +405,7 @@ class ZcashEndpoint {
       port: node.port,
       useTls: node.useSSL,
       network: network,
+      proxy: proxy,
     );
   }
 
@@ -395,16 +414,21 @@ class ZcashEndpoint {
   final bool useTls;
   final zcash.ZcashNetwork network;
 
+  /// The proxy the connection goes through, which also resolves [host].
+  /// Null for a direct connection.
+  final ZcashProxy? proxy;
+
   @override
   bool operator ==(Object other) =>
       other is ZcashEndpoint &&
       other.host == host &&
       other.port == port &&
       other.useTls == useTls &&
-      other.network == network;
+      other.network == network &&
+      other.proxy == proxy;
 
   @override
-  int get hashCode => Object.hash(host, port, useTls, network);
+  int get hashCode => Object.hash(host, port, useTls, network, proxy);
 }
 
 class ZcashSessionReadiness {
@@ -466,6 +490,10 @@ class ZcashAccountSession {
   final zcash.ZcashNetwork network;
   final Duration requestTimeout;
 
+  /// How many times longer than [requestTimeout] a node behind a proxy has
+  /// to answer.
+  static const int proxiedTimeoutFactor = 6;
+
   /// How long to wait for a node to answer a submitted transaction. A node
   /// validates the transaction before it answers, and a wait that ends early
   /// leaves the wallet not knowing whether the transaction was accepted.
@@ -473,9 +501,16 @@ class ZcashAccountSession {
   final ZcashLightwalletdClientFactory _clientFactory;
 
   ZcashLightwalletdClient? _client;
+
+  /// Whether [_client] connects through a proxy.
+  bool _proxied = false;
   int _generation = 0;
   int _replacementRequest = 0;
   bool _closed = false;
+
+  /// Completes when the session is closed, and stops a connection that is
+  /// still being made.
+  final _closing = Completer<void>();
 
   /// Changes whenever the active endpoint changes or closes, invalidating work
   /// prepared against an earlier account session.
@@ -486,17 +521,39 @@ class ZcashAccountSession {
     return client is ZcashLightwalletdSyncClient ? client : null;
   }
 
-  Future<ZcashSessionReadiness> replaceNode(NodeModel node) async {
+  /// Connects to [node], through [proxy] when one is given, and makes that
+  /// the session's connection once the node has answered.
+  Future<ZcashSessionReadiness> replaceNode(
+    NodeModel node, {
+    ZcashProxy? proxy,
+  }) async {
     if (_closed) {
       throw StateError('The Zcash account session is closed');
     }
     final replacementRequest = ++_replacementRequest;
-    final replacement = _clientFactory(ZcashEndpoint.fromNode(node, network));
+    final replacement = _clientFactory(
+      ZcashEndpoint.fromNode(node, network, proxy: proxy),
+    );
     late final ZcashSessionReadiness readiness;
+    final ready = _readiness(replacement, proxied: proxy != null);
     try {
-      readiness = await _readiness(replacement);
+      // A node that does not answer, as one through Tor that has no
+      // circuit yet, holds this up until its timeout, a minute or more,
+      // unless the session is closed meanwhile.
+      readiness = await Future.any([
+        ready,
+        _closing.future.then<ZcashSessionReadiness>(
+          (_) => throw StateError('The Zcash account session is closed'),
+        ),
+      ]);
     } catch (_) {
-      await _closeClient(replacement);
+      ready.ignore();
+      if (_closed) {
+        // Its requests end on their own: the close does not wait for them.
+        unawaited(_closeClient(replacement));
+      } else {
+        await _closeClient(replacement);
+      }
       rethrow;
     }
     if (_closed || replacementRequest != _replacementRequest) {
@@ -506,6 +563,7 @@ class ZcashAccountSession {
 
     final previous = _client;
     _client = replacement;
+    _proxied = proxy != null;
     _generation++;
     await _closeClient(previous);
     return readiness;
@@ -516,7 +574,7 @@ class ZcashAccountSession {
     final client = _client;
     if (client == null) return false;
     try {
-      await _readiness(client);
+      await _readiness(client, proxied: _proxied);
       return true;
     } catch (_) {
       return false;
@@ -560,8 +618,13 @@ class ZcashAccountSession {
   }
 
   Future<ZcashSessionReadiness> _readiness(
-    ZcashLightwalletdClient client,
-  ) async {
+    ZcashLightwalletdClient client, {
+    required bool proxied,
+  }) async {
+    // A first request through Tor waits for a circuit to the node.
+    final requestTimeout = proxied
+        ? this.requestTimeout * proxiedTimeoutFactor
+        : this.requestTimeout;
     late final zcash.LightdInfo info;
     try {
       info = await client.getInfo().timeout(requestTimeout);
@@ -603,6 +666,7 @@ class ZcashAccountSession {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _closing.complete();
     _replacementRequest++;
     final client = _client;
     _client = null;
@@ -625,6 +689,13 @@ class ZcashAccountSession {
           host: endpoint.host,
           port: endpoint.port,
           useTls: endpoint.useTls,
+          socksProxy: switch (endpoint.proxy) {
+            final proxy? => zcash.Socks5Proxy(
+              host: proxy.host,
+              port: proxy.port,
+            ),
+            null => null,
+          },
         ),
         endpoint.network,
       );
