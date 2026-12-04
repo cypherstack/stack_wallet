@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 import 'package:stackwallet/db/isar/main_db.dart';
+import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/services/node_service.dart';
@@ -344,7 +345,23 @@ final class FixtureSpendMaterialProvider
 
 final class FixtureIronwoodPaymentBackend
     implements zcash.IronwoodPaymentBackend {
+  FixtureIronwoodPaymentBackend({this.zip317 = false});
+
+  /// Charges what the native builder does, and not a fixed 10000: 5000
+  /// zatoshis for each Ironwood action, with a minimum of two, for a
+  /// transparent output, and for each of the two padded Sapling outputs.
+  final bool zip317;
   final List<zcash.IronwoodPaymentNativeRequest> builds = [];
+
+  int _fee(zcash.IronwoodPaymentNativeRequest request) {
+    if (!zip317) return 10000;
+    final spends = request.ironwoodSpends.length;
+    final outputs = request.outputs.fold<int>(
+      0,
+      (sum, output) => sum + (output.address.startsWith('t') ? 1 : 2),
+    );
+    return 5000 * ((spends < 2 ? 2 : spends) + outputs);
+  }
 
   @override
   zcash.IronwoodFeeQuote quote(zcash.IronwoodPaymentNativeRequest request) {
@@ -358,12 +375,12 @@ final class FixtureIronwoodPaymentBackend
     );
     return zcash.IronwoodFeeQuote(
       network: zcash.ZcashAddressNetwork.regtest,
-      feeZatoshis: 10000,
+      feeZatoshis: _fee(request),
       feeRule: 'zip317',
       consensusBranchId: 'nu6.3',
       totalInputZatoshis: input,
       nonIronwoodOutputZatoshis: nonIronwood,
-      maxIronwoodOutputZatoshis: input - nonIronwood - 10000,
+      maxIronwoodOutputZatoshis: input - nonIronwood - _fee(request),
       ironwoodSpends: request.ironwoodSpends.length,
       orchardSpends: 0,
       saplingSpends: 0,
@@ -401,7 +418,7 @@ final class FixtureIronwoodPaymentBackend
       txid: 'ee' * 32,
       version: 'v6',
       expiryHeight: request.expiryHeight!,
-      feeZatoshis: 10000,
+      feeZatoshis: _fee(request),
       feeRule: 'zip317',
       proofValidity: 'real',
       ironwoodAnchor: request.anchorHex,
@@ -959,6 +976,164 @@ void main() {
     expect(provingParameterResolutions, 1);
   });
 
+  test('a send of everything pays what the notes hold less its fee, to '
+      'each pool', () async {
+    const phrase =
+        'abandon abandon abandon abandon abandon abandon abandon abandon '
+        'abandon abandon abandon about';
+    final seed = zcash.nativeMnemonicToSeed(phrase);
+    final address = await zcash.deriveAddress(
+      seedHex: seed.seedHex,
+      network: zcash.ZcashNetwork.regtest,
+    );
+    Future<
+      ({
+        ZcashPreparedWalletSend prepared,
+        zcash.IronwoodPaymentNativeRequest build,
+        zcash.IronwoodPendingSendState pending,
+      })
+    >
+    sendAll(String recipient, List<int> notes, {int? asked}) async {
+      final pending = zcash.IronwoodPendingSendState();
+      final backend = FixtureIronwoodPaymentBackend(zip317: true);
+      final prepared =
+          await ZcashProductionWalletSendService(
+            spendMaterialProvider: FixtureSpendMaterialProvider(),
+            ironwoodPaymentBackend: backend,
+          ).prepare(
+            ZcashSendPreparationRequest(
+              network: zcash.ZcashNetwork.regtest,
+              sessionGeneration: 1,
+              state: _ironwoodFundedState(values: notes),
+              pendingSends: pending,
+              syncClient: SendClient(chainName: 'test'),
+              scanExecutor: UnusedScanExecutor(),
+              seedHex: seed.seedHex,
+              ironwoodChangeAddress: address.ua,
+              payments: [
+                ZcashSendPayment(
+                  recipient: recipient,
+                  // What the form asked for, the balance: replaced.
+                  amountZatoshis:
+                      asked ?? notes.fold(0, (sum, note) => sum + note),
+                ),
+              ],
+              targetHeight: 43,
+              expiryHeight: 83,
+              resolveSaplingProvingParameters: _fixtureSaplingParameters,
+              sendAll: true,
+              regtestNu63ActivationHeight: 40,
+            ),
+          );
+      return (
+        prepared: prepared,
+        build: backend.builds.single,
+        pending: pending,
+      );
+    }
+
+    // Three notes are three actions. The fourth holds less than the 5000
+    // zatoshis it would cost to spend, and stays.
+    const notes = [100000, 30000, 20000, 4000];
+    for (final (recipient, fee) in [
+      (address.ua, 15000),
+      (address.transparentAddress!, 20000),
+      (address.saplingAddress!, 25000),
+    ]) {
+      final sent = await sendAll(recipient, notes);
+      expect(sent.prepared.feeZatoshis, fee);
+      expect(sent.prepared.amountZatoshis, 150000 - fee);
+      expect(sent.prepared.changeZatoshis, 0);
+      expect(sent.prepared.encodedRecipient, recipient);
+      expect(sent.build.ironwoodSpends, hasLength(3));
+      expect(sent.pending.records.single.selectedNullifiers, hasLength(3));
+      if (recipient == address.ua) {
+        expect(sent.build.ironwoodOutput.valueZatoshis, 135000);
+        expect(sent.build.ironwoodChangeZatoshis, isNull);
+      } else {
+        // Nothing is left to shield.
+        expect(sent.build.outputs.single.valueZatoshis, 150000 - fee);
+        expect(sent.build.ironwoodOutput.valueZatoshis, 0);
+      }
+    }
+
+    // Two actions are the minimum, so a second note costs nothing to spend,
+    // however small.
+    final two = await sendAll(address.ua, [100000, 300]);
+    expect(two.prepared.feeZatoshis, 10000);
+    expect(two.prepared.amountZatoshis, 90300);
+    expect(two.build.ironwoodSpends, hasLength(2));
+
+    await expectLater(
+      sendAll(address.transparentAddress!, [15000]),
+      throwsA(
+        isA<zcash.IronwoodSelectionException>().having(
+          (error) => error.refusal,
+          'refusal',
+          zcash.IronwoodSelectionRefusal.insufficientFunds,
+        ),
+      ),
+    );
+
+    // The balance the form took the amount from was out of date. With more
+    // free by now, the payment is of what was asked, and no more.
+    final more = await sendAll(address.ua, [100000, 30000], asked: 100000);
+    expect(more.prepared.amountZatoshis, 100000);
+    expect(more.prepared.changeZatoshis, 30000 - more.prepared.feeZatoshis);
+    // With less free, it is refused, and not paid short.
+    await expectLater(
+      sendAll(address.ua, [100000, 30000], asked: 200000),
+      throwsA(
+        isA<zcash.IronwoodSelectionException>().having(
+          (error) => error.refusal,
+          'refusal',
+          zcash.IronwoodSelectionRefusal.insufficientFunds,
+        ),
+      ),
+    );
+  });
+
+  test('a payment of the whole spendable balance is a send of '
+      'everything', () async {
+    final service = RecordingSendService();
+    final wallet = await _wallet(SendClient(), service, 'send-all');
+    final address = (await wallet.getCurrentReceivingAddress())!.value;
+    Amount zatoshis(int value) =>
+        Amount(rawValue: BigInt.from(value), fractionDigits: 8);
+    await wallet.info.updateBalance(
+      newBalance: Balance(
+        total: zatoshis(90000),
+        spendable: zatoshis(70000),
+        blockedTotal: zatoshis(0),
+        pendingSpendable: zatoshis(20000),
+      ),
+      isar: MainDB.instance.isar,
+    );
+    Future<bool> preparedAsSendAll(List<int> amounts) async {
+      await wallet.prepareSend(
+        txData: TxData(
+          recipients: [
+            for (final amount in amounts)
+              TxRecipient(
+                address: address,
+                amount: zatoshis(amount),
+                isChange: false,
+                addressType: AddressType.zcashUnified,
+              ),
+          ],
+        ),
+      );
+      return service.request!.sendAll;
+    }
+
+    expect(await preparedAsSendAll([70000]), isTrue);
+    expect(await preparedAsSendAll([69999]), isFalse);
+    // The total, which counts funds that cannot be spent yet, is not it.
+    expect(await preparedAsSendAll([90000]), isFalse);
+    expect(await preparedAsSendAll([35000, 35000]), isFalse);
+    await wallet.exit();
+  });
+
   test('routed payment broadcast preserves restart, rejection, and '
       'indeterminate reservation semantics', () async {
     final acknowledged = await _prepareTransparentIronwoodPayment();
@@ -1386,7 +1561,41 @@ void main() {
   }
 }
 
-zcash.ZcashWalletSyncState _ironwoodFundedState({int noteHeight = 39}) {
+/// Sapling proving parameters of a few bytes, for a backend that proves
+/// nothing.
+Future<zcash.SaplingProvingParameters> _fixtureSaplingParameters() async {
+  final root = await Directory.systemTemp.createTemp('stack_zcash_params_');
+  addTearDown(() => root.delete(recursive: true));
+  const spendBytes = [1, 2, 3];
+  const outputBytes = [4, 5, 6];
+  final manifest = zcash.SaplingParameterManifest(
+    version: 'fixture-v1',
+    spend: zcash.SaplingParameterArtifact(
+      fileName: 'spend.params',
+      expectedBytes: spendBytes.length,
+      sha256Hex: sha256.convert(spendBytes).toString(),
+    ),
+    output: zcash.SaplingParameterArtifact(
+      fileName: 'output.params',
+      expectedBytes: outputBytes.length,
+      sha256Hex: sha256.convert(outputBytes).toString(),
+    ),
+  );
+  return zcash.SaplingProvingParameterCache(
+    cacheRoot: root,
+    manifest: manifest,
+  ).resolve(
+    source: FixtureParameterSource({
+      manifest.spend.fileName: spendBytes,
+      manifest.output.fileName: outputBytes,
+    }),
+  );
+}
+
+zcash.ZcashWalletSyncState _ironwoodFundedState({
+  int noteHeight = 39,
+  List<int> values = const [100000],
+}) {
   const fingerprint = 'fixture-account';
   final state = zcash.ZcashWalletSyncState.atBirthday(
     cursor: zcash.ZcashLightwalletdSyncCursor.origin(height: 1),
@@ -1396,24 +1605,28 @@ zcash.ZcashWalletSyncState _ironwoodFundedState({int noteHeight = 39}) {
   state.ironwood.apply(
     zcash.ZcashScanResult(
       scannedBlocks: 2,
-      discoveredNotes: 1,
-      totalValue: 100000,
+      discoveredNotes: values.length,
+      totalValue: values.fold(0, (sum, value) => sum + value),
       notes: [
-        zcash.ZcashScannedNote(
-          // 39 is deep enough for the anchor of a send prepared at height 42.
-          height: noteHeight,
-          tx: 'aa' * 32,
-          output: 0,
-          value: 100000,
-          pool: 'ironwood',
-          nullifier: 'bb' * 32,
-          commitmentPosition: 0,
-          recipient: 'uregtest1-wallet-note',
-          rseed: '11' * 32,
-          rho: '22' * 32,
-          noteVersion: 'v3',
-          witness: '33' * 40,
-        ),
+        for (final (index, value) in values.indexed)
+          zcash.ZcashScannedNote(
+            // 39 is deep enough for the anchor of a send prepared at height
+            // 42.
+            height: noteHeight,
+            tx: 'aa' * 32,
+            output: index,
+            value: value,
+            pool: 'ironwood',
+            nullifier: index == 0
+                ? 'bb' * 32
+                : '${'b0' * 31}${index.toRadixString(16).padLeft(2, '0')}',
+            commitmentPosition: index,
+            recipient: 'uregtest1-wallet-note',
+            rseed: '11' * 32,
+            rho: '22' * 32,
+            noteVersion: 'v3',
+            witness: '33' * 40,
+          ),
       ],
       scannedHeightRange: const zcash.CompactBlockScanRange(start: 39, end: 40),
       ironwoodAnchor: 'cc' * 32,

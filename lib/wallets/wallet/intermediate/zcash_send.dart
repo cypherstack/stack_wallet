@@ -1,6 +1,8 @@
 import 'dart:isolate';
+import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:meta/meta.dart';
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
 import 'zcash_account_session.dart';
@@ -148,6 +150,7 @@ class ZcashSendPreparationRequest {
     required this.targetHeight,
     required this.expiryHeight,
     required this.resolveSaplingProvingParameters,
+    this.sendAll = false,
     this.regtestNu63ActivationHeight,
   });
 
@@ -164,6 +167,12 @@ class ZcashSendPreparationRequest {
   final int expiryHeight;
   final Future<zcash.SaplingProvingParameters> Function()
   resolveSaplingProvingParameters;
+
+  /// The one payment is meant to take everything that is free to spend. If
+  /// its amount is exactly what the free notes hold, it is replaced by that
+  /// less the fee of spending them. If it is not, the wallet's balance was
+  /// out of date, and the payment is prepared as any other.
+  final bool sendAll;
   final int? regtestNu63ActivationHeight;
 }
 
@@ -337,11 +346,30 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
   Future<ZcashPreparedWalletSend> prepare(
     ZcashSendPreparationRequest request,
   ) async {
+    if (request.sendAll && request.payments.length != 1) {
+      throw ArgumentError('Sending everything takes a single recipient');
+    }
     final outputs = [
       for (final payment in request.payments) _resolveOutput(request, payment),
     ];
     return _prepareIronwood(request, outputs);
   }
+
+  /// The ZIP 317 fee of paying one recipient in [pool] from [notes] Ironwood
+  /// notes without change: 5000 zatoshis for each action. The Ironwood
+  /// bundle has an action for each note and at least two, a transparent
+  /// recipient adds one, and a Sapling recipient two, the padded outputs of
+  /// its bundle. The builder quotes the fee again and refuses a send whose
+  /// fee differs.
+  @visibleForTesting
+  static int sendAllFee(int notes, zcash.ProposalOutputPool pool) =>
+      5000 *
+      (max(2, notes) +
+          switch (pool) {
+            zcash.ProposalOutputPool.transparent => 1,
+            zcash.ProposalOutputPool.sapling => 2,
+            _ => 0,
+          });
 
   /// How many of [notes], largest first, cover [paymentZatoshis] to
   /// [outputCount] recipients and the fee of spending that many notes. All of
@@ -430,6 +458,7 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
             !reserved.contains(note.nullifier))
           note,
     ]..sort((left, right) => right.value.compareTo(left.value));
+    final free = candidates.fold(0, (total, note) => total + note.value);
     if (candidates.length > maxSpendNotes) {
       candidates.removeRange(maxSpendNotes, candidates.length);
     }
@@ -439,14 +468,46 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
         'this wallet has no Ironwood notes that are free to spend',
       );
     }
-    // Spending a note needs the blocks since it was received, so offer the
-    // planner the largest notes that cover the payment, not every note.
-    final needed = _notesCovering(
-      candidates,
-      outputs.fold(0, (total, output) => total + output.amountZatoshis),
-      outputs.length,
-    );
-    candidates.removeRange(needed, candidates.length);
+    if (request.sendAll && request.payments.single.amountZatoshis == free) {
+      // Beyond the two actions every send has, a note costs 5000 zatoshis
+      // to spend: one that holds no more than that stays.
+      while (candidates.length > 2 && candidates.last.value <= 5000) {
+        candidates.removeLast();
+      }
+      final held = candidates.fold(0, (total, note) => total + note.value);
+      final fee = sendAllFee(
+        candidates.length,
+        outputs.single.actualOutputPool,
+      );
+      if (held <= fee) {
+        throw zcash.IronwoodSelectionException(
+          zcash.IronwoodSelectionRefusal.insufficientFunds,
+          'the notes that are free to spend hold $held zatoshis, which does '
+          'not cover the fee of $fee',
+        );
+      }
+      final payment = request.payments.single;
+      outputs = [
+        _resolveOutput(
+          request,
+          ZcashSendPayment(
+            recipient: payment.recipient,
+            amountZatoshis: held - fee,
+            memo: payment.memo,
+          ),
+        ),
+      ];
+    } else {
+      // Spending a note needs the blocks since it was received, so offer
+      // the planner the largest notes that cover the payment, not every
+      // note.
+      final needed = _notesCovering(
+        candidates,
+        outputs.fold(0, (total, output) => total + output.amountZatoshis),
+        outputs.length,
+      );
+      candidates.removeRange(needed, candidates.length);
+    }
 
     final material = await spendMaterialProvider.acquire(
       request: request,
