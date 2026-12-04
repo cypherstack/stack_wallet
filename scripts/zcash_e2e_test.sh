@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Runs the Zcash end-to-end suite (integration_test/zcash): ZcashWallet with
+# the app's own zcash-ffi library against a private regtest chain. The suite
+# starts a zebrad and a lightwalletd for itself, on free local ports and in a
+# temporary directory, and stops them when it ends.
+#
+# It needs a zebrad and a lightwalletd executable. They are taken from
+# ZEBRAD_BIN and LIGHTWALLETD_BIN, or from PATH. The suite is tested with
+# zebrad 7.0.0 and lightwalletd 0.6.1.
+#
+# Usage: bash scripts/zcash_e2e_test.sh [device] [flutter test options]
+# The device defaults to the host desktop: linux or macos. A Linux host
+# without a display needs one, for example
+#   xvfb-run -a bash scripts/zcash_e2e_test.sh
+# Set FLUTTER_BIN to use a Flutter executable other than the one on PATH.
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+flutter_bin="${FLUTTER_BIN:-flutter}"
+case "$(uname -s)" in
+  Linux*) default_device=linux ;;
+  Darwin*) default_device=macos ;;
+  *)
+    printf 'The Zcash regtest suite runs on a Linux or macOS host.\n' >&2
+    exit 1
+    ;;
+esac
+device="${1:-$default_device}"
+if (( $# > 0 )); then shift; fi
+
+if [[ ! -f pubspec.yaml ]]; then
+  printf 'pubspec.yaml not found. Configure the app first (scripts/build_app.sh).\n' >&2
+  exit 1
+fi
+# An app without the ZCASH flag depends on zcash_flutter but does not build
+# its library.
+if ! grep -A1 '^    zcash_flutter:$' pubspec.yaml | grep -q '^      enabled: true$'; then
+  printf 'The zcash_flutter library is not built. Configure an app with ZCASH enabled.\n' >&2
+  exit 1
+fi
+
+# Prints the absolute path of the executable named by $1, or by $2 on PATH.
+executable() {
+  local found
+  if [[ -n "$1" ]]; then
+    found="$1"
+  else
+    found="$(command -v "$2" || true)"
+  fi
+  if [[ -z "$found" || ! -x "$found" ]]; then
+    printf '%s not found. Install it or set %s.\n' "$2" "$3" >&2
+    return 1
+  fi
+  printf '%s/%s\n' "$(cd -- "$(dirname -- "$found")" && pwd)" "$(basename -- "$found")"
+}
+
+zebrad="$(executable "${ZEBRAD_BIN:-}" zebrad ZEBRAD_BIN)"
+lightwalletd="$(executable "${LIGHTWALLETD_BIN:-}" lightwalletd LIGHTWALLETD_BIN)"
+
+"$flutter_bin" test integration_test/zcash/zcash_regtest_test.dart \
+  -d "$device" \
+  --dart-define=ZEBRAD_BIN="$zebrad" \
+  --dart-define=LIGHTWALLETD_BIN="$lightwalletd" \
+  "$@"
