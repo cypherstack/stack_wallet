@@ -61,6 +61,7 @@ to build them in `dev` mode.
 | Flutter and platform plugins | Target SDKs and the platform's C/C++ build tools in either mode |
 | OpenAlias / DNSSEC (every app) | Rustup on the Flutter host in both modes; `dnssec_resolver` builds from source with Rust **1.90.0** |
 | Xelis (Stack Wallet) | Rustup; its hook installs Rust **1.99.1** and the required target; Android needs NDK r28 or newer |
+| Zcash (Stack Wallet) | Rustup; the `zcash_flutter` hook builds `zcash-ffi` from crates.io sources with the toolchain its `rust-toolchain.toml` pins (Rust **1.99.1**), which the hook installs when it is missing, so no default toolchain is needed. Every app depends on `zcash_flutter`, because `lib/` uses the API it re-exports, but only an app configured with the `ZCASH` flag builds and bundles `zcash-ffi`; the others turn the hook off with `hooks.user_defines.zcash_flutter.enabled: false` |
 | Spark (Stack Wallet and Campfire) | CMake and a C++ compiler; its native-assets hook builds from source |
 | Coinlib secp256k1 | A separate platform build, described in each host guide |
 | MWEB (Stack Wallet) | Go **1.24.1** or newer; CI uses 1.24.13. The Windows executable has a separate WSL build (Go 1.24.0 or newer) or prebuilt download |

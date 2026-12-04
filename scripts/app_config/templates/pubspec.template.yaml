@@ -64,6 +64,12 @@ dependencies:
 #      ref: d4852f3ebaaef20d71a8954098634af8e25c3b50
 # %%END_ENABLE_MWC%%
 
+# zcash_flutter re-exports the Zcash wallet API and builds the zcash-ffi Rust
+# library in its hook. Every app depends on it because lib/ uses that API
+# directly; the ZCASH flag decides whether the library is built and bundled
+# (hooks.user_defines below).
+  zcash_flutter: ^0.0.3
+
 # %%ENABLE_TOR%%
 #  tor_ffi_plugin:
 #    git:
@@ -175,6 +181,7 @@ dependencies:
   event_bus: ^2.0.0
   uuid: ^4.5.2
   crypto: ^3.0.2
+  cryptography: ^2.9.0
   image: ^4.3.0
   wakelock_plus: ^1.2.8
   intl: ^0.19.0
@@ -384,6 +391,10 @@ hooks:
     flutter_libmwc:
       build: PLACEHOLDER_DNIX_BUILD_MODE
       wsl_distribution: PLACEHOLDER_DNIX_WSL_DISTRIBUTION
+    # Not a dnix package. process_pubspec_deps.dart sets this to true only for
+    # apps configured with ZCASH; the others neither build nor bundle zcash-ffi.
+    zcash_flutter:
+      enabled: PLACEHOLDER_IF_ZCASH
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

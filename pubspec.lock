@@ -428,7 +428,7 @@ packages:
     source: hosted
     version: "3.0.7"
   cryptography:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: cryptography
       sha256: "3eda3029d34ec9095a27a198ac9785630fe525c0eb6a49f3d575272f8e792ef0"
@@ -2762,6 +2762,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.0"
+  zcash:
+    dependency: transitive
+    description:
+      name: zcash
+      sha256: "4d71eb54560b5a2d7e5f87f3fd6f88b342004df352439140db2d43d1b1355e01"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.0.9"
+  zcash_flutter:
+    dependency: "direct main"
+    description:
+      name: zcash_flutter
+      sha256: "8500f5dda84ae49490a31537a78845c1454032752fb96d195f681ad063e97139"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.0.3"
   zxcvbn:
     dependency: "direct main"
     description:
