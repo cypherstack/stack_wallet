@@ -102,7 +102,7 @@ class TxIcon extends ConsumerWidget {
       final tx = transaction as TransactionV2;
       txIsReceived = tx.type == TransactionType.incoming;
       assetName = _getAssetName(
-        false,
+        tx.isExpired,
         txIsReceived,
         !tx.isConfirmed(
           currentHeight,
