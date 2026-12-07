@@ -10,6 +10,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -28,11 +29,16 @@ class BuildingTransactionDialog extends ConsumerStatefulWidget {
     required this.onCancel,
     required this.coin,
     required this.isSpark,
+    this.progress,
   });
 
   final VoidCallback onCancel;
   final CryptoCurrency coin;
   final bool isSpark;
+
+  /// What the wallet is doing while it builds the transaction, when it
+  /// says. Shown under the title while it is not null.
+  final ValueListenable<String?>? progress;
 
   @override
   ConsumerState<BuildingTransactionDialog> createState() =>
@@ -51,19 +57,27 @@ class _RestoringDialogState extends ConsumerState<BuildingTransactionDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final progress = widget.progress;
+    if (progress == null) return _dialog(context, null);
+    return ValueListenableBuilder<String?>(
+      valueListenable: progress,
+      builder: (context, note, _) => _dialog(context, note),
+    );
+  }
+
+  Widget _dialog(BuildContext context, String? progress) {
     final assetPath = ref.watch(coinImageSecondaryProvider(widget.coin));
+    final note =
+        progress ?? (widget.isSpark ? "This may take a few minutes..." : null);
 
     if (Util.isDesktop) {
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Text("Generating transaction", style: STextStyles.desktopH3(context)),
-          if (widget.isSpark) const SizedBox(height: 16),
-          if (widget.isSpark)
-            Text(
-              "This may take a few minutes...",
-              style: STextStyles.desktopSubtitleH2(context),
-            ),
+          if (note != null) const SizedBox(height: 16),
+          if (note != null)
+            Text(note, style: STextStyles.desktopSubtitleH2(context)),
           const SizedBox(height: 40),
           assetPath.endsWith(".gif")
               ? Image.file(File(assetPath))
@@ -95,10 +109,10 @@ class _RestoringDialogState extends ConsumerState<BuildingTransactionDialog> {
                       textAlign: TextAlign.center,
                       style: STextStyles.pageTitleH2(context),
                     ),
-                    if (widget.isSpark) const SizedBox(height: 12),
-                    if (widget.isSpark)
+                    if (note != null) const SizedBox(height: 12),
+                    if (note != null)
                       Text(
-                        "This may take a few minutes...",
+                        note,
                         textAlign: TextAlign.center,
                         style: STextStyles.w500_16(context),
                       ),
@@ -127,9 +141,7 @@ class _RestoringDialogState extends ConsumerState<BuildingTransactionDialog> {
               )
             : StackDialog(
                 title: "Generating transaction",
-                message: widget.isSpark
-                    ? "This may take a few minutes..."
-                    : null,
+                message: note,
                 icon: const RotatingArrows(width: 24, height: 24),
                 rightButton: TextButton(
                   style: Theme.of(context)
