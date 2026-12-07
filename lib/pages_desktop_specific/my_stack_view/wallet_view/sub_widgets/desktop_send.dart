@@ -1529,10 +1529,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
         Builder(
           builder: (context) {
             final opData = ref.watch(pOpReturnData);
-            final balType = ref.watch(publicPrivateBalanceStateProvider);
-            if (opData == null ||
-                opData.isEmpty ||
-                balType != BalanceType.public) {
+            if (opData == null || opData.isEmpty || watchIsOpReturnRefused()) {
               return Container();
             }
             return Align(
@@ -1556,14 +1553,10 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             );
           },
         ),
-        // OP_RETURN bridge warning (red, private mode only)
+        // OP_RETURN bridge warning (red)
         Builder(
           builder: (context) {
-            final opData = ref.watch(pOpReturnData);
-            final balType = ref.watch(publicPrivateBalanceStateProvider);
-            if (opData == null ||
-                opData.isEmpty ||
-                balType != BalanceType.private) {
+            if (!watchIsOpReturnRefused()) {
               return Container();
             }
             return Align(
@@ -1571,9 +1564,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
               child: Padding(
                 padding: const EdgeInsets.only(left: 12.0, top: 4.0),
                 child: Text(
-                  "Bridge data detected but Spark (private) transactions "
-                  "cannot carry OP_RETURN data. Switch to public balance "
-                  "to complete the bridge transaction.",
+                  opReturnRefusal,
                   textAlign: TextAlign.left,
                   style: STextStyles.label(context).copyWith(
                     color: Theme.of(context)

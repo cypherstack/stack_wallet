@@ -1388,7 +1388,7 @@ class _SendViewState extends ConsumerState<SendView>
                                 sendToAddress != null &&
                                 sendToAddress!.isNotEmpty &&
                                 isValidAddress &&
-                                balType == BalanceType.public)
+                                !watchIsOpReturnRefused())
                               Align(
                                 alignment: Alignment.topLeft,
                                 child: Padding(
@@ -2031,8 +2031,7 @@ class _SendViewState extends ConsumerState<SendView>
                               ),
                             const Spacer(),
                             const SizedBox(height: 12),
-                            if (ref.watch(pOpReturnData) != null &&
-                                balType == BalanceType.private)
+                            if (watchIsOpReturnRefused())
                               Padding(
                                 padding: const EdgeInsets.only(
                                   left: 12.0,
@@ -2040,10 +2039,7 @@ class _SendViewState extends ConsumerState<SendView>
                                   bottom: 12.0,
                                 ),
                                 child: Text(
-                                  "Bridge data detected but Spark (private) "
-                                  "transactions cannot carry OP_RETURN data. "
-                                  "Switch to public balance to complete the "
-                                  "bridge transaction.",
+                                  opReturnRefusal,
                                   textAlign: TextAlign.left,
                                   style: STextStyles.label(context).copyWith(
                                     color: Theme.of(context)

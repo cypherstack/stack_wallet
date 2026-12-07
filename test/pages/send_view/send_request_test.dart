@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stackwallet/providers/wallet/public_private_balance_state_provider.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/amount/amount_formatter.dart';
 import 'package:stackwallet/utilities/amount/amount_unit.dart';
@@ -255,6 +256,36 @@ void main() {
       coinCases.test("keeps the preview disabled outside Firo", (f) async {
         await f.type("bitcoin:$btcAddress?$_opReturn");
         expect(f.previewEnabled, isFalse);
+      });
+
+      coinCases.test("tells why the preview is disabled outside "
+          "Firo", (f) async {
+        await f.type("bitcoin:$btcAddress?$_opReturn");
+        expect(
+          find.textContaining("cannot be sent from this wallet"),
+          findsOneWidget,
+        );
+        expect(find.textContaining("Spark"), findsNothing);
+      });
+
+      SendViews(
+        coinCases,
+        overrides: [
+          publicPrivateBalanceStateProvider.overrideWithProvider(
+            StateProvider((_) => BalanceType.public),
+          ),
+        ],
+      ).test("shows as unsent outside Firo once the Public balance was "
+          "picked", (f) async {
+        await f.type("bitcoin:$btcAddress?$_opReturn");
+        expect(
+          find.textContaining("cannot be sent from this wallet"),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining("Transaction includes metadata"),
+          findsNothing,
+        );
       });
 
       coinCases.test("is dropped by another address typed after "

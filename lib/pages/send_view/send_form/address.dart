@@ -413,6 +413,16 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     return coin is! Firo || _watchIsPrivateFiro();
   }
 
+  String get opReturnRefusal {
+    if (coin is! Firo) {
+      return "The OP_RETURN data of this payment request cannot be sent from "
+          "this wallet.";
+    }
+    return "Bridge data detected but Spark (private) transactions cannot carry "
+        "OP_RETURN data. Switch to public balance to complete the bridge "
+        "transaction.";
+  }
+
   bool watchIsPreviewEnabled() {
     // The provider notifies at every assignment of the amount.
     final hasAmount = ref.watch(
