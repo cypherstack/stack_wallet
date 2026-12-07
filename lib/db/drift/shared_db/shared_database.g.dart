@@ -2516,19 +2516,25 @@ class $$CakepayOrdersTableTableManager
               $$CakepayOrdersTableOrderingComposer($db: db, $table: table),
           createComputedFieldComposer: () =>
               $$CakepayOrdersTableAnnotationComposer($db: db, $table: table),
-          updateCompanionCallback:
-              ({
-                Value<String> orderId = const Value.absent(),
-                Value<int> rowid = const Value.absent(),
-              }) => CakepayOrdersCompanion(orderId: orderId, rowid: rowid),
-          createCompanionCallback:
-              ({
-                required String orderId,
-                Value<int> rowid = const Value.absent(),
-              }) =>
-                  CakepayOrdersCompanion.insert(orderId: orderId, rowid: rowid),
+          updateCompanionCallback: ({
+            Value<String> orderId = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) => CakepayOrdersCompanion(orderId: orderId, rowid: rowid),
+          createCompanionCallback: ({
+            required String orderId,
+            Value<int> rowid = const Value.absent(),
+          }) => CakepayOrdersCompanion.insert(orderId: orderId, rowid: rowid),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$CakepayOrdersTable, CakepayOrder>(table),
+                  BaseReferences<
+                    _$SharedDatabase,
+                    $CakepayOrdersTable,
+                    CakepayOrder
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -2802,7 +2808,16 @@ class $$ShopInBitSettingsTableTableManager
                 lastUsedAt: lastUsedAt,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$ShopInBitSettingsTable, ShopInBitSetting>(table),
+                  BaseReferences<
+                    _$SharedDatabase,
+                    $ShopInBitSettingsTable,
+                    ShopInBitSetting
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -3294,7 +3309,16 @@ class $$ShopInBitTicketsTableTableManager
                 lastReadAt: lastReadAt,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$ShopInBitTicketsTable, ShopInBitTicket>(table),
+                  BaseReferences<
+                    _$SharedDatabase,
+                    $ShopInBitTicketsTable,
+                    ShopInBitTicket
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -3580,7 +3604,16 @@ class $$AppNotificationsTableTableManager
                 targetId: targetId,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$AppNotificationsTable, AppNotification>(table),
+                  BaseReferences<
+                    _$SharedDatabase,
+                    $AppNotificationsTable,
+                    AppNotification
+                  >(db, table, e),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
