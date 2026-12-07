@@ -55,6 +55,7 @@ import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
 import '../../wallets/wallet/impl/salvium_wallet.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -470,8 +471,12 @@ class _SendViewState extends ConsumerState<SendView>
                     wallet is FiroWallet &&
                     ref.read(publicPrivateBalanceStateProvider.state).state ==
                         BalanceType.private,
+                progress: wallet is ZcashWallet
+                    ? wallet.preparationProgress
+                    : null,
                 onCancel: () {
                   wasCancelled = true;
+                  if (wallet is ZcashWallet) wallet.cancelPreparation();
 
                   Navigator.of(context).pop();
                 },

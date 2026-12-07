@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
@@ -151,6 +152,9 @@ class ZcashSendPreparationRequest {
     required this.resolveSaplingProvingParameters,
     this.sendAll = false,
     this.regtestNu63ActivationHeight,
+    this.onWitnessProgress,
+    this.onProving,
+    this.cancellation,
   });
 
   final zcash.ZcashNetwork network;
@@ -172,6 +176,19 @@ class ZcashSendPreparationRequest {
   /// out of date, and the payment is prepared as any other.
   final bool sendAll;
   final int? regtestNu63ActivationHeight;
+
+  /// Told how many of the blocks read for the witnesses of the notes are
+  /// read, after each piece of them, when the wallet kept none for them.
+  /// What it throws stops the preparation there.
+  final void Function(int scannedBlocks, int totalBlocks)? onWitnessProgress;
+
+  /// Told when the transaction is built and proved, which takes about a
+  /// second for each note it spends and reports nothing as it goes.
+  final void Function()? onProving;
+
+  /// Once cancelled, the preparation stops waiting for its proof, which
+  /// goes on off the UI isolate and is thrown away: nothing of it is kept.
+  final ZcashPreparationCancellation? cancellation;
 }
 
 abstract interface class ZcashIronwoodSpendMaterialProvider {
@@ -214,7 +231,61 @@ final class ZcashNativeIronwoodSpendMaterialProvider
       scanExecutor: request.scanExecutor,
     ),
     chunkBlocks: chunkBlocks,
+    onProgress: request.onWitnessProgress,
   );
+}
+
+/// What [prove] gives, with [request] told that the proof is under way.
+/// A cancelled request stops waiting for it.
+Future<T> proving<T>(
+  ZcashSendPreparationRequest request,
+  Future<T> Function() prove,
+) {
+  request.cancellation?.check();
+  request.onProving?.call();
+  final proof = prove();
+  return request.cancellation?.stopWaitingFor(proof) ?? proof;
+}
+
+/// A preparation was stopped by the one who asked for it.
+class ZcashPreparationCancelledException implements Exception {
+  const ZcashPreparationCancelledException();
+
+  @override
+  String toString() => 'The transaction was cancelled.';
+}
+
+/// Stops a preparation that its caller no longer waits for.
+final class ZcashPreparationCancellation {
+  final _cancelled = Completer<void>();
+
+  bool get isCancelled => _cancelled.isCompleted;
+
+  void cancel() {
+    if (!_cancelled.isCompleted) _cancelled.complete();
+  }
+
+  /// Throws [ZcashPreparationCancelledException] once [cancel] was called.
+  void check() {
+    if (isCancelled) throw const ZcashPreparationCancelledException();
+  }
+
+  /// What [work] gives, or [ZcashPreparationCancelledException] as soon as
+  /// [cancel] is called, while [work] goes on. Only for work that changes
+  /// nothing of the preparation's, such as a refresh that other callers
+  /// share.
+  Future<T> stopWaitingFor<T>(Future<T> work) {
+    if (isCancelled) {
+      work.ignore();
+      throw const ZcashPreparationCancelledException();
+    }
+    return Future.any([
+      work,
+      _cancelled.future.then<T>(
+        (_) => throw const ZcashPreparationCancelledException(),
+      ),
+    ]);
+  }
 }
 
 /// A send that one transaction cannot make, of everything or of an amount
@@ -531,10 +602,16 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
   /// about a second for each note it spends. A test's backend, which is not
   /// a value, builds in place.
   Future<T> _proved<T>(
+    ZcashSendPreparationRequest request,
     T Function([zcash.IronwoodPaymentBackend? backend]) build,
-  ) async {
+  ) {
     final backend = ironwoodPaymentBackend;
-    return backend == null ? Isolate.run(build) : build(backend);
+    return proving(
+      request,
+      backend == null
+          ? () => Isolate.run(build)
+          : () => Future.sync(() => build(backend)),
+    );
   }
 
   /// Funds [outputs] from the wallet's Ironwood notes, the one pool this
@@ -681,7 +758,7 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
       regtestNu63ActivationHeight: request.regtestNu63ActivationHeight,
     );
     if (outputs.length > 1) {
-      final prepared = await _proved(build.payments);
+      final prepared = await _proved(request, build.payments);
       request.pendingSends.addPreparedPayments(
         prepared,
         createdHeight: request.targetHeight - 1,
@@ -692,7 +769,7 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
       );
     }
     final output = outputs.single;
-    final prepared = await _proved(build.payment);
+    final prepared = await _proved(request, build.payment);
     request.pendingSends.addPreparedPayment(
       prepared,
       createdHeight: request.targetHeight - 1,

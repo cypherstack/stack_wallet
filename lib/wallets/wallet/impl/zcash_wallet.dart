@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:crypto/crypto.dart';
 import 'package:isar_community/isar.dart';
 import 'package:meta/meta.dart';
@@ -66,6 +67,16 @@ class ZcashSendUnansweredException implements Exception {
       'sent. It is listed as unconfirmed, and the wallet sends it again as '
       'it syncs, until block $expiryHeight. Do not send it again.';
 }
+
+/// The last block a transaction prepared for [targetHeight] on [network]
+/// can be mined in: 40 blocks of 75 seconds after it, as zcashd and zebrad
+/// give one, which are 120 of the 25 second blocks that NU7 brings. The
+/// backend's ZIP 318 parameters hold where NU7 activates on [network].
+int zcashExpiryHeight(zcash.ZcashConsensusNetwork network, int targetHeight) =>
+    targetHeight +
+    40 *
+        zcash.Zip318Parameters.forNetwork(network).blockSpacing
+            .blocksPerReferenceBlock(targetHeight);
 
 /// A confirmation of a transaction that can no longer be sent: what was
 /// prepared was let go, as after a node refused it, or it expired before a
@@ -177,6 +188,23 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       RefreshPercentChangedEvent(fraction, walletId),
     );
   }
+
+  /// Told what the reading of witnesses has read while a send waits for it.
+  void Function(int scannedBlocks, int totalBlocks)? _witnessListener;
+
+  final _preparationProgress = ValueNotifier<String?>(null);
+  ZcashPreparationCancellation? _preparation;
+
+  /// What a send that is being prepared is doing, when it takes long: how
+  /// many of the blocks it reads for the witnesses of its notes are read.
+  /// Null otherwise. The send views show it while they wait.
+  ValueListenable<String?> get preparationProgress => _preparationProgress;
+
+  /// Stops the send that is being prepared: it stops waiting for the
+  /// refresh and the reading of witnesses, and stops its own reading at the
+  /// next piece of blocks. Its [prepareSend] throws
+  /// [ZcashPreparationCancelledException], and holds no notes.
+  void cancelPreparation() => _preparation?.cancel();
 
   @override
   int get isarTransactionVersion => 2;
@@ -510,121 +538,166 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   Future<void> checkSaveInitialReceivingAddress() async {}
 
   @override
-  Future<TxData> prepareSend({required TxData txData}) => _sendMutex.protect(
-    () async {
-      final recipients = txData.recipients;
-      if (recipients == null || recipients.isEmpty) {
-        throw ArgumentError('Zcash requires at least one recipient');
+  Future<TxData> prepareSend({required TxData txData}) {
+    final cancellation = _preparation = ZcashPreparationCancellation();
+    return _prepareSend(txData, cancellation).whenComplete(() {
+      if (identical(_preparation, cancellation)) {
+        _preparation = null;
+        _preparationProgress.value = null;
       }
-      if (recipients.length > 1 && (txData.memo ?? '').isNotEmpty) {
-        // One memo cannot be assigned to several recipients.
-        throw ArgumentError('A Zcash memo needs a single recipient');
+    });
+  }
+
+  Future<TxData> _prepareSend(
+    TxData txData,
+    ZcashPreparationCancellation cancellation,
+  ) => _sendMutex.protect(() async {
+    cancellation.check();
+    void reportRead(int scannedBlocks, int totalBlocks) {
+      cancellation.check();
+      _preparationProgress.value = 'Read $scannedBlocks of $totalBlocks blocks';
+    }
+
+    final recipients = txData.recipients;
+    if (recipients == null || recipients.isEmpty) {
+      throw ArgumentError('Zcash requires at least one recipient');
+    }
+    if (recipients.length > 1 && (txData.memo ?? '').isNotEmpty) {
+      // One memo cannot be assigned to several recipients.
+      throw ArgumentError('A Zcash memo needs a single recipient');
+    }
+    // As for other coins, a payment of the whole spendable balance is a
+    // send of everything, and its fee comes out of the amount. That
+    // balance is the last refresh's: the send service takes the payment
+    // as one of everything only if the free notes still hold exactly it.
+    final sendAll =
+        recipients.length == 1 &&
+        recipients.single.amount.raw == info.cachedBalance.spendable.raw;
+    var total = BigInt.zero;
+    final resolved = <({String address, BigInt amount, Uint8List? memo})>[];
+    for (final requested in recipients) {
+      if (requested.isChange ||
+          requested.amount.fractionDigits != cryptoCurrency.fractionDigits ||
+          requested.amount.raw <= BigInt.zero ||
+          requested.amount.raw > BigInt.from(zcash.maxMoneyZatoshis)) {
+        throw ArgumentError('Invalid Zcash recipient amount');
       }
-      // As for other coins, a payment of the whole spendable balance is a
-      // send of everything, and its fee comes out of the amount. That
-      // balance is the last refresh's: the send service takes the payment
-      // as one of everything only if the free notes still hold exactly it.
-      final sendAll =
-          recipients.length == 1 &&
-          recipients.single.amount.raw == info.cachedBalance.spendable.raw;
-      var total = BigInt.zero;
-      final resolved = <({String address, BigInt amount, Uint8List? memo})>[];
-      for (final requested in recipients) {
-        if (requested.isChange ||
-            requested.amount.fractionDigits != cryptoCurrency.fractionDigits ||
-            requested.amount.raw <= BigInt.zero ||
-            requested.amount.raw > BigInt.from(zcash.maxMoneyZatoshis)) {
-          throw ArgumentError('Invalid Zcash recipient amount');
-        }
-        total += requested.amount.raw;
-        if (total > BigInt.from(zcash.maxMoneyZatoshis)) {
-          throw ArgumentError('Zcash recipient total exceeds MAX_MONEY');
-        }
-        resolved.add(
-          _resolveStackPayment(
-            address: requested.address,
-            amount: requested.amount.raw,
-            memo: txData.memo,
-          ),
-        );
+      total += requested.amount.raw;
+      if (total > BigInt.from(zcash.maxMoneyZatoshis)) {
+        throw ArgumentError('Zcash recipient total exceeds MAX_MONEY');
       }
-      final controller = await _synchronizer();
-      final snapshot = await controller.refresh();
-      // A block since the last refresh moves the anchor of the send: its
-      // notes' witnesses are brought there, which reads the new blocks.
-      await controller.keepWitnesses();
-      final session = _requireAccountSession();
-      final syncClient = session.syncClient;
-      final stateStore = _stateStore;
-      final pendingStore = _pendingSendStore;
-      final scanExecutor = _scanExecutor;
-      if (syncClient == null ||
-          stateStore == null ||
-          pendingStore == null ||
-          scanExecutor == null) {
-        throw StateError('Zcash send requires an initialized sync session');
-      }
-      final persisted = await stateStore.load();
-      if (persisted == null ||
-          persisted.observedChainHeight != snapshot.chainHeight) {
-        throw StateError('Zcash sync state is unavailable or not current');
-      }
-      final seed = zcash.nativeMnemonicToSeed(
-        await getMnemonic(),
-        passphrase: await getMnemonicPassphrase(),
-      );
-      await _releaseCurrentPrepared();
-      final pending = await pendingStore.load();
-      reconcileLeftoverSends(pending, snapshot);
-      final prepared = await _sendService.prepare(
-        ZcashSendPreparationRequest(
-          network: cryptoCurrency.nativeNetwork,
-          sessionGeneration: session.generation,
-          state: persisted.syncState,
-          pendingSends: pending,
-          syncClient: syncClient,
-          scanExecutor: scanExecutor,
-          seedHex: seed.seedHex,
-          payments: [
-            for (final payment in resolved)
-              ZcashSendPayment(
-                recipient: payment.address,
-                amountZatoshis: payment.amount.toInt(),
-                memo: payment.memo,
-              ),
-          ],
-          targetHeight: snapshot.chainHeight + 1,
-          expiryHeight: snapshot.chainHeight + 41,
-          resolveSaplingProvingParameters: _saplingParameterResolver,
-          sendAll: sendAll,
-          regtestNu63ActivationHeight: _regtestNu63ActivationHeight,
+      resolved.add(
+        _resolveStackPayment(
+          address: requested.address,
+          amount: requested.amount.raw,
+          memo: txData.memo,
         ),
       );
-      // This is the durability boundary: no prepared transaction is exposed
-      // to review until its selected nullifiers are committed on disk.
-      await pendingStore.save(pending);
-      _preparedSend = prepared;
-      _preparedSession = session;
-      final outputs = prepared.paymentOutputs;
-      if (outputs.length != recipients.length) {
-        throw StateError('Prepared Zcash output count changed unexpectedly');
-      }
-      return txData.copyWith(
-        raw: prepared.transactionHex,
-        txid: prepared.txid,
-        fee: _amount(prepared.feeZatoshis),
-        memo: txData.memo,
-        recipients: [
-          for (var index = 0; index < outputs.length; index++)
-            recipients[index].copyWith(
-              address: outputs[index].encodedRecipient,
-              amount: _amount(outputs[index].amountZatoshis),
+    }
+    // A cancelled send stops waiting for the refresh and the reading of
+    // witnesses, which change nothing of its own and go on without it.
+    // A block since the last refresh moves the anchor of the send: its
+    // notes' witnesses are brought there, which reads the new blocks. What
+    // is read of them is shown as the send's own reading is, and so is the
+    // reading after a restore that its refresh waits for.
+    _witnessListener = reportRead;
+    final ZcashWalletSnapshot snapshot;
+    final ZcashWalletStateController controller;
+    try {
+      controller = await cancellation.stopWaitingFor(_synchronizer());
+      snapshot = await cancellation.stopWaitingFor(controller.refresh());
+      await cancellation.stopWaitingFor(controller.keepWitnesses());
+    } finally {
+      _witnessListener = null;
+    }
+    final session = _requireAccountSession();
+    final syncClient = session.syncClient;
+    final stateStore = _stateStore;
+    final pendingStore = _pendingSendStore;
+    final scanExecutor = _scanExecutor;
+    if (syncClient == null ||
+        stateStore == null ||
+        pendingStore == null ||
+        scanExecutor == null) {
+      throw StateError('Zcash send requires an initialized sync session');
+    }
+    final persisted = await stateStore.load();
+    if (persisted == null ||
+        persisted.observedChainHeight != snapshot.chainHeight) {
+      throw StateError('Zcash sync state is unavailable or not current');
+    }
+    final seed = zcash.nativeMnemonicToSeed(
+      await getMnemonic(),
+      passphrase: await getMnemonicPassphrase(),
+    );
+    await _releaseCurrentPrepared();
+    final pending = await pendingStore.load();
+    reconcileLeftoverSends(pending, snapshot);
+    final prepared = await _sendService.prepare(
+      ZcashSendPreparationRequest(
+        network: cryptoCurrency.nativeNetwork,
+        sessionGeneration: session.generation,
+        state: persisted.syncState,
+        pendingSends: pending,
+        syncClient: syncClient,
+        scanExecutor: scanExecutor,
+        seedHex: seed.seedHex,
+        payments: [
+          for (final payment in resolved)
+            ZcashSendPayment(
+              recipient: payment.address,
+              amountZatoshis: payment.amount.toInt(),
+              memo: payment.memo,
             ),
         ],
-        vExtraData: _preparedDigest(prepared),
-      );
-    },
-  );
+        targetHeight: snapshot.chainHeight + 1,
+        expiryHeight: zcashExpiryHeight(
+          zcash.ZcashConsensusNetwork.fromJson(
+            cryptoCurrency.nativeNetwork.ffiLabel,
+          ),
+          snapshot.chainHeight + 1,
+        ),
+        resolveSaplingProvingParameters: _saplingParameterResolver,
+        sendAll: sendAll,
+        regtestNu63ActivationHeight: _regtestNu63ActivationHeight,
+        onWitnessProgress: reportRead,
+        onProving: () => _preparationProgress.value = 'Proving the transaction',
+        cancellation: cancellation,
+      ),
+    );
+    // A send cancelled while it was proved is not kept: nothing holds its
+    // notes.
+    cancellation.check();
+    // This is the durability boundary: no prepared transaction is exposed
+    // to review until its selected nullifiers are committed on disk.
+    await pendingStore.save(pending);
+    _preparedSend = prepared;
+    _preparedSession = session;
+    // Cancelled while it was saved: the dialog is gone, and its notes are
+    // released before the send lock is.
+    if (cancellation.isCancelled) {
+      await _releaseCurrentPrepared();
+      cancellation.check();
+    }
+    final outputs = prepared.paymentOutputs;
+    if (outputs.length != recipients.length) {
+      throw StateError('Prepared Zcash output count changed unexpectedly');
+    }
+    return txData.copyWith(
+      raw: prepared.transactionHex,
+      txid: prepared.txid,
+      fee: _amount(prepared.feeZatoshis),
+      memo: txData.memo,
+      recipients: [
+        for (var index = 0; index < outputs.length; index++)
+          recipients[index].copyWith(
+            address: outputs[index].encodedRecipient,
+            amount: _amount(outputs[index].amountZatoshis),
+          ),
+      ],
+      vExtraData: _preparedDigest(prepared),
+    );
+  });
 
   @override
   Future<TxData> confirmSend({required TxData txData}) => _sendMutex.protect(
@@ -1368,11 +1441,19 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       // made them up to a few blocks below the tip; for notes it did not,
       // this reads the blocks since the oldest of them again, and the
       // wallet's funds are shown meanwhile.
-      await (await _synchronizer()).keepWitnesses(
-        cancellation: _scanCancellation,
-      );
+      _refreshReadsWitnesses = true;
+      try {
+        await (await _synchronizer()).keepWitnesses(
+          cancellation: _scanCancellation,
+        );
+      } finally {
+        _refreshReadsWitnesses = false;
+      }
     }
   }
+
+  /// A refresh is reading blocks for witnesses, and shows how far it is.
+  bool _refreshReadsWitnesses = false;
 
   Future<void> _storeBalance(ZcashWalletSnapshot snapshot) async =>
       info.updateBalance(
@@ -1613,7 +1694,16 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   /// reports as nine tenths done before the balance. The few blocks a
   /// refresh of a synced wallet reads again are not worth a figure.
   void _reportWitnessProgress(int scannedBlocks, int totalBlocks) {
-    if (doNotFireRefreshEvents || totalBlocks < 1000) return;
+    try {
+      _witnessListener?.call(scannedBlocks, totalBlocks);
+    } on ZcashPreparationCancelledException {
+      // The send stopped waiting. The reading goes on.
+    }
+    if (doNotFireRefreshEvents ||
+        !_refreshReadsWitnesses ||
+        totalBlocks < 1000) {
+      return;
+    }
     final now = DateTime.now();
     final last = _scanProgressReported;
     if (last != null && now.difference(last) < const Duration(seconds: 1)) {
