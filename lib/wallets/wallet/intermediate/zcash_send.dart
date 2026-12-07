@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -150,6 +151,9 @@ class ZcashSendPreparationRequest {
     required this.resolveSaplingProvingParameters,
     this.sendAll = false,
     this.regtestNu63ActivationHeight,
+    this.onSyncProgress,
+    this.onProving,
+    this.cancellation,
   });
 
   final zcash.ZcashNetwork network;
@@ -179,6 +183,70 @@ class ZcashSendPreparationRequest {
   /// amount still matches the wallet's economic balance after refresh.
   final bool sendAll;
   final int? regtestNu63ActivationHeight;
+
+  /// New blocks scanned while the caller waits for the shared sync.
+  final void Function(int scannedBlocks, int totalBlocks)? onSyncProgress;
+
+  /// Told when the transaction is built and proved, which takes about a
+  /// second for each note it spends and reports nothing as it goes.
+  final void Function()? onProving;
+
+  /// Once cancelled, the preparation stops waiting for its proof, which
+  /// goes on off the UI isolate and is thrown away: nothing of it is kept.
+  final ZcashPreparationCancellation? cancellation;
+}
+
+/// What [prove] gives, with [request] told that the proof is under way.
+/// A cancelled request stops waiting for it.
+Future<T> proving<T>(
+  ZcashSendPreparationRequest request,
+  Future<T> Function() prove,
+) {
+  request.cancellation?.check();
+  request.onProving?.call();
+  final proof = prove();
+  return request.cancellation?.stopWaitingFor(proof) ?? proof;
+}
+
+/// A preparation was stopped by the one who asked for it.
+class ZcashPreparationCancelledException implements Exception {
+  const ZcashPreparationCancelledException();
+
+  @override
+  String toString() => 'The transaction was cancelled.';
+}
+
+/// Stops a preparation that its caller no longer waits for.
+final class ZcashPreparationCancellation {
+  final _cancelled = Completer<void>();
+
+  bool get isCancelled => _cancelled.isCompleted;
+
+  void cancel() {
+    if (!_cancelled.isCompleted) _cancelled.complete();
+  }
+
+  /// Throws [ZcashPreparationCancelledException] once [cancel] was called.
+  void check() {
+    if (isCancelled) throw const ZcashPreparationCancelledException();
+  }
+
+  /// What [work] gives, or [ZcashPreparationCancelledException] as soon as
+  /// [cancel] is called, while [work] goes on. Only for work that changes
+  /// nothing of the preparation's, such as the download of parameters or a
+  /// refresh that other callers share.
+  Future<T> stopWaitingFor<T>(Future<T> work) {
+    if (isCancelled) {
+      work.ignore();
+      throw const ZcashPreparationCancelledException();
+    }
+    return Future.any([
+      work,
+      _cancelled.future.then<T>(
+        (_) => throw const ZcashPreparationCancelledException(),
+      ),
+    ]);
+  }
 }
 
 class ZcashTooManyNotesException implements Exception {
@@ -583,6 +651,8 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
         ? await request.resolveSaplingProvingParameters()
         : null;
     final tip = request.targetHeight - 1;
+    request.cancellation?.check();
+    request.onProving?.call();
     final work = request.database({
       'op': 'delivery',
       'action': 'prepare',
@@ -605,7 +675,24 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
       'spend_params': ?params?.spendParamsPath,
       'output_params': ?params?.outputParamsPath,
     });
-    final reply = await work;
+    final Map<String, Object?> reply;
+    try {
+      reply = await (request.cancellation?.stopWaitingFor(work) ?? work);
+    } on ZcashPreparationCancelledException {
+      // A slow signer may finish after a later preparation. Only discard
+      // its own authorization, never the later one.
+      work
+          .then(
+            (row) => request.database({
+              'op': 'delivery',
+              'action': 'discard',
+              'txid': row['txid'],
+              'token': row['token'],
+            }),
+          )
+          .ignore();
+      rethrow;
+    }
     try {
       final nfs = (reply['nullifiers'] as List).cast<String>();
       final outpoints = (reply['outpoints'] as List).cast<String>();

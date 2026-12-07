@@ -32,6 +32,27 @@ import '../support/isar_test_utils.dart';
 import 'support/xelis_test_fakes.dart';
 import 'support/zcash_test_coins.dart';
 
+/// Secrets that run [beforeMnemonicRead], and wait for it, before a read of
+/// the mnemonic.
+final class _MnemonicReadHook extends MemorySecrets {
+  Future<void> Function()? beforeMnemonicRead;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.memberName == #read &&
+        (invocation.namedArguments[#key] as String).endsWith('_mnemonic')) {
+      final before = beforeMnemonicRead;
+      if (before != null) {
+        return () async {
+          await before();
+          return await (super.noSuchMethod(invocation) as Future<String?>);
+        }();
+      }
+    }
+    return super.noSuchMethod(invocation);
+  }
+}
+
 final class SendNodes extends Fake implements NodeService {
   @override
   NodeModel? getPrimaryNodeFor({required CryptoCurrency currency}) => NodeModel(
@@ -227,11 +248,15 @@ final class RecordingSendService implements ZcashWalletSendService {
   ZcashSendPreparationRequest? request;
   ZcashPreparedWalletSend? broadcastPrepared;
 
+  /// Invoked at the start of preparation.
+  Future<void> Function(ZcashSendPreparationRequest request)? whilePreparing;
+
   @override
   Future<ZcashPreparedWalletSend> prepare(
     ZcashSendPreparationRequest request,
   ) async {
     this.request = request;
+    await whilePreparing?.call(request);
     if (request.payments.length > 1) {
       return FixturePreparedBatch(
         sessionGeneration: request.sessionGeneration,
@@ -419,6 +444,57 @@ final class _ProposalDatabase {
   }
 }
 
+/// Prepares, while [holdNotes] is set, a send from the notes of
+/// [_ironwoodFundedState] in place of the wallet's own, as the wallet's
+/// service does.
+final class _NotesHoldingSendService extends RecordingSendService {
+  bool holdNotes = true;
+
+  /// The send it prepared last while [holdNotes] was set.
+  ZcashPreparedWalletSend? held;
+
+  /// Runs once it was prepared.
+  void Function()? onHeld;
+
+  @override
+  Future<ZcashPreparedWalletSend> prepare(
+    ZcashSendPreparationRequest request,
+  ) async {
+    if (!holdNotes) return super.prepare(request);
+    this.request = request;
+    await whilePreparing?.call(request);
+    final seed = zcash.nativeMnemonicToSeed(
+      'abandon abandon abandon abandon abandon abandon abandon abandon '
+      'abandon abandon abandon about',
+    );
+    final address = await zcash.deriveAddress(
+      seedHex: seed.seedHex,
+      network: zcash.ZcashNetwork.regtest,
+    );
+    final state = _ironwoodFundedState();
+    held = await const ZcashProductionWalletSendService().prepare(
+      ZcashSendPreparationRequest(
+        network: zcash.ZcashNetwork.regtest,
+        sessionGeneration: request.sessionGeneration,
+        state: state,
+        pendingSends: request.pendingSends,
+        database: _ProposalDatabase(state).call,
+        seedHex: seed.seedHex,
+        payments: [
+          ZcashSendPayment(recipient: address.ua, amountZatoshis: 20000),
+        ],
+        targetHeight: 43,
+        expiryHeight: 83,
+        resolveSaplingProvingParameters: () =>
+            throw StateError('Ironwood outputs need no Sapling parameters'),
+        regtestNu63ActivationHeight: 40,
+      ),
+    );
+    onHeld?.call();
+    return held!;
+  }
+}
+
 final class FixtureParameterSource implements zcash.SaplingParameterSource {
   const FixtureParameterSource(this.bytes);
 
@@ -477,6 +553,22 @@ void main() {
     addTearDown(() async {
       if (MainDB.instance.isar.isOpen) await MainDB.instance.isar.close();
     });
+  });
+
+  test('a send expires 40 blocks of 75 seconds after its block, which are '
+      '120 blocks once NU7 has activated', () {
+    const main = zcash.ZcashConsensusNetwork.mainnet;
+    const testnet = zcash.ZcashConsensusNetwork.testnet;
+    expect(zcashExpiryHeight(main, 3000000), 3000040);
+    expect(zcashExpiryHeight(main, 3543404), 3543444);
+    expect(zcashExpiryHeight(main, 3543405), 3543525);
+    expect(zcashExpiryHeight(testnet, 4465025), 4465065);
+    expect(zcashExpiryHeight(testnet, 4465026), 4465146);
+    // Regtest has no NU7 height.
+    expect(
+      zcashExpiryHeight(zcash.ZcashConsensusNetwork.regtest, 4000000),
+      4000040,
+    );
   });
 
   test('a refusal that says the node has the transaction is told from '
@@ -775,6 +867,190 @@ void main() {
       await wallet.exit();
     },
   );
+
+  test('a send cancelled as it was made is released and not '
+      'returned', () async {
+    final client = SendClient();
+    final service = _NotesHoldingSendService();
+    final wallet = await _wallet(client, service, 'cancelled-while-saved');
+    final txData = TxData(
+      recipients: [
+        TxRecipient(
+          address: (await wallet.getCurrentReceivingAddress())!.value,
+          amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+          isChange: false,
+          addressType: AddressType.zcashUnified,
+        ),
+      ],
+    );
+    final discarded = <Object?>[];
+    wallet.deliveryOverride = (request) async {
+      if (request['action'] == 'discard') discarded.add(request['token']);
+      return _fakeDelivery(request);
+    };
+    service.onHeld = wallet.cancelPreparation;
+    await expectLater(
+      wallet.prepareSend(txData: txData),
+      throwsA(isA<ZcashPreparationCancelledException>()),
+    );
+    // What was signed is gone. Nothing of it was recorded.
+    expect(service.held, isNotNull);
+    expect(discarded, [service.held!.token]);
+
+    service.onHeld = null;
+    service.holdNotes = false;
+    final prepared = await wallet.prepareSend(txData: txData);
+    await wallet.cancelSend(txData: prepared);
+    await wallet.exit();
+  });
+
+  test('a send shows what it has read during sync, and one that is '
+      'cancelled stops waiting for its refresh and holds no notes', () async {
+    final client = SendClient();
+    final service = RecordingSendService();
+    final wallet = await _wallet(client, service, 'preparation-progress');
+    final address = (await wallet.getCurrentReceivingAddress())!.value;
+    final txData = TxData(
+      recipients: [
+        TxRecipient(
+          address: address,
+          amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+          isChange: false,
+          addressType: AddressType.zcashUnified,
+        ),
+      ],
+    );
+
+    // Cancelled while its refresh waits for the node: the send gives up at
+    // once, and the refresh goes on without it.
+    final refreshEntered = Completer<void>();
+    final releaseRefresh = Completer<void>();
+    client.nextTipHeightEntered = refreshEntered;
+    client.nextTipHeightGate = releaseRefresh.future;
+    final waiting = wallet.prepareSend(txData: txData);
+    await refreshEntered.future;
+    wallet.cancelPreparation();
+    await expectLater(
+      waiting,
+      throwsA(isA<ZcashPreparationCancelledException>()),
+    );
+    expect(service.request, isNull);
+    releaseRefresh.complete();
+
+    // Its reading is shown while it goes on, and a cancel stops it at the
+    // next piece of blocks.
+    final shown = <String?>[];
+    void show() => shown.add(wallet.preparationProgress.value);
+    wallet.preparationProgress.addListener(show);
+    service.whilePreparing = (request) async {
+      request.onSyncProgress!(500, 2000);
+      wallet.cancelPreparation();
+      request.onSyncProgress!(1000, 2000);
+    };
+    await expectLater(
+      wallet.prepareSend(txData: txData),
+      throwsA(isA<ZcashPreparationCancelledException>()),
+    );
+    expect(shown, ['Read 500 of 2000 blocks', null]);
+
+    // Its proof is shown, and a cancel stops the wait for it at once: the
+    // proof goes on and is thrown away, and the next send does not wait
+    // for it.
+    shown.clear();
+    final proofStarted = Completer<void>();
+    final finishProof = Completer<void>();
+    var proofKept = false;
+    service.whilePreparing = (request) async {
+      await proving(request, () {
+        proofStarted.complete();
+        return finishProof.future;
+      });
+      proofKept = true;
+    };
+    final proved = wallet.prepareSend(txData: txData);
+    await proofStarted.future;
+    expect(wallet.preparationProgress.value, 'Proving the transaction');
+    wallet.cancelPreparation();
+    await expectLater(
+      proved,
+      throwsA(isA<ZcashPreparationCancelledException>()),
+    );
+    expect(shown, ['Proving the transaction', null]);
+
+    // A send cancelled once the transaction is built is not kept either.
+    service.whilePreparing = (_) async => wallet.cancelPreparation();
+    await expectLater(
+      wallet.prepareSend(txData: txData),
+      throwsA(isA<ZcashPreparationCancelledException>()),
+    );
+    finishProof.complete();
+    await pumpEventQueue();
+    expect(proofKept, isFalse);
+
+    // The next send is prepared as if none of them had been asked for.
+    service.whilePreparing = null;
+    final prepared = await wallet.prepareSend(txData: txData);
+    expect(prepared.txid, isNotNull);
+    await wallet.cancelSend(txData: prepared);
+    wallet.preparationProgress.removeListener(show);
+    await wallet.exit();
+  });
+
+  test('a send is refused if the node changes or the app locks while it is '
+      'prepared', () async {
+    final client = SendClient();
+    final replacement = SendClient();
+    final service = RecordingSendService();
+    final secrets = _MnemonicReadHook();
+    final wallet = await _wallet(
+      client,
+      service,
+      'prepare-node-change',
+      secureStorage: secrets,
+      replacement: replacement,
+    );
+    final address = (await wallet.getCurrentReceivingAddress())!.value;
+    Future<void> refused() => expectLater(
+      wallet.prepareSend(
+        txData: TxData(
+          recipients: [
+            TxRecipient(
+              address: address,
+              amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+              isChange: false,
+              addressType: AddressType.zcashUnified,
+            ),
+          ],
+        ),
+      ),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('while the transaction was prepared'),
+        ),
+      ),
+    );
+    // The node changes as the mnemonic is read for the preparation.
+    secrets.beforeMnemonicRead = () async {
+      secrets.beforeMnemonicRead = null;
+      await wallet.updateNode();
+    };
+    await refused();
+    // The lock waits for the send that is under way.
+    late final Future<void> locking;
+    addTearDown(ZcashWallet.unlockApplication);
+    service.whilePreparing = (_) async {
+      locking = ZcashWallet.lockApplication();
+    };
+    await refused();
+    await locking;
+    expect(service.broadcastPrepared, isNull);
+    expect(client.submitted, isEmpty);
+    expect(replacement.tipHeightCalls, greaterThan(0));
+    expect(replacement.submitted, isEmpty);
+    await wallet.exit();
+  });
 
   test('ordered repeated recipients are kept and a changed one is '
       'refused', () async {

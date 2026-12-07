@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:crypto/crypto.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:isar_community/isar.dart';
@@ -69,6 +70,16 @@ class ZcashSendUnansweredException implements Exception {
       'sent. It is listed as unconfirmed, and the wallet sends it again as '
       'it syncs, until block $expiryHeight. Do not send it again.';
 }
+
+/// The last block a transaction prepared for [targetHeight] on [network]
+/// can be mined in: 40 blocks of 75 seconds after it, as zcashd and zebrad
+/// give one, which are 120 of the 25 second blocks that NU7 brings. The
+/// backend's ZIP 318 parameters hold where NU7 activates on [network].
+int zcashExpiryHeight(zcash.ZcashConsensusNetwork network, int targetHeight) =>
+    targetHeight +
+    40 *
+        zcash.Zip318Parameters.forNetwork(network).blockSpacing
+            .blocksPerReferenceBlock(targetHeight);
 
 /// A confirmation of a transaction that can no longer be sent: what was
 /// prepared was let go, as after a node refused it, or it expired before a
@@ -214,6 +225,18 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       RefreshPercentChangedEvent(fraction, walletId),
     );
   }
+
+  /// Report new blocks to a send waiting for refresh.
+  void Function(int scannedBlocks, int totalBlocks)? _waitingForSync;
+
+  final _preparationProgress = ValueNotifier<String?>(null);
+  ZcashPreparationCancellation? _preparation;
+
+  /// Progress while syncing new blocks, downloading parameters, or proving.
+  ValueListenable<String?> get preparationProgress => _preparationProgress;
+
+  /// Stops waiting for sync or proof. A late proposal is discarded.
+  void cancelPreparation() => _preparation?.cancel();
 
   @override
   int get isarTransactionVersion => 2;
@@ -609,9 +632,26 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   Future<void> checkSaveInitialReceivingAddress() async {}
 
   @override
-  Future<TxData> prepareSend({
-    required TxData txData,
-  }) => _sendMutex.protect(() async {
+  Future<TxData> prepareSend({required TxData txData}) {
+    final cancellation = _preparation = ZcashPreparationCancellation();
+    return _prepareSend(txData, cancellation).whenComplete(() {
+      if (identical(_preparation, cancellation)) {
+        _preparation = null;
+        _preparationProgress.value = null;
+      }
+    });
+  }
+
+  Future<TxData> _prepareSend(
+    TxData txData,
+    ZcashPreparationCancellation cancellation,
+  ) => _sendMutex.protect(() async {
+    cancellation.check();
+    void reportRead(int scannedBlocks, int totalBlocks) {
+      cancellation.check();
+      _preparationProgress.value = 'Read $scannedBlocks of $totalBlocks blocks';
+    }
+
     final recipients = txData.recipients;
     if (recipients == null || recipients.isEmpty) {
       throw ArgumentError('Zcash requires at least one recipient');
@@ -648,8 +688,16 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         ),
       );
     }
-    final controller = await _synchronizer();
-    final snapshot = await controller.refresh();
+    // Cancellation stops this caller waiting for the shared refresh.
+    _waitingForSync = reportRead;
+    final ZcashWalletSnapshot snapshot;
+    final ZcashWalletStateController controller;
+    try {
+      controller = await cancellation.stopWaitingFor(_synchronizer());
+      snapshot = await cancellation.stopWaitingFor(controller.refresh());
+    } finally {
+      _waitingForSync = null;
+    }
     final session = _requireAccountSession();
     final generation = session.generation;
     final syncClient = session.syncClient;
@@ -686,14 +734,33 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
             ),
         ],
         targetHeight: snapshot.chainHeight + 1,
-        expiryHeight: snapshot.chainHeight + 41,
+        expiryHeight: zcashExpiryHeight(
+          zcash.ZcashConsensusNetwork.fromJson(
+            cryptoCurrency.nativeNetwork.ffiLabel,
+          ),
+          snapshot.chainHeight + 1,
+        ),
         resolveSaplingProvingParameters: _saplingParameterResolver,
         sendAll: sendAll,
         regtestNu63ActivationHeight: _regtestNu63ActivationHeight,
+        onSyncProgress: reportRead,
+        onProving: () => _preparationProgress.value = 'Proving the transaction',
+        cancellation: cancellation,
       ),
     );
     _preparedSend = prepared;
     _preparedSession = session;
+    // Cancelled as it was made, or prepared on a connection that is gone, on
+    // which it cannot be sent: what was signed goes before the send lock is
+    // released.
+    if (cancellation.isCancelled || !_preparedSessionCurrent(prepared)) {
+      await _releaseCurrentPrepared();
+      cancellation.check();
+      throw StateError(
+        'The app was locked, or its connection to the node changed, while the '
+        'transaction was prepared. Prepare it again.',
+      );
+    }
     final outputs = prepared.paymentOutputs;
     if (outputs.length != recipients.length) {
       throw StateError('Prepared Zcash output count changed unexpectedly');
@@ -1695,6 +1762,14 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   /// their own fixed figures, as for every coin, so the figure passes
   /// through those once the scan is done.
   void _reportScanProgress(int scannedThrough, int chainHeight) {
+    try {
+      _waitingForSync?.call(
+        scannedThrough - info.restoreHeight + 1,
+        chainHeight - info.restoreHeight + 1,
+      );
+    } on ZcashPreparationCancelledException {
+      // The shared sync continues after this caller leaves.
+    }
     if (doNotFireRefreshEvents) return;
     final now = DateTime.now();
     final last = _scanProgressReported;
