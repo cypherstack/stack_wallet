@@ -12,6 +12,7 @@ import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 import '../../../app_config.dart';
 import '../../../exceptions/wallet/node_tor_mismatch_config_exception.dart';
 import '../../../models/isar/models/blockchain_data/address.dart';
+import '../../../models/isar/models/blockchain_data/utxo.dart';
 import '../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../../models/node_model.dart';
 import '../../../models/paymint/fee_object_model.dart';
@@ -791,6 +792,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   Future<ZcashPreparedWalletSend> _prepareLocked({
     required List<ZcashSendPayment> payments,
     ZcashMovablePool? moveFrom,
+    Set<String>? moveOnlyOutpoints,
     bool sendAll = false,
     void Function(int scannedBlocks, int totalBlocks)? onWitnessProgress,
     required ZcashPreparationCancellation cancellation,
@@ -863,6 +865,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         sendAll: sendAll,
         regtestNu63ActivationHeight: _regtestNu63ActivationHeight,
         moveFrom: moveFrom,
+        moveOnlyOutpoints: moveOnlyOutpoints,
         saplingChangeAddress: saplingChange,
         unavailableOutpoints: await _unavailableOutpointsAt(
           snapshot.chainHeight,
@@ -964,6 +967,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
 
   Future<TxData> _prepareMove(
     ZcashMovablePool pool, {
+    Set<String>? onlyOutpoints,
     required void Function(int scannedBlocks, int totalBlocks)?
     onWitnessProgress,
     required ZcashPreparationCancellation cancellation,
@@ -979,6 +983,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       final prepared = await _prepareLocked(
         payments: const [],
         moveFrom: pool,
+        moveOnlyOutpoints: onlyOutpoints,
         cancellation: cancellation,
         onWitnessProgress: (scannedBlocks, totalBlocks) {
           cancellation.check();
@@ -1004,6 +1009,30 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         ],
         vExtraData: _preparedDigest(prepared),
       );
+    });
+  }
+
+  /// Prepares a transaction that moves the transparent coins [outpoints],
+  /// each a `txid:index`, to the wallet's own Ironwood receiver, less the
+  /// fee: the coins the user chose in coin control. It moves all of them or
+  /// throws a [ZcashMoveException], and is confirmed, dropped and cancelled
+  /// as a move of [prepareMoveToIronwood] is.
+  Future<TxData> prepareCoinMoveToIronwood(
+    Set<String> outpoints, {
+    ZcashPreparationCancellation? cancellation,
+  }) {
+    final preparation = _preparation =
+        cancellation ?? ZcashPreparationCancellation();
+    return _prepareMove(
+      ZcashMovablePool.transparent,
+      onlyOutpoints: outpoints,
+      onWitnessProgress: null,
+      cancellation: preparation,
+    ).whenComplete(() {
+      if (identical(_preparation, preparation)) {
+        _preparation = null;
+        _preparationProgress.value = null;
+      }
     });
   }
 
@@ -1075,9 +1104,23 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     ];
   }
 
+  /// The transparent coins a move leaves where they are at [chainHeight]:
+  /// those of the moves that may still be mined, and those the user froze
+  /// in coin control.
+  Future<Set<String>> _unavailableOutpointsAt(int chainHeight) async => {
+    ...await _movingOutpointsAt(chainHeight),
+    for (final coin
+        in await mainDB
+            .getUTXOs(walletId)
+            .filter()
+            .isBlockedEqualTo(true)
+            .findAll())
+      '${coin.txid}:${coin.vout}',
+  };
+
   /// The coins of the transparent moves that may still be mined at
   /// [chainHeight].
-  Future<Set<String>> _unavailableOutpointsAt(int chainHeight) async => {
+  Future<Set<String>> _movingOutpointsAt(int chainHeight) async => {
     for (final move in (await _transparentMoves()).values)
       if (chainHeight < move.expiryHeight) ...move.outpoints,
   };
@@ -2013,10 +2056,47 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   ];
 
   @override
-  // Transparent outputs remain in the authenticated Zcash state. Mirroring
-  // them into Stack's generic UTXO rows would expose coin-control toggles that
-  // the shielded send planner does not honor, so report no generic UTXO work.
-  Future<bool> updateUTXOs() async => false;
+  // The wallet's transparent coins are listed for coin control, which
+  // moves the ones the user chooses to Ironwood and keeps a frozen one out
+  // of every move. A send spends none of them: it pays from Ironwood. The
+  // coins of a move that may still be mined are on their way out, and are
+  // not listed.
+  Future<bool> updateUTXOs() async {
+    final persisted = await _stateStore?.load();
+    if (persisted == null) return false;
+    // A freeze is kept in the row of its coin, and a coin that is not
+    // listed loses it. The coins are listed only as of a refresh that read
+    // the transparent addresses through the tip: after a rescan, or while
+    // the node's answer for them is behind, the state holds too few of
+    // them, and the rows stay as they are.
+    if (persisted.syncState.transparent.refreshedThroughHeight !=
+        persisted.observedChainHeight) {
+      return false;
+    }
+    final moving = await _movingOutpointsAt(persisted.observedChainHeight);
+    return mainDB.updateUTXOs(walletId, [
+      for (final coin in persisted.syncState.transparent.unspentOutputs)
+        if (!moving.contains('${coin.txid}:${coin.outputIndex}'))
+          UTXO(
+            walletId: walletId,
+            txid: coin.txid,
+            vout: coin.outputIndex,
+            value: coin.valueZatoshis,
+            name: '',
+            isBlocked: false,
+            blockedReason: null,
+            isCoinbase: coin.isCoinbase,
+            blockHash: coin.blockHash,
+            blockHeight: coin.minedHeight,
+            // A coin row counts its confirmations only with the time of
+            // its block. A block the node gave no time for is rare, and
+            // its coins are not shown as unconfirmed for it.
+            blockTime:
+                coin.blockTime ?? persisted.blockTimes[coin.minedHeight] ?? 0,
+            address: coin.address,
+          ),
+    ]);
+  }
 
   @override
   Future<void> updateChainHeight() async {
