@@ -714,6 +714,31 @@ void main() {
     expect(client.submitted, isEmpty);
   });
 
+  test('a pending replacement prevents memo lookup on the old node', () async {
+    final active = _MemoClient();
+    final answer = Completer<zcash.LightdInfo>();
+    final candidate = FakeLightwalletdClient(
+      chainName: 'main',
+      tipHeight: 43,
+      infoCompleter: answer,
+    );
+    final clients = [active, candidate];
+    final session = ZcashAccountSession(
+      network: zcash.ZcashNetwork.mainnet,
+      clientFactory: (_) => clients.removeAt(0),
+    );
+    addTearDown(session.close);
+    await session.replaceNode(node());
+    final opening = session.replaceNode(node(host: 'replacement.example'));
+    try {
+      expect(() => session.transactionHex('00' * 32), throwsStateError);
+      expect(active.requests, isEmpty);
+    } finally {
+      answer.complete(zcash.LightdInfo(chainName: 'main'));
+      await opening;
+    }
+  });
+
   test('a pending replacement prevents dispatch to the old node', () async {
     final active = SubmittingLightwalletdClient();
     final answer = Completer<zcash.LightdInfo>();
@@ -777,4 +802,15 @@ void main() {
     expect(active.closeCalls, 1);
     expect(candidate.closeCalls, 1);
   });
+}
+
+class _MemoClient extends SubmittingLightwalletdClient
+    implements ZcashLightwalletdTransactionClient {
+  final requests = <String>[];
+
+  @override
+  Future<String> getTransactionHex(String txid) async {
+    requests.add(txid);
+    return '00';
+  }
 }
