@@ -618,6 +618,9 @@ class _ConfirmTransactionViewState
       plaintextAck: _plaintextAck,
     );
 
+    // What the recipient reads with a Zcash payment, where the send has one.
+    final memo = coin is Zcash ? widget.txData.memo ?? "" : "";
+
     return ConditionalParent(
       condition: !isDesktop,
       builder: (child) => Background(
@@ -832,6 +835,22 @@ class _ConfirmTransactionViewState
                           const SizedBox(height: 4),
                           SelectableText(
                             feeRate,
+                            style: STextStyles.itemSubtitle12(context),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (memo.isNotEmpty) const SizedBox(height: 12),
+                  if (memo.isNotEmpty)
+                    RoundedWhiteContainer(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text("Memo", style: STextStyles.smallMed12(context)),
+                          const SizedBox(height: 4),
+                          SelectableText(
+                            memo,
+                            key: const Key("confirmTransactionMemo"),
                             style: STextStyles.itemSubtitle12(context),
                           ),
                         ],
@@ -1166,6 +1185,42 @@ class _ConfirmTransactionViewState
                           ],
                         ),
                       ),
+                      if (memo.isNotEmpty) ...[
+                        Container(
+                          height: 1,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .background,
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                "Memo",
+                                style: STextStyles.desktopTextExtraExtraSmall(
+                                  context,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              SelectableText(
+                                memo,
+                                key: const Key("confirmTransactionMemo"),
+                                style:
+                                    STextStyles.desktopTextExtraExtraSmall(
+                                      context,
+                                    ).copyWith(
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textDark,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       if (widget.isPaynymTransaction)
                         Container(
                           height: 1,
