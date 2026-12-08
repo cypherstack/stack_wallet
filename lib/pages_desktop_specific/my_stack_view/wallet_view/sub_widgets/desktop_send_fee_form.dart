@@ -47,6 +47,7 @@ class DesktopSendFeeForm extends ConsumerStatefulWidget {
     required this.isToken,
     required this.amount,
     this.opReturnData,
+    this.zcashRecipients,
     required this.onCustomFeeSliderChanged,
     this.onCustomEip1559FeeOptionChanged,
   });
@@ -57,6 +58,9 @@ class DesktopSendFeeForm extends ConsumerStatefulWidget {
 
   /// The OP_RETURN data of the payment, which its fee includes.
   final String? opReturnData;
+
+  /// The addresses a Zcash payment pays, which its fee depends on.
+  final List<String>? zcashRecipients;
   final void Function(int) onCustomFeeSliderChanged;
   final void Function(EthEIP1559Fee?)? onCustomEip1559FeeOptionChanged;
 
@@ -79,6 +83,7 @@ class _DesktopSendFeeFormState extends ConsumerState<DesktopSendFeeForm>
       walletId: widget.walletId,
       isToken: widget.isToken,
       opReturnData: () => widget.opReturnData,
+      zcashRecipients: () => widget.zcashRecipients,
     );
     feeAmount = widget.amount.value;
     widget.amount.addListener(_amountChanged);
