@@ -17,6 +17,7 @@ import 'package:stackwallet/db/hive/db.dart';
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
+import 'package:stackwallet/models/isar/models/blockchain_data/utxo.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/services/event_bus/events/global/wallet_sync_status_changed_event.dart';
@@ -718,6 +719,69 @@ void main() {
       expect(transparentMove.type, TransactionType.sentToSelf);
       expect(received(transparentMove), transparentMoved);
       expect(fee(transparentMove), fromTransparent.fee);
+
+      // Two more payments to Bob's transparent address, which coin control
+      // lists as two coins. He freezes the larger one and moves the other
+      // by choosing it.
+      for (final value in [amount ~/ 16, amount ~/ 32]) {
+        // The change of Alice's last payment is below the anchor of a send.
+        await chain.mine(zcashAnchorDepth);
+        await sync(alice);
+        final toCoin = await alice.prepareSend(
+          txData: payment(bobTransparent, zec(value)),
+        );
+        final coinTxid = (await alice.confirmSend(txData: toCoin)).txid!;
+        await chain.waitForMempool(coinTxid);
+        await chain.mine(1);
+      }
+      await sync(bob);
+      Future<List<UTXO>> coins() =>
+          MainDB.instance.getUTXOs(bob.walletId).sortByValueDesc().findAll();
+      Future<Amount> movableCoins() async =>
+          (await bob.movableFunds())[ZcashMovablePool.transparent]!;
+      String outpoint(UTXO coin) => '${coin.txid}:${coin.vout}';
+      var listed = await coins();
+      expect(listed.map((coin) => coin.value), [amount ~/ 16, amount ~/ 32]);
+      expect(listed.map((coin) => coin.address).toSet(), {bobTransparent});
+      expect(await movableCoins(), zec(amount ~/ 16 + amount ~/ 32));
+      await MainDB.instance.putUTXOs([listed.first.copyWith(isBlocked: true)]);
+      // The frozen coin is not counted with what can be moved,
+      expect(await movableCoins(), zec(amount ~/ 32));
+      // and a move that names it is refused.
+      await expectLater(
+        bob.prepareCoinMoveToIronwood({
+          outpoint(listed.first),
+          outpoint(listed.last),
+        }),
+        throwsA(isA<ZcashMoveException>()),
+      );
+      final bobBeforeCoin = bob.info.cachedBalance.spendable;
+      final fromCoin = await bob.prepareCoinMoveToIronwood({
+        outpoint(listed.last),
+      });
+      final coinMoved = fromCoin.recipients!.single.amount;
+      expect(fromCoin.recipients!.single.address, await address(bob));
+      // It moves the chosen coin and no other.
+      expect(coinMoved + fromCoin.fee!, zec(amount ~/ 32));
+      final coinMoveTxid = (await bob.confirmSend(txData: fromCoin)).txid!;
+      await chain.waitForMempool(coinMoveTxid);
+      // On its way out, the coin is no longer listed.
+      await sync(bob);
+      expect((await coins()).map((coin) => coin.value), [amount ~/ 16]);
+      await chain.mine(1 + zcashAnchorDepth);
+      await sync(bob);
+      expect(bob.info.cachedBalance.spendable, bobBeforeCoin + coinMoved);
+      expect((await row(bob, coinMoveTxid)).type, TransactionType.sentToSelf);
+      // The frozen coin is where it was, still frozen, and can be moved
+      // once it is not.
+      listed = await coins();
+      expect(listed.map((coin) => coin.value), [amount ~/ 16]);
+      expect(listed.single.isBlocked, isTrue);
+      expect(await movableCoins(), zec(0));
+      await MainDB.instance.putUTXOs([
+        listed.single.copyWith(isBlocked: false),
+      ]);
+      expect(await movableCoins(), zec(amount ~/ 16));
     });
   }, timeout: const Timeout(Duration(minutes: 15)));
 }
