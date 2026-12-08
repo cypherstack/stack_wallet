@@ -129,6 +129,76 @@ final class ZcashPreparedIronwoodBatch extends ZcashPreparedWalletSend {
   int get expiryHeight => prepared.expiryHeight;
 }
 
+/// Sapling notes moved to the wallet's own Ironwood receiver.
+final class ZcashPreparedSaplingMove extends ZcashPreparedWalletSend {
+  ZcashPreparedSaplingMove({
+    required this.prepared,
+    required super.sessionGeneration,
+  }) : super(
+         encodedRecipient: prepared.plan.output.encodedAddress,
+         actualOutputPool: prepared.plan.output.actualOutputPool,
+         memo: null,
+       ) {
+    requireValueConservation();
+  }
+
+  final zcash.SaplingPreparedPayment prepared;
+
+  @override
+  String get transactionHex => prepared.transactionHex;
+  @override
+  String get txid => prepared.txid;
+  @override
+  int get amountZatoshis => prepared.plan.amountZatoshis;
+  @override
+  int get feeZatoshis => prepared.plan.feeZatoshis;
+  @override
+  int get inputZatoshis => prepared.plan.inputZatoshis;
+  @override
+  int get changeZatoshis => prepared.plan.changeZatoshis;
+  @override
+  int get expiryHeight => prepared.expiryHeight;
+}
+
+/// Transparent coins moved to the wallet's own Ironwood receiver.
+final class ZcashPreparedTransparentMove extends ZcashPreparedWalletSend {
+  ZcashPreparedTransparentMove({
+    required this.prepared,
+    required this.expiryHeight,
+    required super.sessionGeneration,
+    required super.encodedRecipient,
+  }) : super(actualOutputPool: zcash.ProposalOutputPool.ironwood, memo: null) {
+    requireValueConservation();
+  }
+
+  final zcash.ShieldingPreparedSend prepared;
+
+  @override
+  final int expiryHeight;
+
+  /// The coins the transaction spends, as `txid:index`.
+  Set<String> get outpoints => {
+    for (final coin in prepared.selection.coins) coin.outpoint,
+  };
+
+  @override
+  String get transactionHex => prepared.transactionHex;
+  @override
+  String get txid => prepared.txid;
+  @override
+  int get amountZatoshis => prepared.shieldedZatoshis;
+  @override
+  int get feeZatoshis => prepared.feeZatoshis;
+  @override
+  int get inputZatoshis => prepared.selection.inputZatoshis;
+  @override
+  int get changeZatoshis => prepared.selection.changeZatoshis;
+}
+
+/// A pool whose funds [ZcashSendPreparationRequest.moveFrom] moves to
+/// Ironwood, the one pool the wallet pays from.
+enum ZcashMovablePool { sapling, transparent }
+
 class ZcashSendPayment {
   const ZcashSendPayment({
     required this.recipient,
@@ -156,6 +226,10 @@ class ZcashSendPreparationRequest {
     required this.resolveSaplingProvingParameters,
     this.sendAll = false,
     this.regtestNu63ActivationHeight,
+    this.moveFrom,
+    this.saplingChangeAddress,
+    this.unifiedAddress,
+    this.unavailableOutpoints = const {},
     this.onWitnessProgress,
     this.onProving,
     this.cancellation,
@@ -182,8 +256,9 @@ class ZcashSendPreparationRequest {
   final int? regtestNu63ActivationHeight;
 
   /// Told how many of the blocks read for the witnesses of the notes are
-  /// read, after each piece of them, when the wallet kept none for them.
-  /// What it throws stops the preparation there.
+  /// read, after each piece of them, when the wallet kept none for them: it
+  /// keeps witnesses for its Ironwood notes only. What it throws stops the
+  /// preparation there.
   final void Function(int scannedBlocks, int totalBlocks)? onWitnessProgress;
 
   /// Told when the transaction is built and proved, which takes about a
@@ -193,6 +268,53 @@ class ZcashSendPreparationRequest {
   /// Once cancelled, the preparation stops waiting for its proof, which
   /// goes on off the UI isolate and is thrown away: nothing of it is kept.
   final ZcashPreparationCancellation? cancellation;
+
+  /// When set, the request has no [payments]: it moves what the wallet
+  /// holds in this pool, less the fee, to its internal Ironwood address, as
+  /// ZIP 318 asks of a migration. The move's records name [unifiedAddress]
+  /// as its recipient.
+  final ZcashMovablePool? moveFrom;
+
+  /// Where a move from Sapling returns what it does not move.
+  final String? saplingChangeAddress;
+
+  /// The wallet's Unified Address, which a move needs: its records name it
+  /// as the recipient of the move, which pays the wallet's internal address
+  /// that no view shows.
+  final String? unifiedAddress;
+
+  /// Transparent coins, as `txid:index`, that a move which may still be
+  /// mined already spends.
+  final Set<String> unavailableOutpoints;
+}
+
+/// Builds the transaction that moves [coins] to the wallet's internal Ironwood
+/// address. [ironwoodFrontier] is the Ironwood tree at the block before the
+/// target height, null while that tree has no notes.
+typedef ZcashTransparentMoveBuilder =
+    FutureOr<ZcashBuiltTransparentMove> Function({
+      required ZcashSendPreparationRequest request,
+      required zcash.TransparentCoinSet coins,
+      required String? ironwoodFrontier,
+    });
+
+/// A move of transparent coins as a [ZcashTransparentMoveBuilder] built
+/// it, with the height its transaction expires at. The backend's result
+/// leaves that out, and the builder sets it to its own default, which
+/// depends on the network upgrade: it is read from the transaction.
+typedef ZcashBuiltTransparentMove = ({
+  zcash.ShieldingPreparedSend prepared,
+  int expiryHeight,
+});
+
+/// A move cannot be made as asked. [message] is shown to the user.
+class ZcashMoveException implements Exception {
+  const ZcashMoveException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
 abstract interface class ZcashIronwoodSpendMaterialProvider {
@@ -276,8 +398,8 @@ final class ZcashPreparationCancellation {
 
   /// What [work] gives, or [ZcashPreparationCancelledException] as soon as
   /// [cancel] is called, while [work] goes on. Only for work that changes
-  /// nothing of the preparation's, such as a refresh that other callers
-  /// share.
+  /// nothing of the preparation's, such as the download of parameters or a
+  /// refresh that other callers share.
   Future<T> stopWaitingFor<T>(Future<T> work) {
     if (isCancelled) {
       work.ignore();
@@ -305,6 +427,26 @@ class ZcashAmountShortException implements Exception {
   String toString() =>
       'The amount is the whole spendable balance of this wallet, which '
       'leaves nothing for the fee. Add funds to the wallet first.';
+}
+
+/// A send that the wallet's Ironwood funds do not cover and its funds in
+/// other pools would: a send spends Ironwood funds only, and those funds
+/// have to be moved to Ironwood first.
+class ZcashFundsOutsideIronwoodException implements Exception {
+  const ZcashFundsOutsideIronwoodException(this.outsideZatoshis);
+
+  /// What the wallet can move to Ironwood from its other pools.
+  final int outsideZatoshis;
+
+  /// What the user is told, with [amount], which is [outsideZatoshis] as
+  /// the views format an amount of the wallet's coin.
+  String describe(String amount) =>
+      'This wallet holds $amount in other pools, which a send cannot '
+      'spend. Move those funds to Ironwood first, from Migrate in the '
+      "wallet's menu.";
+
+  @override
+  String toString() => describe('$outsideZatoshis zatoshis');
 }
 
 /// A send that one transaction cannot make, of everything or of an amount
@@ -352,6 +494,9 @@ class ZcashTooManyNotesException implements Exception {
 String zcashErrorText(Object error, String Function(int zatoshis) amount) {
   if (error is ZcashTooManyNotesException) {
     return error.describe(amount(error.sendableZatoshis));
+  }
+  if (error is ZcashFundsOutsideIronwoodException) {
+    return error.describe(amount(error.outsideZatoshis));
   }
   if (error is zcash.IronwoodSelectionException &&
       error.refusal == zcash.IronwoodSelectionRefusal.insufficientFunds) {
@@ -464,6 +609,8 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
     this.spendMaterialProvider =
         const ZcashNativeIronwoodSpendMaterialProvider(),
     this.ironwoodPaymentBackend,
+    this.witnessChunkBlocks = zcash.defaultSpendMaterialChunkBlocks,
+    this.transparentMoveBuilder = buildNativeTransparentMove,
   });
 
   final int maxSpendNotes;
@@ -472,6 +619,79 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
   final int anchorDepth;
   final ZcashIronwoodSpendMaterialProvider spendMaterialProvider;
   final zcash.IronwoodPaymentBackend? ironwoodPaymentBackend;
+
+  /// How many blocks a move from Sapling downloads and scans at once to
+  /// witness its notes.
+  final int witnessChunkBlocks;
+
+  final ZcashTransparentMoveBuilder transparentMoveBuilder;
+
+  /// What ZIP 317 charges for each input of a transaction. A note or coin
+  /// that holds no more costs as much to move as it is worth, so a move
+  /// leaves it where it is.
+  static const feePerInputZatoshis = 5000;
+
+  /// The fee ZIP 317 sets for a move of [inputs] notes or coins from [pool]:
+  /// [feePerInputZatoshis] for each of them, of which a Sapling transaction
+  /// pays for two at least, and for the two actions of the Ironwood output.
+  static int moveFeeZatoshis(ZcashMovablePool pool, int inputs) =>
+      feePerInputZatoshis *
+      (2 +
+          switch (pool) {
+            ZcashMovablePool.sapling => inputs < 2 ? 2 : inputs,
+            ZcashMovablePool.transparent => inputs,
+          });
+
+  /// What moves from [pool] can take of [values], the worth of each of its
+  /// movable notes or coins, largest first: all of it, or nothing when the
+  /// first move, of the [maxInputs] largest, could not pay its fee.
+  static int movableZatoshis(
+    ZcashMovablePool pool,
+    List<int> values, {
+    int maxInputs = 50,
+  }) {
+    final first = values.take(maxInputs);
+    final needed = moveFeeZatoshis(pool, first.length);
+    final held = first.fold(0, (sum, value) => sum + value);
+    return held > needed ? values.fold(0, (sum, value) => sum + value) : 0;
+  }
+
+  /// What the moves of [movableZatoshis] of [values] bring to Ironwood once
+  /// each has paid its fee: each moves the [maxInputs] largest that are
+  /// left. A move that could not pay its fee brings nothing.
+  static int movedZatoshis(
+    ZcashMovablePool pool,
+    List<int> values, {
+    int maxInputs = 50,
+  }) {
+    if (movableZatoshis(pool, values, maxInputs: maxInputs) == 0) return 0;
+    var moved = 0;
+    for (var start = 0; start < values.length; start += maxInputs) {
+      final move = values.skip(start).take(maxInputs).toList();
+      final held = move.fold(0, (sum, value) => sum + value);
+      final left = held - moveFeeZatoshis(pool, move.length);
+      if (left > 0) moved += left;
+    }
+    return moved;
+  }
+
+  /// Whether moving the funds of every pool in [movable], the worth of each
+  /// of their notes or coins, largest first, to Ironwood would let the
+  /// wallet pay [askedZatoshis] with [spendableZatoshis] it can spend now:
+  /// what the moves bring after their fees covers the rest of the payment
+  /// and the smallest fee a send pays.
+  static bool movesWouldCover({
+    required Map<ZcashMovablePool, List<int>> movable,
+    required int spendableZatoshis,
+    required int askedZatoshis,
+  }) {
+    final moved = movable.entries.fold(
+      0,
+      (sum, entry) => sum + movedZatoshis(entry.key, entry.value),
+    );
+    return moved > 0 &&
+        spendableZatoshis + moved >= askedZatoshis + smallestFeeZatoshis;
+  }
 
   @override
   Future<void> broadcast({
@@ -573,6 +793,21 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
           chainHeight: chainHeight,
         );
         await submitTracked();
+      case ZcashPreparedSaplingMove():
+        pendingSends.requireBroadcastableSaplingPayment(
+          prepared.prepared,
+          chainHeight: chainHeight,
+        );
+        await submitTracked();
+      case ZcashPreparedTransparentMove():
+        // It has no pending record: a node refuses a second transaction that
+        // spends the same coins, and the wallet holds them back meanwhile.
+        if (chainHeight >= prepared.expiryHeight) {
+          throw const ZcashMoveException(
+            'This transaction can no longer be mined. Prepare it again.',
+          );
+        }
+        await submit(prepared.transactionHex);
       default:
         throw StateError('Unknown Zcash prepared-send artifact');
     }
@@ -582,6 +817,17 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
   Future<ZcashPreparedWalletSend> prepare(
     ZcashSendPreparationRequest request,
   ) async {
+    if (request.moveFrom != null && (request.unifiedAddress ?? '').isEmpty) {
+      throw StateError("A move needs the wallet's Unified Address");
+    }
+    switch (request.moveFrom) {
+      case ZcashMovablePool.sapling:
+        return _prepareSaplingMove(request);
+      case ZcashMovablePool.transparent:
+        return _prepareTransparentMove(request);
+      case null:
+        break;
+    }
     if (request.sendAll && request.payments.length != 1) {
       throw ArgumentError('Sending everything takes a single recipient');
     }
@@ -736,8 +982,8 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
     );
   }
 
-  /// Funds [outputs] from the wallet's Ironwood notes, the one pool this
-  /// wallet spends from.
+  /// Funds [outputs] from the wallet's Ironwood notes, the one pool a
+  /// payment spends from.
   Future<ZcashPreparedWalletSend> _prepareIronwood(
     ZcashSendPreparationRequest request,
     List<zcash.ProposalOutput> outputs,
@@ -922,6 +1168,326 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
       memo: output.memo,
     );
   }
+
+  /// The Sapling notes of [state] that are worth moving, not spent, and not
+  /// held by a transaction of [pendingSends] that may still be mined at
+  /// [chainHeight], largest first.
+  ///
+  /// Without [holdPrepared], a transaction that was prepared and never
+  /// submitted holds nothing: the next preparation releases it.
+  ///
+  /// A move spends from the tree [anchorDepth] blocks below the tip, as a
+  /// send does, so a note above that is left out.
+  static List<zcash.ZcashScannedNote> movableSaplingNotes(
+    zcash.ZcashWalletSyncState state,
+    zcash.IronwoodPendingSendState? pendingSends,
+    int chainHeight, {
+    bool holdPrepared = true,
+    int anchorDepth = zcashAnchorDepth,
+  }) {
+    final spent = {for (final spend in state.sapling.spends) spend.nullifier};
+    final reserved = {
+      for (final record
+          in pendingSends?.records ?? const <zcash.IronwoodPendingSendRecord>[])
+        if (record.sourcePool == zcash.ShieldedPendingSourcePool.sapling &&
+            !record.isExpiredAt(chainHeight) &&
+            (holdPrepared ||
+                record.broadcastState !=
+                    zcash.IronwoodPendingBroadcastState.prepared))
+          ...record.selectedNullifiers,
+    };
+    return [
+      for (final note in state.sapling.notes)
+        if (note.nullifier != null &&
+            note.commitmentPosition != null &&
+            note.value > feePerInputZatoshis &&
+            note.height <= chainHeight - anchorDepth &&
+            !spent.contains(note.nullifier) &&
+            !reserved.contains(note.nullifier))
+          note,
+    ]..sort((left, right) => right.value.compareTo(left.value));
+  }
+
+  /// The transparent coins of [state] that are worth moving, can be spent
+  /// at [chainHeight] and are not among [unavailable], largest first.
+  static List<zcash.ZcashTransparentOutput> movableTransparentCoins(
+    zcash.ZcashWalletSyncState state,
+    Set<String> unavailable,
+    int chainHeight,
+  ) {
+    final outputs = {
+      for (final output in state.transparent.unspentOutputs)
+        '${output.txid}:${output.outputIndex}': output,
+    };
+    final coins = zcash.TransparentCoinSet.fromUtxos(
+      utxos: outputs.values.map((output) => output.utxo),
+      chainHeight: chainHeight,
+      coinbaseOutpoints: {
+        for (final entry in outputs.entries)
+          if (entry.value.isCoinbase) entry.key,
+      },
+    );
+    return [
+      for (final coin in coins.spendable)
+        if (!unavailable.contains(coin.outpoint) &&
+            outputs[coin.outpoint]!.valueZatoshis > feePerInputZatoshis)
+          outputs[coin.outpoint]!,
+    ]..sort((left, right) => right.valueZatoshis.compareTo(left.valueZatoshis));
+  }
+
+  /// Moves the wallet's Sapling notes, the largest [maxSpendNotes] of them,
+  /// to its Ironwood receiver.
+  Future<ZcashPreparedWalletSend> _prepareSaplingMove(
+    ZcashSendPreparationRequest request,
+  ) async {
+    final changeAddress = request.saplingChangeAddress;
+    if (changeAddress == null || changeAddress.isEmpty) {
+      throw StateError('A move from Sapling needs a Sapling change address');
+    }
+    final chainHeight = request.targetHeight - 1;
+    final anchorHeight = chainHeight - anchorDepth;
+    final notes = movableSaplingNotes(
+      request.state,
+      request.pendingSends,
+      chainHeight,
+      anchorDepth: anchorDepth,
+    );
+    if (notes.length > maxSpendNotes) {
+      notes.removeRange(maxSpendNotes, notes.length);
+    }
+    if (notes.isEmpty) {
+      throw const ZcashMoveException(
+        'This wallet has no Sapling funds that are free to move.',
+      );
+    }
+    // The wallet keeps witnesses for its Ironwood notes only. The backend
+    // scans the blocks since the oldest note again, a piece at a time, finds
+    // each note again, unspent, and ties the roots it ends on to the node's
+    // trees at the anchor.
+    final material = await zcash.acquireNativeSpendMaterial(
+      wallet: request.state,
+      request: zcash.ZcashSpendMaterialRequest.forPool(
+        pool: 'sapling',
+        accountFingerprint: request.state.accountFingerprint,
+        notes: notes,
+        anchorHeight: anchorHeight,
+      ),
+      source: _StackSpendMaterialSource(
+        network: request.network.ffiLabel,
+        client: request.syncClient,
+        scanExecutor: request.scanExecutor,
+      ),
+      chunkBlocks: witnessChunkBlocks,
+      onProgress: request.onWitnessProgress,
+    );
+    // The transaction names a root of the Ironwood tree for its output. A
+    // tree without notes has none in the node's tree state.
+    final ironwoodAnchor =
+        material.scan.ironwoodAnchor ?? zcash.orchardFamilyEmptyTreeRootHex;
+    final scan = zcash.ZcashScanResult(
+      scannedBlocks: material.scan.scannedBlocks,
+      discoveredNotes: material.scan.discoveredNotes,
+      totalValue: material.scan.totalValue,
+      notes: material.scan.notes,
+      scannedHeightRange: material.scan.scannedHeightRange,
+      saplingAnchor: material.anchor,
+      ironwoodAnchor: ironwoodAnchor,
+    );
+    final provingParameters = await request.resolveSaplingProvingParameters();
+    final prepared = await _proved(
+      request,
+      _SaplingMoveBuild(
+        network: request.network,
+        scan: scan,
+        anchorHex: material.anchor,
+        ironwoodAnchorHex: ironwoodAnchor,
+        ironwoodAddress: request.unifiedAddress!,
+        saplingChangeAddress: changeAddress,
+        targetHeight: request.targetHeight,
+        expiryHeight: request.expiryHeight,
+        seedHex: request.seedHex,
+        reservations: request.pendingSends,
+        maxNotes: maxSpendNotes,
+        provingParameters: provingParameters,
+        regtestNu63ActivationHeight: request.regtestNu63ActivationHeight,
+      ).prepared,
+    );
+    request.pendingSends.addPreparedSaplingPayment(
+      prepared,
+      createdHeight: chainHeight,
+    );
+    return ZcashPreparedSaplingMove(
+      prepared: prepared,
+      sessionGeneration: request.sessionGeneration,
+    );
+  }
+
+  /// Moves the wallet's transparent coins, the largest [maxSpendNotes] of
+  /// them, to its Ironwood receiver.
+  Future<ZcashPreparedWalletSend> _prepareTransparentMove(
+    ZcashSendPreparationRequest request,
+  ) async {
+    final chainHeight = request.targetHeight - 1;
+    final outputs = movableTransparentCoins(
+      request.state,
+      request.unavailableOutpoints,
+      chainHeight,
+    );
+    if (outputs.length > maxSpendNotes) {
+      outputs.removeRange(maxSpendNotes, outputs.length);
+    }
+    if (outputs.isEmpty) {
+      throw const ZcashMoveException(
+        'This wallet has no transparent funds that are free to move.',
+      );
+    }
+    // The transaction names a root of the Ironwood tree. As for a send, it
+    // is the one some blocks below the tip.
+    final frontier = (await request.syncClient.getTreeState(
+      chainHeight - anchorDepth,
+    )).ironwood?.finalState;
+    final ZcashBuiltTransparentMove built;
+    try {
+      built = await proving(
+        request,
+        () async => transparentMoveBuilder(
+          request: request,
+          coins: zcash.TransparentCoinSet.fromUtxos(
+            utxos: outputs.map((output) => output.utxo),
+            chainHeight: chainHeight,
+            coinbaseOutpoints: {
+              for (final output in outputs)
+                if (output.isCoinbase) '${output.txid}:${output.outputIndex}',
+            },
+          ),
+          ironwoodFrontier: (frontier ?? '').isEmpty ? null : frontier,
+        ),
+      );
+    } on zcash.TransparentSelectionException catch (e) {
+      if (e.refusal == zcash.TransparentSelectionRefusal.insufficientFunds) {
+        throw const ZcashMoveException(
+          'The transparent funds of this wallet do not cover the fee of '
+          'moving them.',
+        );
+      }
+      rethrow;
+    }
+    return ZcashPreparedTransparentMove(
+      prepared: built.prepared,
+      expiryHeight: built.expiryHeight,
+      sessionGeneration: request.sessionGeneration,
+      encodedRecipient: request.unifiedAddress!,
+    );
+  }
+
+  /// The native [ZcashTransparentMoveBuilder]: signs with the keys of the
+  /// receivers the coins were found on, derived from the request's seed, and
+  /// proves the Ironwood output off the UI isolate.
+  static Future<ZcashBuiltTransparentMove> buildNativeTransparentMove({
+    required ZcashSendPreparationRequest request,
+    required zcash.TransparentCoinSet coins,
+    required String? ironwoodFrontier,
+  }) => Isolate.run(
+    _TransparentMoveBuild(
+      network: request.network,
+      receivers: request.state.transparent.receivers.toList(),
+      coins: coins,
+      ironwoodFrontier: ironwoodFrontier,
+      targetHeight: request.targetHeight,
+      seedHex: request.seedHex,
+      regtestNu63ActivationHeight: request.regtestNu63ActivationHeight,
+    ).built,
+  );
+}
+
+/// What the backend signs and proves a move of transparent coins from:
+/// values only, as [_IronwoodBuild].
+final class _TransparentMoveBuild {
+  const _TransparentMoveBuild({
+    required this.network,
+    required this.receivers,
+    required this.coins,
+    required this.ironwoodFrontier,
+    required this.targetHeight,
+    required this.seedHex,
+    required this.regtestNu63ActivationHeight,
+  });
+
+  final zcash.ZcashNetwork network;
+  final List<zcash.ZcashTransparentReceiver> receivers;
+  final zcash.TransparentCoinSet coins;
+  final String? ironwoodFrontier;
+  final int targetHeight;
+  final String seedHex;
+  final int? regtestNu63ActivationHeight;
+
+  ZcashBuiltTransparentMove built() {
+    final prepared = _prepared();
+    return (
+      prepared: prepared,
+      expiryHeight: zcash
+          .decodeNativeTransaction(
+            txHex: prepared.transactionHex,
+            network: network,
+          )
+          .expiryHeight,
+    );
+  }
+
+  zcash.ShieldingPreparedSend _prepared() {
+    final receivers = {
+      for (final receiver in this.receivers) receiver.address: receiver,
+    };
+    final keys = <String, zcash.ZcashTransparentSpendingKey>{};
+    try {
+      return zcash.prepareNativeShieldingSend(
+        network: network,
+        destination: zcash.ShieldingDestination.ironwood,
+        coins: coins,
+        toInternalAddress: true,
+        targetHeight: targetHeight,
+        signingKeyForCoin: (coin) {
+          final receiver = receivers[coin.utxo.address];
+          if (receiver == null) {
+            throw StateError('A transparent coin is on no known receiver');
+          }
+          final key = keys.putIfAbsent(receiver.address, () {
+            final derived = zcash.deriveNativeTransparentSpendingKey(
+              seedHex: seedHex,
+              network: network,
+              childIndex: receiver.childIndex,
+              scope:
+                  receiver.scope == zcash.ZcashTransparentReceiverScope.external
+                  ? zcash.ZcashTransparentKeyScope.external
+                  : zcash.ZcashTransparentKeyScope.internal,
+            );
+            if (derived.address != receiver.address) {
+              derived.destroy();
+              throw StateError(
+                'The derived transparent key does not own the coin',
+              );
+            }
+            return derived;
+          });
+          return key.secretKeyHex;
+        },
+        ironwoodAnchor: switch (ironwoodFrontier) {
+          null => const zcash.IronwoodAnchorSource.anchor(
+            zcash.orchardFamilyEmptyTreeRootHex,
+          ),
+          final frontier => zcash.IronwoodAnchorSource.tree(frontier),
+        },
+        seedHex: seedHex,
+        regtestNu63ActivationHeight: regtestNu63ActivationHeight,
+        now: DateTime.now().toUtc(),
+        allowExperimentalBuild: true,
+      );
+    } finally {
+      for (final key in keys.values) {
+        key.destroy();
+      }
+    }
+  }
 }
 
 /// What the backend builds and proves a send from: values only, so that the
@@ -986,6 +1552,128 @@ final class _IronwoodBuild {
     allowExperimentalIronwoodBuild: true,
     backend: backend,
   );
+}
+
+/// What the backend builds and proves a move from Sapling from: values
+/// only, as [_IronwoodBuild].
+final class _SaplingMoveBuild {
+  const _SaplingMoveBuild({
+    required this.network,
+    required this.scan,
+    required this.anchorHex,
+    required this.ironwoodAnchorHex,
+    required this.ironwoodAddress,
+    required this.saplingChangeAddress,
+    required this.targetHeight,
+    required this.expiryHeight,
+    required this.seedHex,
+    required this.reservations,
+    required this.maxNotes,
+    required this.provingParameters,
+    required this.regtestNu63ActivationHeight,
+  });
+
+  final zcash.ZcashNetwork network;
+
+  /// The notes to move, with their witnesses.
+  final zcash.ZcashScanResult scan;
+
+  /// The root of the Sapling tree the witnesses end on.
+  final String anchorHex;
+  final String ironwoodAnchorHex;
+
+  /// The wallet's Unified Address, which the output is resolved and checked
+  /// against. It pays the internal Ironwood address the seed derives.
+  final String ironwoodAddress;
+  final String saplingChangeAddress;
+  final int targetHeight;
+  final int expiryHeight;
+  final String seedHex;
+  final zcash.IronwoodPendingSendState reservations;
+  final int maxNotes;
+  final zcash.SaplingProvingParameters provingParameters;
+  final int? regtestNu63ActivationHeight;
+
+  /// Throws a [ZcashMoveException] when the notes do not cover their fee.
+  zcash.SaplingPreparedPayment prepared([
+    zcash.IronwoodPaymentBackend? backend,
+  ]) {
+    // What all the notes pay in fees. The amount is the rest, so the planner
+    // selects every note and the transaction has no change.
+    final saplingSpends = [
+      for (final note in scan.notes)
+        zcash.IronwoodBuildSpendNote.fromScannedNote(
+          note,
+          anchorHex: anchorHex,
+        ),
+    ];
+    const ironwoodOutput = zcash.IronwoodBuildOutput.internal();
+    final fee = backend != null
+        ? backend
+              .quote(
+                zcash.IronwoodPaymentNativeRequest(
+                  targetHeight: targetHeight,
+                  expiryHeight: expiryHeight,
+                  anchorHex: ironwoodAnchorHex,
+                  saplingSpends: saplingSpends,
+                  ironwoodSpends: const [],
+                  outputs: const [],
+                  ironwoodOutput: ironwoodOutput,
+                  provingParameters: provingParameters,
+                ),
+              )
+              .feeZatoshis
+        : zcash
+              .quoteNativeIronwoodFee(
+                network: network,
+                targetHeight: targetHeight,
+                expiryHeight: expiryHeight,
+                regtestNu63ActivationHeight: regtestNu63ActivationHeight,
+                anchor: zcash.IronwoodAnchorSource.anchor(ironwoodAnchorHex),
+                inputs: const [],
+                outputs: const [],
+                saplingSpends: saplingSpends,
+                ironwoodOutput: ironwoodOutput,
+                seedHex: seedHex,
+                spendParamsPath: provingParameters.spendParamsPath,
+                outputParamsPath: provingParameters.outputParamsPath,
+                now: DateTime.now().toUtc(),
+                allowExperimentalIronwoodBuild: true,
+              )
+              .feeZatoshis;
+    final total = scan.notes.fold(0, (sum, note) => sum + note.value);
+    if (total <= fee) {
+      throw ZcashMoveException(
+        'The Sapling funds of this wallet do not cover the $fee zatoshi fee '
+        'of moving them.',
+      );
+    }
+    return zcash.prepareNativeSaplingPayment(
+      network: network,
+      scan: scan,
+      output: ZcashProductionWalletSendService._resolveOutput(
+        network: network,
+        payment: ZcashSendPayment(
+          recipient: ironwoodAddress,
+          amountZatoshis: total - fee,
+        ),
+        targetHeight: targetHeight,
+        expiryHeight: expiryHeight,
+      ),
+      saplingChangeAddress: saplingChangeAddress,
+      targetHeight: targetHeight,
+      expiryHeight: expiryHeight,
+      provingParameters: provingParameters,
+      seedHex: seedHex,
+      reservations: reservations,
+      maxNotes: maxNotes,
+      regtestNu63ActivationHeight: regtestNu63ActivationHeight,
+      now: DateTime.now().toUtc(),
+      allowExperimentalIronwoodBuild: true,
+      backend: backend,
+      toInternalAddress: true,
+    );
+  }
 }
 
 final class _StackSpendMaterialSource
