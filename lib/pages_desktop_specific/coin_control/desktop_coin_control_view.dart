@@ -17,6 +17,8 @@ import 'package:isar_community/isar.dart';
 
 import '../../db/isar/main_db.dart';
 import '../../models/isar/models/blockchain_data/utxo.dart';
+import '../../pages/coin_control/zcash_coin_move.dart';
+import '../../providers/global/wallets_provider.dart';
 import '../../providers/global/locale_provider.dart';
 import '../../themes/coin_icon_provider.dart';
 import '../../themes/stack_colors.dart';
@@ -25,11 +27,13 @@ import '../../utilities/constants.dart';
 import '../../utilities/text_styles.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../widgets/animated_widgets/rotate_icon.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../widgets/custom_buttons/dropdown_button.dart';
 import '../../widgets/desktop/desktop_app_bar.dart';
 import '../../widgets/desktop/desktop_scaffold.dart';
+import '../../widgets/desktop/primary_button.dart';
 import '../../widgets/desktop/secondary_button.dart';
 import '../../widgets/expandable2.dart';
 import '../../widgets/icon_widgets/x_icon.dart';
@@ -67,6 +71,48 @@ class _DesktopCoinControlViewState
   CCFilter _filter = CCFilter.all;
   CCSortDescriptor _sort = CCSortDescriptor.age;
 
+  bool _moving = false;
+
+  /// Moves the selected coins of a Zcash wallet to its Ironwood funds.
+  Future<void> _moveToIronwood(ZcashWallet wallet) async {
+    if (_moving) return;
+    _moving = true;
+    try {
+      final coins = [
+        for (final row in _selectedUTXOs)
+          ?MainDB.instance.isar.utxos
+              .where()
+              .idEqualTo(row.utxoId)
+              .findFirstSync(),
+      ];
+      if (coins.length != _selectedUTXOs.length) {
+        // A selected coin is no longer listed: a move or a refresh took it.
+        // Nothing is moved, and the user selects again from what is listed.
+        setState(_selectedUTXOs.clear);
+        return;
+      }
+      await moveZcashCoinsToIronwood(
+        context,
+        wallet: wallet,
+        coins: coins,
+        // The selection ends where the confirmation begins: a move that is
+        // handed to a node takes its coins out of the list, and a selection
+        // of them would name rows that are gone.
+        onPrepared: () {
+          if (mounted) setState(_selectedUTXOs.clear);
+        },
+        // The moved coins are no longer listed once the wallet has
+        // refreshed, and their rows would have nothing to show: the view
+        // closes, back to the wallet, as the mobile one does.
+        onSuccess: () {
+          if (mounted) Navigator.of(context).pop();
+        },
+      );
+    } finally {
+      _moving = false;
+    }
+  }
+
   @override
   void initState() {
     _searchController = TextEditingController();
@@ -88,6 +134,8 @@ class _DesktopCoinControlViewState
     final locale = ref.watch(
       localeServiceChangeNotifierProvider.select((value) => value.locale),
     );
+    final wallet = ref.watch(pWallets).getWallet(widget.walletId);
+    final zcashWallet = wallet is ZcashWallet ? wallet : null;
 
     if (_sort == CCSortDescriptor.address) {
       _list = null;
@@ -274,6 +322,18 @@ class _DesktopCoinControlViewState
                       : CrossFadeState.showSecond,
                   duration: const Duration(milliseconds: 200),
                 ),
+                // The selected coins of a Zcash wallet can be moved to
+                // Ironwood.
+                if (zcashWallet != null && _selectedUTXOs.isNotEmpty) ...[
+                  const SizedBox(width: 24),
+                  PrimaryButton(
+                    key: const Key("zcash_coin_move"),
+                    buttonHeight: ButtonHeight.l,
+                    width: 200,
+                    label: "Move to Ironwood",
+                    onPressed: () => _moveToIronwood(zcashWallet),
+                  ),
+                ],
               ],
             ),
           ),
