@@ -42,6 +42,10 @@ import 'zcash_regtest_chain.dart';
 const _zebrad = String.fromEnvironment('ZEBRAD_BIN');
 const _lightwalletd = String.fromEnvironment('LIGHTWALLETD_BIN');
 
+/// A directory that holds sapling-spend.params and sapling-output.params.
+/// Without it the wallets download the parameters, as the app does.
+const _saplingParameters = String.fromEnvironment('SAPLING_PARAMS_DIR');
+
 final _coin = Zcash.regtest();
 
 ZcashRegtestChain? _chain;
@@ -136,6 +140,24 @@ Future<ZcashWallet> wallet(
   wallet.configureRegtestConsensus(
     nu63ActivationHeight: ZcashRegtestChain.nu63ActivationHeight,
   );
+  if (_saplingParameters.isNotEmpty) {
+    wallet.configureSaplingParameterResolver(
+      () =>
+          zcash.SaplingProvingParameterCache(
+            cacheRoot: Directory(p.join(root.path, 'sapling_parameters')),
+          ).resolve(
+            source: zcash.FileSaplingParameterSource(
+              manifest: zcash.officialSaplingParameterManifestV1,
+              spendFile: File(
+                p.join(_saplingParameters, 'sapling-spend.params'),
+              ),
+              outputFile: File(
+                p.join(_saplingParameters, 'sapling-output.params'),
+              ),
+            ),
+          ),
+    );
+  }
   if (proxy != null) wallet.configureRoute((_) => proxy);
   await wallet.init(isRestore: restore);
   if (restore) await wallet.recover(isRescan: false);
@@ -570,6 +592,28 @@ void main() {
       expect(sent(restoredSend), zec(amount + paidFee));
       expect(ZcashStackStateMapper.isFeeUnknown(restoredSend), isTrue);
       expect(fee(restoredSend), zec(0));
+
+      // Pay a Sapling address, which is proven with the Sapling parameters.
+      final bobSapling =
+          (await MainDB.instance
+                  .getAddresses(bob.walletId)
+                  .filter()
+                  .typeEqualTo(AddressType.zcashSapling)
+                  .findFirst())!
+              .value;
+      expect(bobSapling, startsWith('zregtestsapling1'));
+      final bobBefore = bob.info.cachedBalance;
+      final toSapling = await alice.prepareSend(
+        txData: payment(bobSapling, zec(amount ~/ 4)),
+      );
+      final saplingTxid = (await alice.confirmSend(txData: toSapling)).txid!;
+      await chain.waitForMempool(saplingTxid);
+      await chain.mine(1);
+      await sync(bob);
+      // Sapling funds count towards the total. A send spends Ironwood notes.
+      expect(bob.info.cachedBalance.total, bobBefore.total + zec(amount ~/ 4));
+      expect(bob.info.cachedBalance.spendable, bobBefore.spendable);
+      expect(received(await row(bob, saplingTxid)), zec(amount ~/ 4));
     });
   }, timeout: const Timeout(Duration(minutes: 15)));
 }
