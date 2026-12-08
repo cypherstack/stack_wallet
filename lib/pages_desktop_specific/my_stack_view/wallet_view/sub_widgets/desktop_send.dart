@@ -58,6 +58,7 @@ import '../../../../wallets/models/tx_data.dart';
 import '../../../../wallets/wallet/impl/firo_wallet.dart';
 import '../../../../wallets/wallet/impl/salvium_wallet.dart';
 import '../../../../wallets/wallet/impl/zcash_wallet.dart';
+import '../../../../wallets/wallet/intermediate/zcash_send.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -685,7 +686,21 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                       Padding(
                         padding: const EdgeInsets.only(right: 32),
                         child: Text(
-                          e.toString(),
+                          coin is Zcash
+                              // In words for the user, its amounts as the
+                              // wallet's are shown.
+                              ? zcashErrorText(
+                                  e,
+                                  (zatoshis) => ref
+                                      .read(pAmountFormatter(coin))
+                                      .format(
+                                        Amount(
+                                          rawValue: BigInt.from(zatoshis),
+                                          fractionDigits: coin.fractionDigits,
+                                        ),
+                                      ),
+                                )
+                              : e.toString(),
                           textAlign: TextAlign.left,
                           style: STextStyles.desktopTextExtraExtraSmall(context)
                               .copyWith(fontSize: 18),
@@ -1611,8 +1626,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             );
           },
         ),
-        if (hasOptionalMemo || isValidSparkAddress) const SizedBox(height: 10),
-        if (hasOptionalMemo || isValidSparkAddress)
+        if ((hasOptionalMemo && !hidesMemo) || isValidSparkAddress)
+          const SizedBox(height: 10),
+        if ((hasOptionalMemo && !hidesMemo) || isValidSparkAddress)
           ClipRRect(
             borderRadius: BorderRadius.circular(
               Constants.size.circularBorderRadius,
@@ -1673,6 +1689,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             ),
           ),
         if (isMemoTooLong) FieldErrorText(memoTooLongMessage),
+        if (isMemoRefused) FieldErrorText(memoRefusal),
         if (!isPaynymSend) const SizedBox(height: 20),
         if (hasSendFee(coin) && coin is! Grin)
           DesktopSendFeeForm(

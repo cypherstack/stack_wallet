@@ -56,6 +56,7 @@ import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
 import '../../wallets/wallet/impl/salvium_wallet.dart';
 import '../../wallets/wallet/impl/zcash_wallet.dart';
+import '../../wallets/wallet/intermediate/zcash_send.dart';
 import '../../wallets/wallet/wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
@@ -737,7 +738,21 @@ class _SendViewState extends ConsumerState<SendView>
             builder: (context) {
               return StackDialog(
                 title: "Transaction failed",
-                message: e.toString(),
+                message: coin is Zcash
+                    // In words for the user, its amounts as the wallet's
+                    // are shown.
+                    ? zcashErrorText(
+                        e,
+                        (zatoshis) => ref
+                            .read(pAmountFormatter(coin))
+                            .format(
+                              Amount(
+                                rawValue: BigInt.from(zatoshis),
+                                fractionDigits: coin.fractionDigits,
+                              ),
+                            ),
+                      )
+                    : e.toString(),
                 rightButton: TextButton(
                   style: Theme.of(context)
                       .extension<StackColors>()!
@@ -1351,7 +1366,8 @@ class _SendViewState extends ConsumerState<SendView>
                                 ),
                               ),
                             const SizedBox(height: 10),
-                            if (hasOptionalMemo || isValidSparkAddress)
+                            if ((hasOptionalMemo && !hidesMemo) ||
+                                isValidSparkAddress)
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(
                                   Constants.size.circularBorderRadius,
@@ -1446,6 +1462,7 @@ class _SendViewState extends ConsumerState<SendView>
                               ),
                             if (isMemoTooLong)
                               FieldErrorText(memoTooLongMessage),
+                            if (isMemoRefused) FieldErrorText(memoRefusal),
                             if (opReturnData != null &&
                                 sendToAddress != null &&
                                 sendToAddress!.isNotEmpty &&

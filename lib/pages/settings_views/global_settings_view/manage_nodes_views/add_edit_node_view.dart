@@ -960,6 +960,13 @@ class _NodeFormState extends ConsumerState<NodeForm> {
         enableSSLCheckbox = !node.host.startsWith("http");
       } else if (widget.coin is Mimblewimblecoin || widget.coin is Grin) {
         enableSSLCheckbox = !node.host.startsWith("http");
+      } else if (widget.coin is Zcash &&
+          (node.host.startsWith("https://") ||
+              node.host.startsWith("http://"))) {
+        // The scheme sets SSL as it does when it is typed, also for a node
+        // that was saved with the other setting.
+        _useSSL = node.host.startsWith("https://");
+        enableSSLCheckbox = false;
       } else {
         enableSSLCheckbox = true;
       }
@@ -1139,7 +1146,8 @@ class _NodeFormState extends ConsumerState<NodeForm> {
                 }
               }
 
-              if (widget.coin is Epiccash) {
+              // A Zcash node's scheme must agree with its SSL setting.
+              if (widget.coin is Epiccash || widget.coin is Zcash) {
                 if (newValue.startsWith("https://")) {
                   _useSSL = true;
                   enableSSLCheckbox = false;

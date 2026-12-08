@@ -32,6 +32,7 @@ import '../../widgets/desktop/desktop_dialog_close_button.dart';
 import '../../widgets/rounded_white_container.dart';
 import '../../widgets/stack_dialog.dart';
 import '../../pages_desktop_specific/desktop_home_view.dart';
+import '../../utilities/send_failure_text.dart';
 import '../home_view/home_view.dart';
 import '../send_view/sub_widgets/building_transaction_dialog.dart';
 import 'cakepay_confirm_send_view.dart';
@@ -334,7 +335,11 @@ class _CakePaySendFromCardState extends ConsumerState<_CakePaySendFromCard> {
           builder: (context) {
             return StackDialog(
               title: "Transaction failed",
-              message: e.toString(),
+              message: sendFailureText(
+                coin,
+                e,
+                ref.read(pAmountFormatter(coin)),
+              ),
               rightButton: TextButton(
                 style: Theme.of(context)
                     .extension<StackColors>()!

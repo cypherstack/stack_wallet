@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'package:solana/solana.dart' show Ed25519HDPublicKey;
+import 'package:zcash_flutter/zcash_flutter.dart' as zcash show parseZcashUri;
 
 import '../../app_config.dart';
 import '../amount/amount.dart';
@@ -17,6 +18,7 @@ part 'nano_uri_format.dart';
 part 'no_spec_uri_format.dart';
 part 'sep7_uri_format.dart';
 part 'solana_pay_uri_format.dart';
+part 'zip321_uri_format.dart';
 
 /// How payment requests are written as URIs, after the spec a scheme names.
 abstract class PaymentUriFormat {
@@ -47,6 +49,7 @@ abstract class PaymentUriFormat {
         "stellar" || "web+stellar" => const Sep7UriFormat(),
         "cardano" || "web+cardano" => const Cip13UriFormat(),
         "nano" || "ban" => const NanoUriFormat(),
+        "zcash" => const Zip321UriFormat(),
         "epic" ||
         "grin" ||
         "mimblewimblecoin" ||

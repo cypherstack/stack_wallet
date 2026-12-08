@@ -49,8 +49,10 @@ import '../../../../../utilities/flutter_secure_storage_interface.dart';
 import '../../../../../utilities/format.dart';
 import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/prefs.dart';
+import '../../../../../utilities/stack_file_system.dart';
 import '../../../../../utilities/util.dart';
 import '../../../../../wallets/crypto_currency/coins/grin.dart';
+import '../../../../../wallets/crypto_currency/coins/zcash.dart';
 import '../../../../../wallets/crypto_currency/intermediate/frost_currency.dart';
 import '../../../../../wallets/isar/models/frost_wallet_info.dart';
 import '../../../../../wallets/isar/models/wallet_info.dart';
@@ -59,7 +61,9 @@ import '../../../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../../../wallets/wallet/impl/grin_wallet.dart';
 import '../../../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../../../wallets/wallet/impl/xelis_wallet.dart';
+import '../../../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
+import '../../../../../wallets/wallet/intermediate/zcash_wallet_persistence.dart';
 import '../../../../../wallets/wallet/wallet.dart';
 import '../../../../../wallets/wallet/wallet_mixin_interfaces/mnemonic_interface.dart';
 import '../../../../../wallets/wallet/wallet_mixin_interfaces/private_key_interface.dart';
@@ -499,6 +503,10 @@ abstract class SWB {
           break;
 
         case GrinWallet():
+          await wallet.init(isRestore: true);
+          break;
+
+        case ZcashWallet():
           await wallet.init(isRestore: true);
           break;
 
@@ -1199,6 +1207,23 @@ abstract class SWB {
         boxName: DB.boxNameWalletsToDeleteOnStart,
         value: walletId,
       );
+    }
+    // A Zcash wallet also has its scan state on disk, and the key to it in
+    // secure storage.
+    for (final info in added.nonNulls.where((info) => info.coin is Zcash)) {
+      try {
+        await deleteZcashWalletPersistence(
+          applicationRoot: await StackFileSystem.applicationRootDirectory(),
+          walletId: info.walletId,
+          secureStorage: secureStorageInterface,
+        );
+      } catch (e, s) {
+        Logging.instance.w(
+          "SWB revert: Zcash state of ${info.walletId}",
+          error: e,
+          stackTrace: s,
+        );
+      }
     }
     await MainDB.instance.isar.writeTxn(() async {
       await MainDB.instance.isar.walletInfo.deleteAllByWalletId(

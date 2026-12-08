@@ -40,6 +40,7 @@ import '../../utilities/amount/fee_rate_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/slatepack_method.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/send_failure_text.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
@@ -50,6 +51,7 @@ import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
 import '../../wallets/wallet/impl/solana_wallet.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../wallets/wallet/supporting/grin/grin_errors.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/ordinals_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -361,8 +363,23 @@ class _ConfirmTransactionViewState
         return;
       }
 
-      const message = "Broadcast transaction failed";
+      // The node did not answer: the send may have left, and the wallet
+      // sends it again as it syncs. It keeps its note, as a send does.
+      final unanswered = e is ZcashSendUnansweredException;
+      final message = unanswered
+          ? "Transaction may have been sent"
+          : "Broadcast transaction failed";
       Logging.instance.e(message, error: e, stackTrace: s);
+      if (unanswered) {
+        for (final txid in widget.txData.txids) {
+          await ref
+              .read(mainDBProvider)
+              .putTransactionNote(
+                TransactionNote(walletId: walletId, txid: txid, value: note),
+              );
+        }
+        unawaited(wallet.refresh());
+      }
       // pop sending dialog
       if (context.mounted) {
         closeSendingDialog();
@@ -386,7 +403,11 @@ class _ConfirmTransactionViewState
                       Flexible(
                         child: SingleChildScrollView(
                           child: SelectableText(
-                            e.toString(),
+                            sendFailureText(
+                              coin,
+                              e,
+                              ref.read(pAmountFormatter(coin)),
+                            ),
                             style: STextStyles.smallMed14(context),
                           ),
                         ),
@@ -411,7 +432,11 @@ class _ConfirmTransactionViewState
             } else {
               return StackDialog(
                 title: message,
-                message: e.toString(),
+                message: sendFailureText(
+                  coin,
+                  e,
+                  ref.read(pAmountFormatter(coin)),
+                ),
                 rightButton: TextButton(
                   style: Theme.of(context)
                       .extension<StackColors>()!
