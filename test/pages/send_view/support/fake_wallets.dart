@@ -44,6 +44,7 @@ abstract class FakeWallet<T extends CryptoCurrency> {
   int failingFeeRateFetches = 0;
   Completer<void>? holdFeeRateFetches;
   TxData? prepared;
+  Object? prepareError;
 
   String get walletId => cryptoCurrency.identifier;
 
@@ -93,6 +94,7 @@ abstract class FakeWallet<T extends CryptoCurrency> {
 
   Future<TxData> prepareSend({required TxData txData}) async {
     prepared = txData;
+    if (prepareError != null) throw prepareError!;
     return txData.copyWith(
       fee: Amount(
         rawValue: BigInt.from(1000),

@@ -1205,6 +1205,57 @@ void main() {
     );
   });
 
+  group("a send that fails to build", () {
+    for (final (view, address, digits, sender)
+        in <(SendViewCase, String, int, FakeWallet Function(Wallet))>[
+          (mobileCoin, btcAddress, 8, (wallet) => wallet as FakeWallet),
+          (
+            mobileEthToken,
+            testEthContract.address,
+            18,
+            (wallet) => (wallet as FakeEthereumWallet).tokenWallet,
+          ),
+          (
+            mobileSolToken,
+            testSolContract.address,
+            9,
+            (wallet) => (wallet as FakeSolanaWallet).tokenWallet,
+          ),
+        ]) {
+      testWithoutAnimation("leaves the keyboard closed once its error is "
+          "dismissed ($view)", (tester) async {
+        final wallet = view.defaultWallet();
+        sender(wallet).prepareError = Exception("node down");
+        await view.pump(
+          tester,
+          wallet: wallet,
+          balance: testBalance("1", digits),
+        );
+        await enterField(tester, view.addressField, address);
+        // The amount field keeps the focus, as on a phone where Preview is
+        // tapped with the keyboard up.
+        await enterField(tester, view.cryptoAmountField, "0.1");
+        await settle(tester);
+        expect(tester.testTextInput.isVisible, isTrue);
+
+        await view.preview(tester);
+        expect(find.text("Transaction failed"), findsOneWidget);
+        expect(tester.testTextInput.isVisible, isFalse);
+        await tester.tap(find.text("Ok"));
+        await settle(tester);
+
+        expect(find.text("Transaction failed"), findsNothing);
+        expect(tester.testTextInput.isVisible, isFalse);
+        expect(
+          tester
+              .widgetList<EditableText>(find.byType(EditableText))
+              .where((field) => field.focusNode.hasFocus),
+          isEmpty,
+        );
+      });
+    }
+  });
+
   group("address handling", () {
     for (final view in [...coinCases, ...tokenCases]) {
       testWithoutAnimation("a scanned payment request fills the address "
