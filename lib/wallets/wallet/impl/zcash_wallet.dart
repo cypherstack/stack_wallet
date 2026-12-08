@@ -656,10 +656,6 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     if (recipients == null || recipients.isEmpty) {
       throw ArgumentError('Zcash requires at least one recipient');
     }
-    if (recipients.length > 1 && (txData.memo ?? '').isNotEmpty) {
-      // One memo cannot be assigned to several recipients.
-      throw ArgumentError('A Zcash memo needs a single recipient');
-    }
     // As for other coins, a payment of the whole spendable balance is a
     // send of everything, and its fee comes out of the amount. That
     // balance is the last refresh's: the send service takes the payment
@@ -687,6 +683,11 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
           memo: txData.memo,
         ),
       );
+    }
+    // One memo cannot be assigned to several recipients, and the preview of
+    // several shows none, also not one that a recipient's own URI brings.
+    if (resolved.length > 1 && resolved.any((e) => e.memo != null)) {
+      throw ArgumentError('A Zcash memo needs a single recipient');
     }
     // Cancellation stops this caller waiting for the shared refresh.
     _waitingForSync = reportRead;
@@ -993,6 +994,15 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
       return outcome(send.expiryHeight, answered: send.accepted);
     }
     return null;
+  }
+
+  /// Refuses [prepared], the payment of [amount] that a trade or an order
+  /// asks, when it pays less: a payment of the whole spendable balance is a
+  /// send of everything, whose fee comes out of the amount.
+  Future<void> checkPaysExactly(TxData prepared, Amount amount) async {
+    if (prepared.amount == amount) return;
+    await cancelSend(txData: prepared);
+    throw const ZcashAmountShortException();
   }
 
   @override
