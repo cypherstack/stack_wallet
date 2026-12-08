@@ -33,17 +33,23 @@ class _FreezeButtonState extends State<FreezeButton> {
   String _freezeLabel(Set<UtxoRowData> dataSet) {
     if (dataSet.isEmpty) return _freezeLabelCache;
 
+    // A selected coin that was spent since it was selected has no row any
+    // more, and is passed over.
+    bool hasCoin = false;
     bool hasUnblocked = false;
     for (final data in dataSet) {
-      if (!MainDB.instance.isar.utxos
+      final utxo = MainDB.instance.isar.utxos
           .where()
           .idEqualTo(data.utxoId)
-          .findFirstSync()!
-          .isBlocked) {
+          .findFirstSync();
+      if (utxo == null) continue;
+      hasCoin = true;
+      if (!utxo.isBlocked) {
         hasUnblocked = true;
         break;
       }
     }
+    if (!hasCoin) return _freezeLabelCache;
     _freezeLabelCache = hasUnblocked ? "Freeze" : "Unfreeze";
     return _freezeLabelCache;
   }
@@ -56,8 +62,8 @@ class _FreezeButtonState extends State<FreezeButton> {
           final utxo = MainDB.instance.isar.utxos
               .where()
               .idEqualTo(e.utxoId)
-              .findFirstSync()!;
-          if (!utxo.isBlocked) {
+              .findFirstSync();
+          if (utxo != null && !utxo.isBlocked) {
             utxosToUpdate.add(utxo.copyWith(isBlocked: true));
           }
         }
@@ -68,8 +74,8 @@ class _FreezeButtonState extends State<FreezeButton> {
           final utxo = MainDB.instance.isar.utxos
               .where()
               .idEqualTo(e.utxoId)
-              .findFirstSync()!;
-          if (utxo.isBlocked) {
+              .findFirstSync();
+          if (utxo != null && utxo.isBlocked) {
             utxosToUpdate.add(utxo.copyWith(isBlocked: false));
           }
         }
