@@ -8,6 +8,8 @@
  *
  */
 
+import 'dart:async';
+
 import 'package:async/async.dart';
 import 'package:flutter/material.dart';
 import 'package:isar_community/isar.dart';
@@ -93,6 +95,7 @@ class _FreezeButtonState extends State<FreezeButton> {
   }
 
   late Stream<UTXO?> bigStream;
+  StreamSubscription<UTXO?>? _subscription;
 
   @override
   void initState() {
@@ -104,7 +107,7 @@ class _FreezeButtonState extends State<FreezeButton> {
     }
 
     bigStream = StreamGroup.merge(streams);
-    bigStream.listen((event) {
+    _subscription = bigStream.listen((event) {
       if (mounted) {
         WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
           setState(() {});
@@ -113,6 +116,12 @@ class _FreezeButtonState extends State<FreezeButton> {
     });
 
     super.initState();
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
   }
 
   @override
