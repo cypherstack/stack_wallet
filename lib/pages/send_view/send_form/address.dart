@@ -1,4 +1,5 @@
 import 'package:cs_openalias/cs_openalias.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import '../../../providers/global/barcode_scanner_provider.dart';
 import '../../../providers/global/wallets_provider.dart';
 import '../../../providers/ui/preview_tx_button_state_provider.dart';
 import '../../../providers/wallet/public_private_balance_state_provider.dart';
+import '../../../providers/wallet/send_fee_providers.dart';
 import '../../../services/openalias/open_alias_service.dart';
 import '../../../services/spark_names_service.dart';
 import '../../../utilities/address_utils.dart';
@@ -223,6 +225,9 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// Shows the total of the recipients' amounts as the amount to send.
   void multiRecipientsChanged() {
     final recipients = multiRecipients!;
+    _setZcashRecipients([
+      for (final recipient in recipients) recipient.address,
+    ]);
     _showAmount(recipients.total);
     final isValid = recipients.isValidFor(coin);
     // Runs at each key press of a recipient form.
@@ -438,7 +443,19 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
         warnOfExchangeAddress();
       }
     }
+    _setZcashRecipients([address]);
     setState(() {});
+  }
+
+  /// The fee estimate of a Zcash send depends on its recipients.
+  void _setZcashRecipients(List<String> addresses) {
+    if (coin is! Zcash) {
+      return;
+    }
+    final recipients = ref.read(pZcashRecipients.notifier);
+    if (!listEquals(recipients.state, addresses)) {
+      recipients.state = addresses;
+    }
   }
 
   bool watchIsAddressInvalid() {

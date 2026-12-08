@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 import 'package:stackwallet/db/isar/main_db.dart';
@@ -705,6 +705,71 @@ void main() {
     expect(fee([20000, 20000, 20000], 90000), 15000);
   });
 
+  test('the fee estimate counts what the recipient adds to the '
+      'transaction', () async {
+    int fee(List<int> notes, int amount, zcash.ProposalOutputPool pool) =>
+        ZcashWallet.estimateZip317Fee(notes, BigInt.from(amount), [pool]);
+
+    // A transparent recipient is one more action and a Sapling one two.
+    expect(fee([100000], 40000, zcash.ProposalOutputPool.ironwood), 10000);
+    expect(fee([100000], 40000, zcash.ProposalOutputPool.transparent), 15000);
+    expect(fee([100000], 40000, zcash.ProposalOutputPool.sapling), 20000);
+    // The notes have to cover the larger fee as well.
+    expect(
+      fee([20000, 20000, 20000], 28000, zcash.ProposalOutputPool.ironwood),
+      10000,
+    );
+    expect(
+      fee([20000, 20000, 20000], 28000, zcash.ProposalOutputPool.transparent),
+      20000,
+    );
+
+    // The wallet estimates by the address the form holds.
+    final wallet = await _wallet(
+      SendClient(),
+      RecordingSendService(),
+      'fee-by-recipient',
+    );
+    final seed = zcash.nativeMnemonicToSeed(
+      'abandon abandon abandon abandon abandon abandon abandon abandon '
+      'abandon abandon abandon about',
+    );
+    final address = await zcash.deriveAddress(
+      seedHex: seed.seedHex,
+      network: zcash.ZcashNetwork.mainnet,
+    );
+    final amount = Amount(rawValue: BigInt.from(40000), fractionDigits: 8);
+    Future<int> to(List<String>? recipients) async =>
+        (await wallet.estimateFeeTo(recipients, amount)).raw.toInt();
+    expect(await to([address.ua]), 10000);
+    expect(await to([address.transparentAddress!]), 15000);
+    expect(await to([address.saplingAddress!]), 20000);
+    // No address yet, or one that cannot be read: a shielded recipient.
+    expect(await to(null), 10000);
+    expect(await to([]), 10000);
+    expect(await to(['']), 10000);
+    expect(await to(['not an address']), 10000);
+    // A batch counts each of its recipients: five transparent ones are
+    // five actions more than the two of the notes and the change.
+    expect(await to(List.filled(5, address.transparentAddress!)), 35000);
+    // Two Sapling recipients are the two outputs of their bundle, and the
+    // change and three Ironwood recipients four actions.
+    expect(
+      await to([
+        address.saplingAddress!,
+        address.saplingAddress!,
+        address.ua,
+        address.ua,
+        address.ua,
+      ]),
+      30000,
+    );
+    expect(
+      (await wallet.estimateFeeFor(amount, BigInt.zero)).raw.toInt(),
+      10000,
+    );
+  });
+
   test('a wallet closed while a restore connects to the node closes at once, '
       'and the restore stops', () async {
     final client = SendClient();
@@ -762,6 +827,262 @@ void main() {
     expect(client.submitted, [
       Uint8List.fromList([0, 255, 16]),
     ]);
+    await wallet.exit();
+  });
+
+  test('a payment to a Sapling address fetches the Sapling parameters '
+      'before it takes the send lock', () async {
+    final fetching = Completer<void>();
+    final fetched = Completer<zcash.SaplingProvingParameters>();
+    final wallet = await _wallet(
+      SendClient(),
+      RecordingSendService(),
+      'sapling-parameters-first',
+      saplingParameterResolver: () {
+        fetching.complete();
+        return fetched.future;
+      },
+      spendable: 50000,
+    );
+    final seed = zcash.nativeMnemonicToSeed(
+      'abandon abandon abandon abandon abandon abandon abandon abandon '
+      'abandon abandon abandon about',
+    );
+    final address = await zcash.deriveAddress(
+      seedHex: seed.seedHex,
+      network: zcash.ZcashNetwork.mainnet,
+    );
+    TxData payment(String to, AddressType type) => TxData(
+      recipients: [
+        TxRecipient(
+          address: to,
+          amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+          isChange: false,
+          addressType: type,
+        ),
+      ],
+    );
+
+    // A payment to a Unified Address has no Sapling output: no download.
+    await wallet.prepareSend(
+      txData: payment(address.ua, AddressType.zcashUnified),
+    );
+    expect(fetching.isCompleted, isFalse);
+
+    final preparing = wallet.prepareSend(
+      txData: payment(address.saplingAddress!, AddressType.zcashSapling),
+    );
+    await fetching.future;
+
+    // The download can take minutes. It does not hold the send lock, which
+    // closing the wallet needs.
+    await wallet.exit().timeout(const Duration(seconds: 1));
+    fetched.completeError(StateError('the download failed'));
+    await expectLater(preparing, throwsStateError);
+  });
+
+  // 40000 is more than the wallet holds, and 25000 more than it can pay with
+  // the smallest fee there is.
+  for (final amount in [40000, 25000]) {
+    test('a payment of $amount that the wallet cannot spend with its fee '
+        'does not wait for the Sapling parameters', () async {
+      var fetches = 0;
+      final service = RecordingSendService();
+      final wallet = await _wallet(
+        SendClient(),
+        service,
+        'sapling-parameters-unaffordable-$amount',
+        saplingParameterResolver: () {
+          fetches++;
+          return Completer<zcash.SaplingProvingParameters>().future;
+        },
+        spendable: 30000,
+      );
+      final seed = zcash.nativeMnemonicToSeed(
+        'abandon abandon abandon abandon abandon abandon abandon abandon '
+        'abandon abandon abandon about',
+      );
+      final address = await zcash.deriveAddress(
+        seedHex: seed.seedHex,
+        network: zcash.ZcashNetwork.mainnet,
+      );
+
+      // The preparation goes on to the send, which refuses what the wallet
+      // cannot pay for, with no download of 52 MB before that.
+      await wallet
+          .prepareSend(
+            txData: TxData(
+              recipients: [
+                TxRecipient(
+                  address: address.saplingAddress!,
+                  amount: Amount(
+                    rawValue: BigInt.from(amount),
+                    fractionDigits: 8,
+                  ),
+                  isChange: false,
+                  addressType: AddressType.zcashSapling,
+                ),
+              ],
+            ),
+          )
+          .timeout(const Duration(seconds: 5));
+      expect(fetches, 0);
+      expect(service.request, isNotNull);
+    });
+  }
+
+  test('a payment the notes cannot cover is refused before their witnesses '
+      'are read and before the Sapling parameters are loaded', () async {
+    final seed = zcash.nativeMnemonicToSeed(
+      'abandon abandon abandon abandon abandon abandon abandon abandon '
+      'abandon abandon abandon about',
+    );
+    final address = await zcash.deriveAddress(
+      seedHex: seed.seedHex,
+      network: zcash.ZcashNetwork.regtest,
+    );
+    // It fails the test when it is asked for the material of a spend.
+    final material = RecordingSpendMaterialProvider();
+    await expectLater(
+      ZcashProductionWalletSendService(
+        spendMaterialProvider: material,
+        ironwoodPaymentBackend: FixtureIronwoodPaymentBackend(),
+      ).prepare(
+        ZcashSendPreparationRequest(
+          network: zcash.ZcashNetwork.regtest,
+          sessionGeneration: 1,
+          // One note of 100000 zatoshis.
+          state: _ironwoodFundedState(),
+          pendingSends: zcash.IronwoodPendingSendState(),
+          syncClient: SendClient(chainName: 'test'),
+          scanExecutor: UnusedScanExecutor(),
+          seedHex: seed.seedHex,
+          payments: [
+            ZcashSendPayment(
+              recipient: address.saplingAddress!,
+              amountZatoshis: 95000,
+            ),
+          ],
+          targetHeight: 43,
+          expiryHeight: 83,
+          resolveSaplingProvingParameters: () =>
+              fail('a send that is refused needs no Sapling parameters'),
+          regtestNu63ActivationHeight: 40,
+        ),
+      ),
+      throwsA(
+        isA<zcash.IronwoodSelectionException>().having(
+          (error) => error.refusal,
+          'refusal',
+          zcash.IronwoodSelectionRefusal.insufficientFunds,
+        ),
+      ),
+    );
+    expect(material.calls, 0);
+  });
+
+  test('a payment that waits for the Sapling parameters shows their '
+      'download, and Cancel stops the wait', () async {
+    final fetching = Completer<void>();
+    final received = ValueNotifier<int?>(null);
+    final wallet = await _wallet(
+      SendClient(),
+      RecordingSendService(),
+      'sapling-parameters-progress',
+      saplingParameterResolver: () {
+        fetching.complete();
+        received.value = 0;
+        // A download that is not done before the user stops waiting.
+        return Completer<zcash.SaplingProvingParameters>().future;
+      },
+      saplingReceived: received,
+      spendable: 50000,
+    );
+    final seed = zcash.nativeMnemonicToSeed(
+      'abandon abandon abandon abandon abandon abandon abandon abandon '
+      'abandon abandon abandon about',
+    );
+    final address = await zcash.deriveAddress(
+      seedHex: seed.seedHex,
+      network: zcash.ZcashNetwork.mainnet,
+    );
+
+    final preparing = wallet.prepareSend(
+      txData: TxData(
+        recipients: [
+          TxRecipient(
+            address: address.saplingAddress!,
+            amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+            isChange: false,
+            addressType: AddressType.zcashSapling,
+          ),
+        ],
+      ),
+    );
+    await fetching.future;
+    expect(
+      wallet.preparationProgress.value,
+      'Downloading the Sapling parameters: 0 of 52 MB',
+    );
+    received.value = 26000000;
+    expect(
+      wallet.preparationProgress.value,
+      'Downloading the Sapling parameters: 26 of 52 MB',
+    );
+
+    wallet.cancelPreparation();
+    await expectLater(
+      preparing,
+      throwsA(isA<ZcashPreparationCancelledException>()),
+    );
+    expect(wallet.preparationProgress.value, isNull);
+    // The download goes on, and shows nothing once no send waits for it.
+    received.value = 39000000;
+    expect(wallet.preparationProgress.value, isNull);
+    await wallet.exit();
+  });
+
+  test('a download that a send reaches only once it has its heights is '
+      'shown as well, and Cancel stops the wait', () async {
+    final fetching = Completer<void>();
+    final received = ValueNotifier<int?>(null);
+    final wallet = await _wallet(
+      SendClient(),
+      ParameterResolvingSendService(),
+      'sapling-parameters-in-send',
+      saplingParameterResolver: () {
+        fetching.complete();
+        received.value = 13000000;
+        return Completer<zcash.SaplingProvingParameters>().future;
+      },
+      saplingReceived: received,
+      spendable: 50000,
+    );
+    final address = (await wallet.getCurrentReceivingAddress())!.value;
+
+    final preparing = wallet.prepareSend(
+      txData: TxData(
+        recipients: [
+          TxRecipient(
+            address: address,
+            amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+            isChange: false,
+            addressType: AddressType.zcashUnified,
+          ),
+        ],
+      ),
+    );
+    await fetching.future;
+    expect(
+      wallet.preparationProgress.value,
+      'Downloading the Sapling parameters: 13 of 52 MB',
+    );
+    wallet.cancelPreparation();
+    await expectLater(
+      preparing,
+      throwsA(isA<ZcashPreparationCancelledException>()),
+    );
+    expect(wallet.preparationProgress.value, isNull);
     await wallet.exit();
   });
 
@@ -2870,6 +3191,8 @@ Future<ZcashWallet> _wallet(
   SecureStorageInterface? secureStorage,
   int restoreHeight = 43,
   ZcashSaplingParameterResolver? saplingParameterResolver,
+  ValueListenable<int?>? saplingReceived,
+  int? spendable,
 }) async {
   final currency = coin ?? Zcash(CryptoCurrencyNetwork.main);
   final wallet = await Wallet.create(
@@ -2895,12 +3218,29 @@ Future<ZcashWallet> _wallet(
   );
   wallet.configureSendService(service);
   if (saplingParameterResolver != null) {
-    wallet.configureSaplingParameterResolver(saplingParameterResolver);
+    wallet.configureSaplingParameterResolver(
+      saplingParameterResolver,
+      received: saplingReceived,
+      totalBytes: saplingReceived == null ? null : 52000000,
+    );
   }
   if (currency.nativeNetwork == zcash.ZcashNetwork.regtest) {
     wallet.configureRegtestConsensus(nu63ActivationHeight: 130);
   }
   await wallet.init(isRestore: true);
+  if (spendable != null) {
+    // What the send form shows as the balance the wallet can spend.
+    final funds = Amount(rawValue: BigInt.from(spendable), fractionDigits: 8);
+    await wallet.info.updateBalance(
+      newBalance: Balance(
+        total: funds,
+        spendable: funds,
+        blockedTotal: Amount(rawValue: BigInt.zero, fractionDigits: 8),
+        pendingSpendable: Amount(rawValue: BigInt.zero, fractionDigits: 8),
+      ),
+      isar: MainDB.instance.isar,
+    );
+  }
   return wallet;
 }
 

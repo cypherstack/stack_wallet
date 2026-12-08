@@ -20,6 +20,7 @@ import '../../../services/event_bus/events/global/tor_connection_status_changed_
 import '../../../services/event_bus/events/global/tor_status_changed_event.dart';
 import '../../../services/event_bus/global_event_bus.dart';
 import '../../../services/tor_service.dart';
+import '../../../services/zcash_sapling_parameters.dart';
 import '../../../utilities/amount/amount.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/stack_file_system.dart';
@@ -41,15 +42,18 @@ typedef ZcashAccountSessionFactory = ZcashAccountSession Function(
 typedef ZcashSaplingParameterResolver =
     Future<zcash.SaplingProvingParameters> Function();
 
-/// A send needs the Sapling proving parameters and the wallet has no source
-/// for them.
+/// A send needs the Sapling proving parameters and the wallet could not get
+/// them, for the [reason] the user is told.
 class ZcashSaplingParametersUnavailableException implements Exception {
-  const ZcashSaplingParametersUnavailableException();
+  const ZcashSaplingParametersUnavailableException([
+    this.reason = 'They are not available.',
+  ]);
+
+  final String reason;
 
   @override
   String toString() =>
-      'This Zcash transaction needs the Sapling proving parameters, which '
-      'are not available';
+      'This Zcash transaction needs the Sapling proving parameters. $reason';
 }
 
 /// A node gave no answer to a transaction that was handed to it, so it may
@@ -127,8 +131,33 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   ZcashScanExecutor? _scanExecutor;
   ZcashWalletSendService _sendService =
       const ZcashProductionWalletSendService();
-  ZcashSaplingParameterResolver _saplingParameterResolver = () =>
-      throw const ZcashSaplingParametersUnavailableException();
+  ZcashSaplingParameterResolver _saplingParameterResolver =
+      _downloadedSaplingParameters;
+
+  /// How many bytes of a download of the Sapling parameters have come, or
+  /// null while none goes on, and how many it has.
+  ValueListenable<int?> _saplingReceived =
+      ZcashSaplingParameters.instance.progress;
+  int _saplingBytes = ZcashSaplingParameters.instance.totalBytes;
+
+  /// The parameters from the app's cache, downloaded first when a wallet's
+  /// creation did not already fetch them (see [ZcashSaplingParameters]).
+  static Future<zcash.SaplingProvingParameters>
+  _downloadedSaplingParameters() async {
+    try {
+      return await ZcashSaplingParameters.instance.resolve();
+    } catch (e, s) {
+      Logging.instance.w(
+        'The Sapling parameters are not available',
+        error: e,
+        stackTrace: s,
+      );
+      throw ZcashSaplingParametersUnavailableException(
+        ZcashSaplingParameters.describe(e),
+      );
+    }
+  }
+
   final _sendMutex = Mutex();
 
   /// The txids of the sends a node has answered [_tendSends] for.
@@ -344,15 +373,20 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     _sendService = service;
   }
 
+  /// [received] and [totalBytes] tell what [resolver] has downloaded.
   void configureSaplingParameterResolver(
-    ZcashSaplingParameterResolver resolver,
-  ) {
+    ZcashSaplingParameterResolver resolver, {
+    ValueListenable<int?>? received,
+    int? totalBytes,
+  }) {
     if (_stateController != null || _preparedSend != null) {
       throw StateError(
         'The Zcash Sapling parameter resolver is already in use',
       );
     }
     _saplingParameterResolver = resolver;
+    if (received != null) _saplingReceived = received;
+    if (totalBytes != null) _saplingBytes = totalBytes;
   }
 
   void configureRegtestConsensus({required int nu63ActivationHeight}) {
@@ -540,12 +574,91 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   @override
   Future<TxData> prepareSend({required TxData txData}) {
     final cancellation = _preparation = ZcashPreparationCancellation();
-    return _prepareSend(txData, cancellation).whenComplete(() {
+    return () async {
+      await _fetchSaplingParametersFor(txData, cancellation);
+      return _prepareSend(txData, cancellation);
+    }().whenComplete(() {
       if (identical(_preparation, cancellation)) {
         _preparation = null;
         _preparationProgress.value = null;
       }
     });
+  }
+
+  /// Downloads the Sapling parameters when [txData] pays a Sapling address
+  /// and they are not on disk yet. The download can take minutes, so it
+  /// happens before the send lock is taken and before the heights of the
+  /// transaction are chosen.
+  Future<void> _fetchSaplingParametersFor(
+    TxData txData,
+    ZcashPreparationCancellation cancellation,
+  ) async {
+    // A payment that the wallet cannot spend with the smallest fee there is
+    // is refused when it is prepared, and is not kept waiting for a download
+    // first. The balance read here is the one the send form shows; a send it
+    // does not rule out gets the parameters it needs when it is prepared, at
+    // the latest.
+    final total = (txData.recipients ?? const <TxRecipient>[]).fold(
+      BigInt.zero,
+      (sum, recipient) => sum + recipient.amount.raw,
+    );
+    if (total +
+            BigInt.from(ZcashProductionWalletSendService.smallestFeeZatoshis) >
+        info.cachedBalance.spendable.raw) {
+      return;
+    }
+    for (final recipient in txData.recipients ?? const <TxRecipient>[]) {
+      final bool sapling;
+      try {
+        sapling = ZcashProductionWalletSendService.paysSapling(
+          network: cryptoCurrency.nativeNetwork,
+          recipient: _resolveStackPayment(
+            address: recipient.address,
+            amount: recipient.amount.raw,
+            memo: null,
+          ).address,
+          targetHeight: info.cachedChainHeight + 1,
+        );
+      } catch (_) {
+        // The send reports what is wrong with a recipient.
+        continue;
+      }
+      if (sapling) {
+        await _downloadSaplingParameters(cancellation);
+        return;
+      }
+    }
+  }
+
+  /// The Sapling parameters, with their download shown while the
+  /// preparation of [cancellation] waits for it. A preparation that is
+  /// cancelled stops waiting and showing it at once, and the download goes
+  /// on for the next.
+  Future<zcash.SaplingProvingParameters> _downloadSaplingParameters(
+    ZcashPreparationCancellation cancellation,
+  ) async {
+    final total = _saplingBytes;
+    var shown = false;
+    void show() {
+      final received = _saplingReceived.value;
+      if (received == null || !identical(_preparation, cancellation)) return;
+      shown = true;
+      String megabytes(int bytes) => (bytes / 1000000).toStringAsFixed(0);
+      _preparationProgress.value =
+          'Downloading the Sapling parameters: '
+          '${megabytes(received.clamp(0, total))} of ${megabytes(total)} MB';
+    }
+
+    final received = _saplingReceived..addListener(show);
+    try {
+      show();
+      return await cancellation.stopWaitingFor(_saplingParameterResolver());
+    } finally {
+      received.removeListener(show);
+      if (shown && identical(_preparation, cancellation)) {
+        _preparationProgress.value = null;
+      }
+    }
   }
 
   Future<TxData> _prepareSend(
@@ -657,7 +770,10 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
           ),
           snapshot.chainHeight + 1,
         ),
-        resolveSaplingProvingParameters: _saplingParameterResolver,
+        // The heights chosen here can call for a Sapling output that the
+        // check before the lock did not: that download is shown as well.
+        resolveSaplingProvingParameters: () =>
+            _downloadSaplingParameters(cancellation),
         sendAll: sendAll,
         regtestNu63ActivationHeight: _regtestNu63ActivationHeight,
         onWitnessProgress: reportRead,
@@ -1492,7 +1608,31 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   }
 
   @override
-  Future<Amount> estimateFeeFor(Amount amount, BigInt feeRate) async {
+  Future<Amount> estimateFeeFor(Amount amount, BigInt feeRate) =>
+      estimateFeeTo(null, amount);
+
+  /// What [estimateFeeFor] gives for a payment of [amount] to [addresses],
+  /// together. A recipient outside Ironwood adds to the fee: see
+  /// [estimateZip317Fee]. An address that is not given yet, or cannot be
+  /// read, is taken for a shielded one, and so is no address at all.
+  Future<Amount> estimateFeeTo(List<String>? addresses, Amount amount) async {
+    zcash.ProposalOutputPool poolOf(String address) {
+      if (address.isEmpty) return zcash.ProposalOutputPool.ironwood;
+      try {
+        return ZcashProductionWalletSendService.outputPool(
+          network: cryptoCurrency.nativeNetwork,
+          recipient: address,
+          targetHeight: info.cachedChainHeight + 1,
+        );
+      } catch (_) {
+        // The form reports an address it cannot read.
+        return zcash.ProposalOutputPool.ironwood;
+      }
+    }
+
+    final pools = [
+      for (final address in addresses ?? const <String>[]) poolOf(address),
+    ];
     final notes = {...?_stateController?.spendableNotes};
     // A note above the anchor of a send cannot be spent yet.
     _stateController?.unanchoredNotes.forEach(notes.remove);
@@ -1507,25 +1647,39 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         record.selectedNullifiers.forEach(notes.remove);
       }
     }
-    return _amount(estimateZip317Fee(notes.values, amount.raw));
+    return _amount(
+      estimateZip317Fee(
+        notes.values,
+        amount.raw,
+        pools.isEmpty ? const [zcash.ProposalOutputPool.ironwood] : pools,
+      ),
+    );
   }
 
-  /// The ZIP 317 fee of paying [amount] to one shielded recipient from notes
-  /// of [noteValues], spending the largest first as a send does: 5000
-  /// zatoshis for each action, and a payment has as many actions as it
-  /// spends notes, with a minimum of two. The fee of a prepared send is
-  /// exact. This is what the send form shows before that.
+  /// The ZIP 317 fee of paying [amount] to a recipient in each of [pools]
+  /// from notes of [noteValues], spending the largest first as a send does:
+  /// 5000 zatoshis for each action. A payment has as many actions as it
+  /// spends notes, with a minimum of two, and its recipients add theirs:
+  /// see [ZcashProductionWalletSendService.paymentFee]. The fee of a
+  /// prepared send is exact. This is what the send form shows before that.
   @visibleForTesting
-  static int estimateZip317Fee(Iterable<int> noteValues, BigInt amount) {
+  static int estimateZip317Fee(
+    Iterable<int> noteValues,
+    BigInt amount, [
+    List<zcash.ProposalOutputPool> pools = const [
+      zcash.ProposalOutputPool.ironwood,
+    ],
+  ]) {
     final values = noteValues.toList()..sort((a, b) => b.compareTo(a));
-    var actions = 2;
+    var notes = 0;
     var value = BigInt.zero;
-    for (final (index, note) in values.indexed) {
+    int fee() => ZcashProductionWalletSendService.paymentFee(notes, pools);
+    for (final note in values) {
       value += BigInt.from(note);
-      if (index >= 2) actions = index + 1;
-      if (value >= amount + BigInt.from(5000 * actions)) break;
+      notes++;
+      if (value >= amount + BigInt.from(fee())) break;
     }
-    return 5000 * actions;
+    return fee();
   }
 
   @override
