@@ -13,6 +13,7 @@ import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
 import '../../../app_config.dart';
 import '../../../exceptions/wallet/node_tor_mismatch_config_exception.dart';
+import '../../../models/balance.dart';
 import '../../../models/isar/models/blockchain_data/address.dart';
 import '../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../../models/node_model.dart';
@@ -659,13 +660,58 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     final cancellation = _preparation = ZcashPreparationCancellation();
     return () async {
       await _fetchSaplingParametersFor(txData, cancellation);
-      return _prepareSend(txData, cancellation);
+      return _refusingOutsideIronwood(() => _prepareSend(txData, cancellation));
     }().whenComplete(() {
       if (identical(_preparation, cancellation)) {
         _preparation = null;
         _preparationProgress.value = null;
       }
     });
+  }
+
+  /// [prepare], whose refusal of a payment for notes it does not hold is
+  /// told as a [ZcashFundsOutsideIronwoodException] when what moves of the
+  /// wallet's funds in other pools bring would cover it: a send spends
+  /// Ironwood funds only, and the user is told to move them, and not to wait
+  /// for confirmations. When Ironwood funds that wait for confirmations
+  /// would cover it, the refusal stays, and says to wait for them. When no
+  /// funds wait for confirmations, it is told as a
+  /// [ZcashFundsShortException], which does not mention them.
+  Future<TxData> _refusingOutsideIronwood(
+    Future<TxData> Function() prepare,
+  ) async {
+    try {
+      return await prepare();
+    } on ZcashNotesShortException catch (error) {
+      // Not the balance on file, which a refresh writes: a send just made
+      // holds its notes already, and its change waits.
+      final persisted = await _stateStore?.load();
+      if (persisted == null) rethrow;
+      final balance = await _balanceOf(ZcashWalletSnapshot.of(persisted));
+      final pending = balance.pendingSpendable.raw.toInt();
+      // Funds that wait for confirmations, taken as one note, would cover
+      // it: a move would be mined no sooner, and then wait as long.
+      if (error.coveredWith([pending])) rethrow;
+      final movable = await _movableValues(persisted);
+      final fees = _feesAt(persisted.observedChainHeight);
+      final moves = [
+        for (final MapEntry(key: pool, value: inputs) in movable.entries)
+          ZcashProductionWalletSendService.moveAmounts(
+            pool,
+            inputs,
+            fees: fees,
+          ),
+      ];
+      // The fees of the moves and of the send are paid from the funds.
+      final moved = [for (final move in moves) ...move.moved];
+      if (error.coveredWith(moved)) {
+        throw ZcashFundsOutsideIronwoodException(
+          moves.fold(0, (total, move) => total + move.available),
+        );
+      }
+      if (pending > 0) rethrow;
+      throw ZcashFundsShortException(error.message);
+    }
   }
 
   /// Downloads the Sapling parameters when [txData] pays a Sapling address
@@ -752,11 +798,6 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     ZcashPreparationCancellation cancellation,
   ) => _sendMutex.protect(() async {
     cancellation.check();
-    void reportRead(int scannedBlocks, int totalBlocks) {
-      cancellation.check();
-      _preparationProgress.value = 'Read $scannedBlocks of $totalBlocks blocks';
-    }
-
     final recipients = txData.recipients;
     if (recipients == null || recipients.isEmpty) {
       throw ArgumentError('Zcash requires at least one recipient');
@@ -764,7 +805,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     // As for other coins, a payment of the whole spendable balance is a
     // send of everything, and its fee comes out of the amount. That
     // balance is the last refresh's: the send service takes the payment
-    // as one of everything only if the free notes still hold exactly it.
+    // as one of everything only if the economic balance still matches it.
     final sendAll =
         recipients.length == 1 &&
         recipients.single.amount.raw == info.cachedBalance.spendable.raw;
@@ -794,8 +835,55 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     if (resolved.length > 1 && resolved.any((e) => e.memo != null)) {
       throw ArgumentError('A Zcash memo needs a single recipient');
     }
+    final prepared = await _prepareLocked(
+      payments: [
+        for (final payment in resolved)
+          ZcashSendPayment(
+            recipient: payment.address,
+            amountZatoshis: payment.amount.toInt(),
+            memo: payment.memo,
+          ),
+      ],
+      sendAll: sendAll,
+      cancellation: cancellation,
+      onSyncProgress: (scannedBlocks, totalBlocks) {
+        cancellation.check();
+        _preparationProgress.value =
+            'Read $scannedBlocks of $totalBlocks blocks';
+      },
+    );
+    final outputs = prepared.paymentOutputs;
+    if (outputs.length != recipients.length) {
+      throw StateError('Prepared Zcash output count changed unexpectedly');
+    }
+    return txData.copyWith(
+      raw: prepared.transactionHex,
+      txid: prepared.txid,
+      fee: _amount(prepared.feeZatoshis),
+      memo: outputs.length == 1 ? _memoText(outputs.single.memo) : txData.memo,
+      recipients: [
+        for (var index = 0; index < outputs.length; index++)
+          recipients[index].copyWith(
+            address: outputs[index].encodedRecipient,
+            amount: _amount(outputs[index].amountZatoshis),
+          ),
+      ],
+      vExtraData: _preparedDigest(prepared),
+    );
+  });
+
+  /// Syncs, then prepares [payments], or a move of the funds of [moveFrom]
+  /// to Ironwood, and keeps the result as the wallet's one prepared
+  /// transaction. Call under [_sendMutex].
+  Future<ZcashPreparedWalletSend> _prepareLocked({
+    required List<ZcashSendPayment> payments,
+    ZcashMovablePool? moveFrom,
+    bool sendAll = false,
+    void Function(int scannedBlocks, int totalBlocks)? onSyncProgress,
+    required ZcashPreparationCancellation cancellation,
+  }) async {
     // Cancellation stops this caller waiting for the shared refresh.
-    _waitingForSync = reportRead;
+    _waitingForSync = onSyncProgress;
     final ZcashWalletSnapshot snapshot;
     final ZcashWalletStateController controller;
     try {
@@ -817,6 +905,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         persisted.observedChainHeight != snapshot.chainHeight) {
       throw StateError('Zcash sync state is unavailable or not current');
     }
+    final unifiedAddress = await _unifiedAddress();
     final seed = zcash.nativeMnemonicToSeed(
       await getMnemonic(),
       passphrase: await getMnemonicPassphrase(),
@@ -831,14 +920,8 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         pendingSends: sends,
         database: deliveryOverride ?? pendingStore.invoke,
         seedHex: seed.seedHex,
-        payments: [
-          for (final payment in resolved)
-            ZcashSendPayment(
-              recipient: payment.address,
-              amountZatoshis: payment.amount.toInt(),
-              memo: payment.memo,
-            ),
-        ],
+        unifiedAddress: unifiedAddress,
+        payments: payments,
         targetHeight: snapshot.chainHeight + 1,
         // The heights chosen here can call for a Sapling output that the
         // check before the lock did not: that download is shown as well.
@@ -846,7 +929,11 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
             _downloadSaplingParameters(cancellation),
         sendAll: sendAll,
         regtestNu63ActivationHeight: _regtestNu63ActivationHeight,
-        onSyncProgress: reportRead,
+        moveFrom: moveFrom,
+        unavailableOutpoints: await _unavailableOutpointsAt(
+          snapshot.chainHeight,
+        ),
+        onSyncProgress: onSyncProgress,
         onProving: () => _preparationProgress.value = 'Proving the transaction',
         cancellation: cancellation,
       ),
@@ -864,25 +951,190 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         'transaction was prepared. Prepare it again.',
       );
     }
-    final outputs = prepared.paymentOutputs;
-    if (outputs.length != recipients.length) {
-      throw StateError('Prepared Zcash output count changed unexpectedly');
-    }
-    return txData.copyWith(
-      raw: prepared.transactionHex,
-      txid: prepared.txid,
-      fee: _amount(prepared.feeZatoshis),
-      memo: outputs.length == 1 ? _memoText(outputs.single.memo) : txData.memo,
-      recipients: [
-        for (var index = 0; index < outputs.length; index++)
-          recipients[index].copyWith(
-            address: outputs[index].encodedRecipient,
-            amount: _amount(outputs[index].amountZatoshis),
-          ),
-      ],
-      vExtraData: _preparedDigest(prepared),
+    return prepared;
+  }
+
+  /// What the wallet holds outside Ironwood, by pool, that
+  /// [prepareMoveToIronwood] can move there, as of the last sync. A send
+  /// spends Ironwood funds only.
+  Future<Map<ZcashMovablePool, Amount>> movableFunds() async {
+    final persisted = await _stateStore?.load();
+    final values = await _movableValues(persisted);
+    final fees = _feesAt(persisted?.observedChainHeight ?? _feeTip);
+    return values.map(
+      (pool, inputs) => MapEntry(
+        pool,
+        _amount(
+          ZcashProductionWalletSendService.moveAmounts(
+            pool,
+            inputs,
+            fees: fees,
+          ).available,
+        ),
+      ),
     );
+  }
+
+  /// The worth of each note or coin of each pool that
+  /// [prepareMoveToIronwood] can move, largest first, as of the last sync.
+  Future<Map<ZcashMovablePool, List<int>>> _movableValues([
+    ZcashPersistedWalletState? persisted,
+  ]) async {
+    persisted ??= await _stateStore?.load();
+    if (persisted == null) {
+      return {for (final pool in ZcashMovablePool.values) pool: const <int>[]};
+    }
+    final height = persisted.observedChainHeight;
+    final sapling = ZcashProductionWalletSendService.movableSaplingNotes(
+      persisted.syncState,
+      await _loadSends(),
+      height,
+    );
+    final transparent =
+        ZcashProductionWalletSendService.movableTransparentCoins(
+          persisted.syncState,
+          await _unavailableOutpointsAt(height),
+          height,
+        );
+    return {
+      ZcashMovablePool.sapling: [for (final note in sapling) note.value],
+      ZcashMovablePool.transparent: [
+        for (final coin in transparent) coin.valueZatoshis,
+      ],
+    };
+  }
+
+  /// Prepares a transaction that moves the funds of [pool] to the wallet's
+  /// own Ironwood receiver, less the fee. It is confirmed with [confirmSend]
+  /// or dropped with [cancelSend], as a send is.
+  ///
+  /// One transaction moves at most the 50 largest notes or coins. What is
+  /// left takes another move.
+  ///
+  /// [onSyncProgress] reports new blocks during the shared sync.
+  /// Cancelling drops any unsubmitted proposal.
+  Future<TxData> prepareMoveToIronwood(
+    ZcashMovablePool pool, {
+    void Function(int scannedBlocks, int totalBlocks)? onSyncProgress,
+    ZcashPreparationCancellation? cancellation,
+  }) {
+    // Its progress is shown in [preparationProgress] as a send's is.
+    final preparation = _preparation =
+        cancellation ?? ZcashPreparationCancellation();
+    return _prepareMove(
+      pool,
+      onSyncProgress: onSyncProgress,
+      cancellation: preparation,
+    ).whenComplete(() {
+      if (identical(_preparation, preparation)) {
+        _preparation = null;
+        _preparationProgress.value = null;
+      }
+    });
+  }
+
+  Future<TxData> _prepareMove(
+    ZcashMovablePool pool, {
+    required void Function(int scannedBlocks, int totalBlocks)? onSyncProgress,
+    required ZcashPreparationCancellation cancellation,
+  }) async {
+    if (pool == ZcashMovablePool.sapling) {
+      // Spending Sapling notes is proven with the Sapling parameters. As for
+      // a send, a download of them happens before the send lock is taken. A
+      // cancelled move stops waiting for it, and the download goes on.
+      await _downloadSaplingParameters(cancellation);
+    }
+    return _sendMutex.protect(() async {
+      cancellation.check();
+      final prepared = await _prepareLocked(
+        payments: const [],
+        moveFrom: pool,
+        cancellation: cancellation,
+        onSyncProgress: (scannedBlocks, totalBlocks) {
+          cancellation.check();
+          onSyncProgress?.call(scannedBlocks, totalBlocks);
+        },
+      );
+      if (cancellation.isCancelled) {
+        // It holds its notes or coins until it is released.
+        await _releaseCurrentPrepared();
+        throw const ZcashPreparationCancelledException();
+      }
+      return TxData(
+        raw: prepared.transactionHex,
+        txid: prepared.txid,
+        fee: _amount(prepared.feeZatoshis),
+        recipients: [
+          TxRecipient(
+            address: prepared.encodedRecipient,
+            amount: _amount(prepared.amountZatoshis),
+            isChange: false,
+            addressType: AddressType.zcashUnified,
+          ),
+        ],
+        vExtraData: _preparedDigest(prepared),
+      );
+    });
+  }
+
+  /// The moves of transparent coins to Ironwood that were handed to a node,
+  /// by txid. They are kept with the pending sends, which have no record of
+  /// such a move.
+  Future<Map<String, ZcashMoveRecord>> _transparentMoves() async =>
+      await _pendingSendStore?.loadMoves() ?? const {};
+
+  /// Records [move] with its transaction, unless it is recorded already.
+  /// Whether it did.
+  Future<bool> _recordTransparentMove(
+    ZcashEncryptedPendingSendStore store,
+    ZcashPreparedWalletSend move,
+  ) async {
+    final txid = move.txid.toLowerCase();
+    var recorded = false;
+    await store.updateMoves((moves) {
+      if (moves.containsKey(txid)) return;
+      moves[txid] = ZcashMoveRecord(
+        feeZatoshis: move.feeZatoshis,
+        expiryHeight: move.expiryHeight,
+        movedZatoshis: move.amountZatoshis,
+        outpoints: move.outpoints,
+        awaitingReply: true,
+      );
+      recorded = true;
+    });
+    return recorded;
+  }
+
+  /// Notes that a node answered a submission of the move [txid], or that
+  /// there is nothing to submit it for any more: its transaction is no
+  /// longer kept.
+  Future<void> _moveAnswered(
+    ZcashEncryptedPendingSendStore store,
+    String txid,
+  ) => store.updateMoves((moves) {
+    final record = moves[txid.toLowerCase()];
+    if (record != null) moves[txid.toLowerCase()] = record.answered;
   });
+
+  /// The moves of [moves] that still hold their transaction, other than
+  /// the one that is prepared now, which the user confirms again: a
+  /// submission of each had no answer.
+  List<MapEntry<String, ZcashMoveRecord>> _unansweredMoves(
+    Map<String, ZcashMoveRecord> moves,
+  ) {
+    final prepared = _preparedSend?.txid.toLowerCase();
+    return [
+      for (final move in moves.entries)
+        if (move.value.awaitingReply && move.key != prepared) move,
+    ];
+  }
+
+  /// The coins of the transparent moves that may still be mined at
+  /// [chainHeight].
+  Future<Set<String>> _unavailableOutpointsAt(int chainHeight) async => {
+    for (final move in (await _transparentMoves()).values)
+      if (chainHeight < move.expiryHeight) ...move.outpoints,
+  };
 
   @override
   Future<TxData> confirmSend({required TxData txData}) => _sendMutex.protect(
@@ -969,30 +1221,93 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         await _sendService.broadcast(
           prepared: prepared,
           chainHeight: chainHeight,
-          submit: (transactionHex) {
+          submit: (transactionHex) async {
             _requireSubmittable(prepared, session);
-            return submitZcashDelivery(
-              checkNetwork: _checkDispatchNetwork,
-              invoke: deliveryOverride ?? store.invoke,
-              txid: prepared.txid,
-              token: prepared.token,
-              raw: deliveryOverride != null && transactionHex.isNotEmpty
-                  ? transactionHex
-                  : null,
-              retry: handed?.$1 == _Handed.unanswered,
-              check: () {
-                _requireSubmittable(prepared, session);
-              },
-              submit: (bytes) async {
-                final answer = await session.submitTransactionHex(bytes);
-                taken = true;
-                return answer;
-              },
-            );
+            if (prepared.outpoints.isNotEmpty &&
+                handed == null &&
+                prepared.outpoints.any(
+                  (await _unavailableOutpointsAt(chainHeight)).contains,
+                )) {
+              throw const ZcashNotSubmittedException(
+                'A selected coin is no longer available',
+              );
+            }
+            // The record is written before the transaction leaves, as the
+            // database does for every submission.
+            final recorded =
+                prepared.outpoints.isNotEmpty &&
+                await _recordTransparentMove(store, prepared);
+            try {
+              _requireSubmittable(prepared, session);
+              final txid = await submitZcashDelivery(
+                checkNetwork: _checkDispatchNetwork,
+                invoke: deliveryOverride ?? store.invoke,
+                txid: prepared.txid,
+                token: prepared.token,
+                raw: deliveryOverride != null && transactionHex.isNotEmpty
+                    ? transactionHex
+                    : null,
+                retry: handed?.$1 == _Handed.unanswered,
+                check: () {
+                  _requireSubmittable(prepared, session);
+                },
+                submit: (bytes) async {
+                  final answer = await session.submitTransactionHex(bytes);
+                  taken = true;
+                  return answer;
+                },
+              );
+              if (prepared.outpoints.isNotEmpty) {
+                await _moveAnswered(store, prepared.txid);
+              }
+              return txid;
+            } on Exception catch (error) {
+              // A node that has the move, as from a submission whose answer
+              // was lost, refuses the copy and says so: the move is sent.
+              if (prepared.outpoints.isNotEmpty &&
+                  error is ZcashBroadcastRejectedException &&
+                  ZcashProductionWalletSendService.nodeHasIt(error)) {
+                await _moveAnswered(store, prepared.txid);
+                return const ZcashSubmissionAcknowledgement(
+                  errorCode: 0,
+                  errorMessage: '',
+                );
+              }
+              // Only a first submission that the node refused, or that
+              // never left the wallet, says the coins are free: an earlier
+              // one may have reached the node.
+              if (recorded &&
+                  (error is ZcashBroadcastRejectedException ||
+                      error is ZcashNotSubmittedException)) {
+                await store.updateMoves(
+                  (moves) => moves.remove(prepared.txid.toLowerCase()),
+                );
+              }
+              rethrow;
+            }
           },
         );
       } catch (error, stackTrace) {
-        if (taken) {
+        if (prepared.outpoints.isNotEmpty) {
+          // It is not among the sends. The wallet's own record of it says
+          // whether a submission may have reached the node. Once one had no
+          // answer, a node that refuses the copy, as one does that is still
+          // starting, does not say that it has none.
+          final moves = await store.loadMoves();
+          if (chainHeight >= prepared.expiryHeight ||
+              !moves.containsKey(prepared.txid.toLowerCase())) {
+            _preparedSend = null;
+          } else if (handed?.$1 == _Handed.unanswered || _unanswered(error)) {
+            // As for a send: the refreshes that follow hand it to the node
+            // again.
+            Logging.instance.w(
+              '$runtimeType got no answer to a submitted move',
+              error: error,
+              stackTrace: stackTrace,
+            );
+            throw ZcashSendUnansweredException(prepared.expiryHeight);
+          }
+        } else if (taken) {
           // What failed is the record of the answer. The database says the
           // send was being submitted from before it left, and the next
           // refresh hands it to the node again: that does not make a send
@@ -1095,8 +1410,19 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     if (await _loadSend(store, id) case final send?) {
       return outcome(send.expiryHeight, answered: send.accepted);
     }
-    return null;
+    // A move is not among the sends. Its own record keeps the transaction
+    // until a node answers, or until it can no longer be mined.
+    final move = (await store.loadMoves())[id];
+    if (move == null) return null;
+    return outcome(move.expiryHeight, answered: !move.awaitingReply);
   }
+
+  /// Whether [error] of a submission says that no answer came, and not that
+  /// the node refused the transaction or that it never left the wallet.
+  static bool _unanswered(Object error) => switch (error) {
+    ZcashBroadcastRejectedException() || ZcashNotSubmittedException() => false,
+    _ => true,
+  };
 
   /// Refuses [prepared], the payment of [amount] that a trade or an order
   /// asks, when it pays less: a payment of the whole spendable balance is a
@@ -1494,17 +1820,27 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         row.txid: row,
     };
     final sends = await _loadSends();
+    final moves = await _transparentMoves();
+    final unminedMoves = _unminedMoves(moves, snapshot);
+    final expiredMoves = _expiredMoves(moves, snapshot, stored.keys.toSet());
     final timestamps = zcashHistoryTimestamps(
       snapshot: snapshot,
       pendingSends: sends,
       stored: stored,
       now: DateTime.now().millisecondsSinceEpoch ~/ 1000,
+      unminedMoves: [...unminedMoves, ...expiredMoves],
     );
     final transactions = ZcashStackStateMapper(walletId: walletId).transactions(
       snapshot.history,
       pendingSends: sends,
       timestamps: timestamps,
       chainHeight: snapshot.chainHeight,
+      ownAddresses: await ownAddresses(snapshot),
+      moveFees: {
+        for (final entry in moves.entries) entry.key: entry.value.feeZatoshis,
+      },
+      unminedMoves: unminedMoves,
+      expiredMoves: expiredMoves,
     );
     final current = <String>{};
     for (final transaction in transactions) {
@@ -1522,7 +1858,7 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         await mainDB.isar.transactionV2s.putAll(transactions);
       }),
     );
-    await _tendSends(sends, snapshot);
+    await _tendSends(sends, moves, snapshot);
   }
 
   /// The sends of [sends] whose submission has no known outcome, which no
@@ -1540,6 +1876,34 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     ))
       if (!send.accepted) send,
   ];
+
+  /// The moves of transparent coins that a node took and no block holds a
+  /// while later. A move does not say when it was made: one found for the
+  /// first time since the wallet was opened waits from now.
+  List<MapEntry<String, ZcashMoveRecord>> _movesToHandAgain(
+    Map<String, ZcashMoveRecord> moves,
+    ZcashWalletSnapshot snapshot,
+  ) {
+    final mined = {
+      for (final entry in snapshot.history.entries) entry.txid.toLowerCase(),
+    };
+    return [
+      for (final move in moves.entries)
+        if (!move.value.awaitingReply &&
+            move.value.pool != 'orchard' &&
+            move.value.outpoints.isNotEmpty &&
+            !mined.contains(move.key) &&
+            snapshot.chainHeight < move.value.expiryHeight &&
+            snapshot.transparentCoins.containsAll(move.value.outpoints) &&
+            snapshot.chainHeight -
+                    _handedAt.putIfAbsent(
+                      move.key,
+                      () => snapshot.chainHeight,
+                    ) >=
+                ZcashProductionWalletSendService.handAgainAfterBlocks)
+          move,
+    ];
+  }
 
   /// The sends of [sends] to hand to the node again at the height of
   /// [snapshot]: see [ZcashProductionWalletSendService.sendsToHandAgain].
@@ -1563,20 +1927,24 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   /// took and no block holds after a while.
   /// Such a send holds its notes until it is mined or expires, and may
   /// never have arrived. A node that has it refuses the copy, which changes
-  /// nothing.
+  /// nothing. The same goes for a move of transparent coins from [moves],
+  /// which holds its coins.
   ///
   /// A refresh must not wait for a send: a rescan holds [_sendMutex] while
   /// it waits for the refresh. So this leaves the file alone while a send
   /// is under way, and the next refresh sees to it.
   Future<void> _tendSends(
     List<zcash.ZcashWalletSend> listed,
+    Map<String, ZcashMoveRecord> moves,
     ZcashWalletSnapshot snapshot,
   ) {
     final store = _pendingSendStore;
     if (store == null ||
         _sendMutex.isLocked ||
         !(_unansweredSends(listed, snapshot).isNotEmpty ||
-            _sendsToHandAgain(listed, snapshot).isNotEmpty)) {
+            _sendsToHandAgain(listed, snapshot).isNotEmpty ||
+            _unansweredMoves(moves).isNotEmpty ||
+            _movesToHandAgain(moves, snapshot).isNotEmpty)) {
       return Future.value();
     }
     return _sendMutex.protect(() async {
@@ -1622,6 +1990,14 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
           },
           submit: session!.submitTransactionHex,
         );
+    Future<String> status(String id) async {
+      final result = await (deliveryOverride ?? store.invoke)({
+        'op': 'delivery',
+        'action': 'status',
+        'txid': id,
+      });
+      return result['delivery_status']! as String;
+    }
 
     // The database keeps what the node answers. A refusal of a copy does not
     // say that the node has none: a node still starting refuses every
@@ -1656,6 +2032,72 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
         silent = true;
       }
     }
+    final mined = {
+      for (final entry in snapshot.history.entries) entry.txid.toLowerCase(),
+    };
+    final moves = await store.loadMoves();
+    if (session != null && !silent) {
+      for (final move in _movesToHandAgain(moves, snapshot)) {
+        _handedAt[move.key] = snapshot.chainHeight;
+        try {
+          await retry(move.key);
+        } on ZcashBroadcastRejectedException {
+          continue;
+        } catch (e, s) {
+          Logging.instance.w(
+            '$runtimeType could not hand a move to the node again',
+            error: e,
+            stackTrace: s,
+          );
+          silent = true;
+          break;
+        }
+      }
+    }
+    for (final move in _unansweredMoves(moves)) {
+      if (!mined.contains(move.key) &&
+          snapshot.chainHeight < move.value.expiryHeight) {
+        if (session == null || silent) continue;
+        try {
+          switch (await status(move.key)) {
+            case 'refused' || 'absent':
+              await store.updateMoves((moves) => moves.remove(move.key));
+              continue;
+            case 'accepted':
+              await _moveAnswered(store, move.key);
+              continue;
+            case 'unknown':
+              break;
+            default:
+              throw StateError('Unrecognized Zcash delivery status');
+          }
+        } catch (e, s) {
+          // The others are handed to the node all the same.
+          Logging.instance.w(
+            '$runtimeType could not read the status of a move',
+            error: e,
+            stackTrace: s,
+          );
+          continue;
+        }
+        try {
+          await retry(move.key);
+        } on ZcashBroadcastRejectedException catch (refusal) {
+          // A node that has it says so, and the move is sent. Otherwise, as
+          // for a send, it keeps its transaction for the next refresh.
+          if (!ZcashProductionWalletSendService.nodeHasIt(refusal)) continue;
+        } catch (e, s) {
+          Logging.instance.w(
+            '$runtimeType could not submit an unanswered move again',
+            error: e,
+            stackTrace: s,
+          );
+          silent = true;
+          continue;
+        }
+      }
+      await _moveAnswered(store, move.key);
+    }
   }
 
   @override
@@ -1667,18 +2109,72 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     await _storeBalance(snapshot);
   }
 
+  /// The balance of [snapshot] with the sends and moves on record.
+  Future<Balance> _balanceOf(ZcashWalletSnapshot snapshot) async =>
+      ZcashStackStateMapper(walletId: walletId).balance(
+        snapshot,
+        pendingSends: await _loadSends(),
+        ownAddresses: await ownAddresses(snapshot),
+        unminedMoves: _unminedMoves(await _transparentMoves(), snapshot),
+      );
+
   Future<void> _storeBalance(ZcashWalletSnapshot snapshot) async {
     final opened = _opened;
-    final balance = ZcashStackStateMapper(walletId: walletId).balance(
-      snapshot,
-      pendingSends: await _loadSends(),
-      ownAddresses: {await _unifiedAddress()},
-    );
+    final balance = await _balanceOf(snapshot);
     await _storeRows(
       opened,
       () => info.updateBalance(newBalance: balance, isar: mainDB.isar),
     );
   }
+
+  /// The recorded moves of [moves] that may still be mined at the height of
+  /// [snapshot]. One is listed, and counted in the balance, from its
+  /// submission until a block holds it or it can no longer be mined. One
+  /// that a block holds stays here while [snapshot] still counts its coins,
+  /// read before that block.
+  static List<ZcashUnminedMove> _unminedMoves(
+    Map<String, ZcashMoveRecord> moves,
+    ZcashWalletSnapshot snapshot,
+  ) => [
+    for (final entry in moves.entries)
+      if (snapshot.chainHeight < entry.value.expiryHeight &&
+          // A move whose inputs another transaction spent is never mined.
+          _holdsInputs(entry.value, snapshot) &&
+          entry.value.movedZatoshis > 0)
+        (
+          txid: entry.key,
+          movedZatoshis: entry.value.movedZatoshis,
+          feeZatoshis: entry.value.feeZatoshis,
+          pool: entry.value.pool,
+        ),
+  ];
+
+  static bool _holdsInputs(
+    ZcashMoveRecord move,
+    ZcashWalletSnapshot snapshot,
+  ) => snapshot.transparentCoins.containsAll(move.outpoints);
+
+  /// The recorded moves of [moves] that can no longer be mined at the height
+  /// of [snapshot]. Those no block holds are listed as expired, and count
+  /// for nothing in the balance. One whose coins another transaction spent
+  /// before it expired left the history then, and does not return: of those
+  /// whose coins are gone, the ones still [listed] stay.
+  static List<ZcashUnminedMove> _expiredMoves(
+    Map<String, ZcashMoveRecord> moves,
+    ZcashWalletSnapshot snapshot,
+    Set<String> listed,
+  ) => [
+    for (final entry in moves.entries)
+      if (snapshot.chainHeight >= entry.value.expiryHeight &&
+          (listed.contains(entry.key) || _holdsInputs(entry.value, snapshot)) &&
+          entry.value.movedZatoshis > 0)
+        (
+          txid: entry.key,
+          movedZatoshis: entry.value.movedZatoshis,
+          feeZatoshis: entry.value.feeZatoshis,
+          pool: entry.value.pool,
+        ),
+  ];
 
   @override
   // Transparent outputs remain in the authenticated Zcash state. Mirroring
@@ -1972,6 +2468,17 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   ZcashAccountSession _requireAccountSession() =>
       _accountSession ??
       (throw StateError('Zcash requires an initialized account session'));
+
+  /// The addresses of the wallet a send can be seen to pay: the three it
+  /// shows, and the transparent addresses of [snapshot]. What a send pays to
+  /// one of them stays in the wallet, in the pool of that address. Another
+  /// diversified address of the wallet's keys is not among them: what a send
+  /// pays to one is counted as paid out until a block holds it.
+  @visibleForTesting
+  Future<Set<String>> ownAddresses(ZcashWalletSnapshot snapshot) async => {
+    for (final row in await mainDB.getAddresses(walletId).findAll()) row.value,
+    ...snapshot.transparentAddresses,
+  };
 
   /// The Unified Address the wallet shows.
   Future<String> _unifiedAddress() async {
