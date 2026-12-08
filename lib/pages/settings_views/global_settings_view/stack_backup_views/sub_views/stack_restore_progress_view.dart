@@ -9,6 +9,7 @@
  */
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +29,8 @@ import '../../../../../utilities/enums/stack_restoring_status.dart';
 import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/text_styles.dart';
 import '../../../../../utilities/util.dart';
+import '../../../../../utilities/zcash_sapling_parameters_gate.dart';
+import '../../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../../widgets/conditional_parent.dart';
 import '../../../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../../../widgets/desktop/primary_button.dart';
@@ -153,7 +156,40 @@ class _StackRestoreProgressViewState
     return false;
   }
 
+  /// Whether the backup holds a Zcash wallet.
+  bool get _holdsZcash {
+    try {
+      final wallets = (jsonDecode(widget.jsonString) as Map)['wallets'] as List;
+      return wallets.any(
+        (wallet) => AppConfig.getCryptoCurrencyFor(
+          (wallet as Map)['coinName'] as String,
+        ) is Zcash,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _restore() async {
+    if (_holdsZcash) {
+      // A Zcash wallet is restored only once the Sapling parameters are on
+      // this device, so they are asked for before the restore starts. When
+      // the user declines the download or stops waiting for it, nothing of
+      // the backup is restored: the view closes, back to the backup, which
+      // can be restored again. It takes away its own route, so that a page
+      // put over it meanwhile, as the lock screen, stays.
+      final ready = await ensureZcashSaplingParameters(context: context);
+      if (!mounted) return;
+      if (!ready) {
+        final route = ModalRoute.of(context);
+        if (route != null && !route.isCurrent) {
+          Navigator.of(context).removeRoute(route);
+        } else {
+          Navigator.of(context).pop();
+        }
+        return;
+      }
+    }
     ref.refresh(stackRestoringUIStateProvider);
     final uiState = ref.read(stackRestoringUIStateProvider);
 

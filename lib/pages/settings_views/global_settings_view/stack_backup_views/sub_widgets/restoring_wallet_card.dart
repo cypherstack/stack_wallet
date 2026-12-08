@@ -25,9 +25,11 @@ import '../../../../../utilities/enums/stack_restoring_status.dart';
 import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/text_styles.dart';
 import '../../../../../utilities/util.dart';
+import '../../../../../utilities/zcash_sapling_parameters_gate.dart';
 import '../../../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../../../wallets/wallet/impl/xelis_wallet.dart';
+import '../../../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../../../widgets/loading_indicator.dart';
 import '../../../../../widgets/rounded_container.dart';
@@ -72,6 +74,18 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
           break;
 
         case XelisWallet():
+          await wallet.init(isRestore: true);
+          break;
+
+        case ZcashWallet():
+          // A Zcash wallet is restored only once the Sapling parameters are
+          // on this device.
+          if (!await ensureZcashSaplingParameters(context: context)) {
+            throw StateError(
+              'A Zcash wallet is restored once the Sapling parameters are on '
+              'this device',
+            );
+          }
           await wallet.init(isRestore: true);
           break;
 

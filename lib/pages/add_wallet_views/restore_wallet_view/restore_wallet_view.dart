@@ -41,6 +41,7 @@ import '../../../utilities/enums/form_input_status_enum.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
+import '../../../utilities/zcash_sapling_parameters_gate.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../wallets/isar/models/wallet_info.dart';
 import '../../../wallets/wallet/impl/epiccash_wallet.dart';
@@ -285,6 +286,20 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
           ),
         );
       } else {
+        // No Zcash wallet is restored without the Sapling parameters, so
+        // that a send never stops to ask for them.
+        if (widget.coin is Zcash &&
+            !await ensureZcashSaplingParameters(context: context)) {
+          if (mounted) setState(() => _hideSeedWords = false);
+          return;
+        }
+        // The app can lock while the parameters download. The restore does
+        // not start over the lock: the user starts it again once unlocked.
+        if (widget.coin is Zcash &&
+            (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false))) {
+          if (mounted) setState(() => _hideSeedWords = false);
+          return;
+        }
         if (!Platform.isLinux) await WakelockPlus.enable();
 
         final info = WalletInfo.createNew(

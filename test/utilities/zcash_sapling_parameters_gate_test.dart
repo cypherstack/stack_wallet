@@ -1,0 +1,719 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:platform/platform.dart' as platform;
+import 'package:stackwallet/models/isar/stack_theme.dart';
+import 'package:stackwallet/pages/add_wallet_views/new_wallet_recovery_phrase_warning_view/new_wallet_recovery_phrase_warning_view.dart';
+import 'package:stackwallet/pages/add_wallet_views/restore_wallet_view/confirm_recovery_dialog.dart';
+import 'package:stackwallet/pages/add_wallet_views/restore_wallet_view/restore_wallet_view.dart';
+import 'package:stackwallet/pages/add_wallet_views/restore_wallet_view/sub_widgets/restoring_dialog.dart';
+import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/sub_views/stack_restore_progress_view.dart';
+import 'package:stackwallet/services/zcash_sapling_parameters.dart';
+import 'package:stackwallet/themes/stack_colors.dart';
+import 'package:stackwallet/themes/theme_service.dart';
+import 'package:stackwallet/utilities/clipboard_interface.dart';
+import 'package:stackwallet/utilities/util.dart';
+import 'package:stackwallet/utilities/zcash_sapling_parameters_gate.dart';
+import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+// Test-only substitution of the wakelock plugin's platform layer.
+// ignore: depend_on_referenced_packages
+import 'package:wakelock_plus_platform_interface/wakelock_plus_platform_interface.dart';
+import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
+
+import '../sample_data/theme_json.dart';
+import '../wallets/support/zcash_test_coins.dart';
+
+/// Real parameters, for what a download returns: they cannot be made
+/// otherwise. Of a pair small enough to serve from memory.
+late zcash.SaplingProvingParameters _downloaded;
+
+class _MemorySource implements zcash.SaplingParameterSource {
+  const _MemorySource();
+
+  @override
+  Stream<List<int>> open(zcash.SaplingParameterArtifact artifact) =>
+      Stream.value(utf8.encode(artifact.fileName));
+}
+
+/// The wake lock, which the gate takes during a download on every platform
+/// but Linux, and which a test has no plugin for.
+class _Wakelock extends WakelockPlusPlatformInterface {
+  bool on = false;
+
+  @override
+  Future<void> toggle({required bool enable}) async => on = enable;
+
+  @override
+  Future<bool> get enabled async => on;
+}
+
+zcash.SaplingParameterArtifact _artifact(String name) =>
+    zcash.SaplingParameterArtifact(
+      fileName: name,
+      expectedBytes: utf8.encode(name).length,
+      sha256Hex: sha256.convert(utf8.encode(name)).toString(),
+    );
+
+void main() {
+  listZcashCoins();
+  late platform.Platform originalPlatform;
+
+  setUpAll(() async {
+    final wakelock = wakelockPlusPlatformInstance;
+    wakelockPlusPlatformInstance = _Wakelock();
+    addTearDown(() => wakelockPlusPlatformInstance = wakelock);
+    final root = await Directory.systemTemp.createTemp('zcash_gate_');
+    addTearDown(() => root.delete(recursive: true));
+    _downloaded = await ZcashSaplingParameters(
+      cacheRoot: () async => root,
+      source: const _MemorySource(),
+      manifest: zcash.SaplingParameterManifest(
+        version: 'test-v1',
+        spend: _artifact('sapling-spend.params'),
+        output: _artifact('sapling-output.params'),
+      ),
+      downloadRefusal: () async => null,
+    ).resolve();
+  });
+
+  setUp(() => originalPlatform = Util.layoutPlatform);
+  tearDown(() => Util.layoutPlatform = originalPlatform);
+
+  /// Shows a button that runs the gate, and returns what the gate said, once
+  /// it has said it.
+  Future<bool? Function()> pump(
+    WidgetTester tester,
+    _Parameters parameters, {
+    List<ZcashSaplingDownloadSetting> settings = const [],
+    EdgeInsets padding = EdgeInsets.zero,
+  }) async {
+    final theme = StackTheme.fromJson(json: lightThemeJsonMap);
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = FakeViewPadding(
+      top: padding.top,
+      bottom: padding.bottom,
+    );
+    addTearDown(tester.view.reset);
+    bool? result;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [pThemeService.overrideWithValue(_TestThemeService(theme))],
+        child: MaterialApp(
+          theme: ThemeData(
+            extensions: [StackColors.fromStackColorTheme(theme)],
+          ),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async =>
+                    result = await ensureZcashSaplingParameters(
+                      context: context,
+                      parameters: parameters,
+                      blockingSettings: () async => settings,
+                    ),
+                child: const Text('Create'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Create'));
+    await tester.pump();
+    return () => result;
+  }
+
+  testWidgets('parameters on the device let the flow go on at once', (
+    tester,
+  ) async {
+    final parameters = _Parameters(installed: true);
+    final result = await pump(tester, parameters);
+    await tester.pump();
+
+    expect(result(), isTrue);
+    expect(parameters.downloads, isEmpty);
+    expect(find.byType(Dialog), findsNothing);
+  });
+
+  testWidgets('with the default settings the flow waits for the download, '
+      'and is shown how far it is', (tester) async {
+    final parameters = _Parameters();
+    final result = await pump(tester, parameters);
+    await tester.pump();
+
+    expect(find.text('Downloading the Sapling parameters'), findsOneWidget);
+    expect(find.text('Download the Sapling parameters?'), findsNothing);
+    expect(find.text('Connecting'), findsOneWidget);
+    parameters.received.value = 12000000;
+    await tester.pump();
+    expect(find.text('12 of 52\u00a0MB'), findsOneWidget);
+    expect(result(), isNull);
+
+    parameters.finish();
+    await tester.pumpAndSettle();
+    expect(result(), isTrue);
+    expect(parameters.downloads, [false]);
+    expect(find.text('Downloading the Sapling parameters'), findsNothing);
+  });
+
+  for (final desktop in [false, true]) {
+    final where = desktop ? 'on the desktop' : 'on a phone';
+
+    testWidgets('a setting that refuses the download asks first, $where', (
+      tester,
+    ) async {
+      if (desktop) {
+        Util.layoutPlatform = platform.FakePlatform(operatingSystem: 'linux');
+      }
+      final parameters = _Parameters();
+      final result = await pump(
+        tester,
+        parameters,
+        settings: [ZcashSaplingDownloadSetting.externalCalls],
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Download the Sapling parameters?'), findsOneWidget);
+      // The parameters only make Sapling proofs, and one download serves
+      // every Zcash wallet on the device.
+      expect(
+        find.textContaining(
+          'A Zcash wallet needs the Sapling parameters to spend Sapling funds '
+          'or pay a Sapling address. They are a one-time download of '
+          '52\u00a0MB from download.z.cash, shared by all Zcash wallets on '
+          'this device.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          'External calls are turned off in the privacy settings. Download '
+          'them anyway? The setting stays as it is.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('zcash_sapling_confirm')));
+      await tester.pump();
+      expect(find.text('Downloading the Sapling parameters'), findsOneWidget);
+
+      parameters.finish();
+      await tester.pumpAndSettle();
+      expect(result(), isTrue);
+      // Against the setting, as the user agreed.
+      expect(parameters.downloads, [true]);
+    });
+
+    testWidgets('no wallet is made when the user declines, $where', (
+      tester,
+    ) async {
+      if (desktop) {
+        Util.layoutPlatform = platform.FakePlatform(operatingSystem: 'linux');
+      }
+      final parameters = _Parameters();
+      final result = await pump(
+        tester,
+        parameters,
+        settings: [ZcashSaplingDownloadSetting.wifiOnly],
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining(
+          'This app is set to sync on Wi-Fi only, and this device is not on '
+          'Wi-Fi.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(result(), isFalse);
+      expect(parameters.downloads, isEmpty);
+    });
+  }
+
+  testWidgets('a failed download can be tried again', (tester) async {
+    final parameters = _Parameters();
+    final result = await pump(tester, parameters);
+    await tester.pump();
+
+    parameters.fail(
+      const ZcashSaplingParameterDownloadRefused('The server said no.'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Download failed'), findsOneWidget);
+    expect(find.textContaining('The server said no.'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('zcash_sapling_confirm')));
+    await tester.pump();
+    parameters.finish();
+    await tester.pumpAndSettle();
+
+    expect(result(), isTrue);
+    expect(parameters.downloads, [false, false]);
+  });
+
+  testWidgets('a download tried again after a failure does not ask again '
+      'about the setting the user agreed to download against', (tester) async {
+    final parameters = _Parameters();
+    final result = await pump(
+      tester,
+      parameters,
+      settings: [ZcashSaplingDownloadSetting.externalCalls],
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('zcash_sapling_confirm')));
+    await tester.pump();
+
+    parameters.fail(
+      const ZcashSaplingParameterDownloadRefused('The server said no.'),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('zcash_sapling_confirm')));
+    await tester.pump();
+
+    expect(find.text('Download the Sapling parameters?'), findsNothing);
+    expect(find.text('Downloading the Sapling parameters'), findsOneWidget);
+    parameters.finish();
+    await tester.pumpAndSettle();
+    expect(result(), isTrue);
+    expect(parameters.downloads, [true, true]);
+  });
+
+  testWidgets('every setting that refuses the download is named', (
+    tester,
+  ) async {
+    final parameters = _Parameters();
+    final result = await pump(
+      tester,
+      parameters,
+      settings: [
+        ZcashSaplingDownloadSetting.externalCalls,
+        ZcashSaplingDownloadSetting.wifiOnly,
+      ],
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining(
+        'External calls are turned off in the privacy settings. This app is '
+        'set to sync on Wi-Fi only, and this device is not on Wi-Fi. '
+        'Download them anyway? The settings stay as they are.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('zcash_sapling_confirm')));
+    await tester.pump();
+    parameters.finish();
+    await tester.pumpAndSettle();
+    expect(result(), isTrue);
+    expect(parameters.downloads, [true]);
+  });
+
+  testWidgets('a download tried again asks about a setting that refuses it '
+      'since, which the user did not agree to', (tester) async {
+    final parameters = _Parameters();
+    final settings = [ZcashSaplingDownloadSetting.wifiOnly];
+    final result = await pump(tester, parameters, settings: settings);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('zcash_sapling_confirm')));
+    await tester.pump();
+    parameters.fail(
+      const ZcashSaplingParameterDownloadRefused('The server said no.'),
+    );
+    await tester.pumpAndSettle();
+
+    settings.insert(0, ZcashSaplingDownloadSetting.externalCalls);
+    await tester.tap(find.byKey(const Key('zcash_sapling_confirm')));
+    await tester.pumpAndSettle();
+    expect(find.text('Download the Sapling parameters?'), findsOneWidget);
+    expect(parameters.downloads, [true]);
+
+    await tester.tap(find.byKey(const Key('zcash_sapling_confirm')));
+    await tester.pump();
+    parameters.finish();
+    await tester.pumpAndSettle();
+    expect(result(), isTrue);
+    expect(parameters.downloads, [true, true]);
+  });
+
+  testWidgets('a download the user stopped waiting for is waited for again, '
+      'without asking', (tester) async {
+    final parameters = _Parameters();
+    var result = await pump(
+      tester,
+      parameters,
+      settings: [ZcashSaplingDownloadSetting.externalCalls],
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('zcash_sapling_confirm')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('zcash_sapling_download_cancel')));
+    await tester.pumpAndSettle();
+    expect(result(), isFalse);
+
+    result = await pump(
+      tester,
+      parameters,
+      settings: [ZcashSaplingDownloadSetting.externalCalls],
+    );
+    await tester.pump();
+    expect(find.text('Download the Sapling parameters?'), findsNothing);
+    expect(find.text('Downloading the Sapling parameters'), findsOneWidget);
+    parameters.finish();
+    await tester.pumpAndSettle();
+    expect(result(), isTrue);
+    // The second waited for the first, as it was started.
+    expect(parameters.downloads, [true, false]);
+  });
+
+  testWidgets('a second tap while the flow waits makes nothing', (
+    tester,
+  ) async {
+    final parameters = _Parameters();
+    final result = await pump(tester, parameters);
+    await tester.pump();
+
+    bool? second;
+    final context = tester.element(find.text('Create'));
+    unawaited(
+      ensureZcashSaplingParameters(
+        context: context,
+        parameters: parameters,
+        blockingSettings: () async => const [],
+      ).then((value) => second = value),
+    );
+    await tester.pump();
+    expect(second, isFalse);
+    expect(parameters.downloads, [false]);
+
+    parameters.finish();
+    await tester.pumpAndSettle();
+    expect(result(), isTrue);
+  });
+
+  testWidgets('the download covers the strips of the system bars', (
+    tester,
+  ) async {
+    final parameters = _Parameters();
+    await pump(
+      tester,
+      parameters,
+      padding: const EdgeInsets.only(top: 48, bottom: 34),
+    );
+    await tester.pump();
+
+    final screen = find
+        .ancestor(
+          of: find.text('Downloading the Sapling parameters'),
+          matching: find.byType(Material),
+        )
+        .first;
+    expect(tester.getRect(screen), const Rect.fromLTWH(0, 0, 1200, 2400));
+    parameters.finish();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a page put over the download, as a lock screen, stays when '
+      'the download ends', (tester) async {
+    final parameters = _Parameters();
+    final result = await pump(tester, parameters);
+    await tester.pump();
+
+    final navigator = Navigator.of(
+      tester.element(find.text('Downloading the Sapling parameters')),
+      rootNavigator: true,
+    );
+    unawaited(
+      navigator.push(
+        MaterialPageRoute<void>(builder: (_) => const Text('Locked')),
+      ),
+    );
+    await tester.pumpAndSettle();
+    parameters.finish();
+    await tester.pumpAndSettle();
+
+    expect(find.text('Locked'), findsOneWidget);
+    expect(find.text('Downloading the Sapling parameters'), findsNothing);
+    expect(result(), isTrue);
+  });
+
+  testWidgets('a download that fails under a page put over it, as a lock '
+      'screen, asks nothing over that page', (tester) async {
+    final parameters = _Parameters();
+    final result = await pump(tester, parameters);
+    await tester.pump();
+
+    unawaited(
+      Navigator.of(
+        tester.element(find.text('Downloading the Sapling parameters')),
+        rootNavigator: true,
+      ).push(MaterialPageRoute<void>(builder: (_) => const Text('Locked'))),
+    );
+    await tester.pumpAndSettle();
+    parameters.fail(
+      const ZcashSaplingParameterDownloadRefused('The server said no.'),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Download failed'), findsNothing);
+    expect(find.text('Locked'), findsOneWidget);
+    expect(result(), isFalse);
+    expect(parameters.downloads, [false]);
+  });
+
+  testWidgets('Cancel stops waiting for the download', (tester) async {
+    final parameters = _Parameters();
+    final result = await pump(tester, parameters);
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('zcash_sapling_download_cancel')));
+    await tester.pumpAndSettle();
+
+    expect(result(), isFalse);
+    expect(find.text('Downloading the Sapling parameters'), findsNothing);
+    // A download that goes on only because the user agreed to it stops.
+    expect(parameters.withdrawn, 1);
+    // It ends later, with nobody waiting.
+    parameters.finish();
+    await tester.pumpAndSettle();
+    expect(result(), isFalse);
+  });
+
+  group('a flow that waited for the download', () {
+    late ZcashSaplingParameters original;
+    setUp(() => original = ZcashSaplingParameters.instance);
+    tearDown(() => ZcashSaplingParameters.instance = original);
+
+    /// Shows [page] on a phone, and names in [opened] the routes it opens by
+    /// name.
+    Future<void> pumpPage(
+      WidgetTester tester,
+      Widget page,
+      List<String?> opened,
+    ) async {
+      Util.layoutPlatform = platform.FakePlatform(operatingSystem: 'android');
+      final theme = StackTheme.fromJson(json: lightThemeJsonMap);
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            pThemeService.overrideWithValue(_TestThemeService(theme)),
+          ],
+          child: MaterialApp(
+            theme: ThemeData(
+              extensions: [StackColors.fromStackColorTheme(theme)],
+            ),
+            home: page,
+            onGenerateRoute: (settings) {
+              opened.add(settings.name);
+              return MaterialPageRoute<void>(builder: (_) => const SizedBox());
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    /// The app locks while the download goes on, which then ends.
+    Future<void> lockUntilDownloaded(
+      WidgetTester tester,
+      _Parameters parameters,
+    ) async {
+      expect(find.text('Downloading the Sapling parameters'), findsOneWidget);
+      unawaited(
+        Navigator.of(
+          tester.element(find.text('Downloading the Sapling parameters')),
+          rootNavigator: true,
+        ).push(MaterialPageRoute<void>(builder: (_) => const Text('Locked'))),
+      );
+      await tester.pumpAndSettle();
+      parameters.finish();
+      await tester.pumpAndSettle();
+    }
+
+    bool onTop(WidgetTester tester, String text) =>
+        ModalRoute.of(tester.element(find.text(text)))!.isCurrent;
+
+    testWidgets('a new wallet\'s phrase is not shown over the lock', (
+      tester,
+    ) async {
+      final parameters = _Parameters();
+      ZcashSaplingParameters.instance = parameters;
+      final opened = <String?>[];
+      await pumpPage(
+        tester,
+        NewWalletRecoveryPhraseWarningView(
+          coin: Zcash(CryptoCurrencyNetwork.main),
+          walletName: 'zcash',
+        ),
+        opened,
+      );
+
+      await tester.tap(find.byType(Checkbox));
+      await tester.pump();
+      await tester.tap(find.text('View recovery phrase'));
+      await tester.pump();
+      await lockUntilDownloaded(tester, parameters);
+
+      // The wallet is made when the user asks again, once unlocked.
+      expect(onTop(tester, 'Locked'), isTrue);
+      expect(find.text('Generating...'), findsNothing);
+      expect(opened, isEmpty);
+    });
+
+    testWidgets('a Stack Backup restore whose download fails under the lock '
+        'closes, and the lock stays', (tester) async {
+      final parameters = _Parameters();
+      ZcashSaplingParameters.instance = parameters;
+      await pumpPage(
+        tester,
+        Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => StackRestoreProgressView(
+                  jsonString: jsonEncode({
+                    'wallets': [
+                      {
+                        'coinName': Zcash(CryptoCurrencyNetwork.main)
+                            .identifier,
+                      },
+                    ],
+                  }),
+                ),
+              ),
+            ),
+            child: const Text('Backup'),
+          ),
+        ),
+        [],
+      );
+      await tester.tap(find.text('Backup'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Downloading the Sapling parameters'), findsOneWidget);
+      unawaited(
+        Navigator.of(
+          tester.element(find.text('Downloading the Sapling parameters')),
+          rootNavigator: true,
+        ).push(MaterialPageRoute<void>(builder: (_) => const Text('Locked'))),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      parameters.fail(
+        const ZcashSaplingParameterDownloadRefused('The server said no.'),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('Download failed'), findsNothing);
+      expect(onTop(tester, 'Locked'), isTrue);
+      expect(find.byType(StackRestoreProgressView), findsNothing);
+      // Unlocked, the backup is where it was.
+      Navigator.of(tester.element(find.text('Locked'))).pop();
+      await tester.pump(const Duration(seconds: 1));
+      expect(onTop(tester, 'Backup'), isTrue);
+    });
+
+    testWidgets('a restore does not start over the lock', (tester) async {
+      final parameters = _Parameters();
+      ZcashSaplingParameters.instance = parameters;
+      final clipboard = FakeClipboard();
+      await clipboard.setData(ClipboardData(text: '${'abandon ' * 23}art'));
+      final opened = <String?>[];
+      await pumpPage(
+        tester,
+        RestoreWalletView(
+          walletName: 'zcash',
+          coin: Zcash(CryptoCurrencyNetwork.main),
+          seedWordsLength: 24,
+          mnemonicPassphrase: '',
+          restoreBlockHeight: 1,
+          clipboard: clipboard,
+        ),
+        opened,
+      );
+
+      await tester.tap(find.byKey(const Key('restoreWalletPasteButton')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Restore'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ConfirmRecoveryDialog),
+          matching: find.text('Restore'),
+        ),
+      );
+      await tester.pump();
+      await lockUntilDownloaded(tester, parameters);
+
+      // The restore starts when the user asks again, once unlocked.
+      expect(onTop(tester, 'Locked'), isTrue);
+      expect(find.byType(RestoringDialog), findsNothing);
+      expect(opened, isEmpty);
+    });
+  });
+}
+
+class _Parameters extends Fake implements ZcashSaplingParameters {
+  _Parameters({this.installed = false});
+
+  bool installed;
+
+  /// Whether each download was against the settings.
+  final downloads = <bool>[];
+
+  /// How many times the user stopped waiting for a download.
+  var withdrawn = 0;
+
+  @override
+  void withdrawAgreement() => withdrawn++;
+  final received = ValueNotifier<int?>(null);
+  Completer<zcash.SaplingProvingParameters>? _download;
+
+  void finish() => _download!.complete(_downloaded);
+
+  void fail(Object error) => _download!.completeError(error);
+
+  @override
+  int get totalBytes => 51551256;
+
+  @override
+  ValueListenable<int?> get progress => received;
+
+  @override
+  bool get downloading => _download != null && !_download!.isCompleted;
+
+  @override
+  Future<bool> isInstalled() async => installed;
+
+  @override
+  Future<zcash.SaplingProvingParameters> resolve({
+    bool overrideSettings = false,
+  }) {
+    downloads.add(overrideSettings);
+    final running = _download;
+    if (running != null && !running.isCompleted) return running.future;
+    return (_download = Completer()).future;
+  }
+}
+
+class _TestThemeService extends Fake implements ThemeService {
+  _TestThemeService(this.theme);
+
+  final StackTheme theme;
+
+  @override
+  StackTheme? getTheme({required String themeId}) => theme;
+}
