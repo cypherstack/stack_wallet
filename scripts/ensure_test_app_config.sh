@@ -66,6 +66,7 @@ final List<CryptoCurrency> _supportedCoins = List.unmodifiable([
   Tezos(CryptoCurrencyNetwork.main),
   Wownero(CryptoCurrencyNetwork.main),
   Xelis(CryptoCurrencyNetwork.main),
+  Zcash(CryptoCurrencyNetwork.main),
   Bitcoin(CryptoCurrencyNetwork.test),
   Bitcoin(CryptoCurrencyNetwork.test4),
   Bitcoincash(CryptoCurrencyNetwork.test),

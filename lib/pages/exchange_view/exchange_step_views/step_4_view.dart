@@ -27,6 +27,7 @@ import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../utilities/logger.dart';
+import '../../../utilities/send_failure_text.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
@@ -388,7 +389,11 @@ class _Step4ViewState extends ConsumerState<Step4View> {
             builder: (context) {
               return StackDialog(
                 title: "Transaction failed",
-                message: e.toString(),
+                message: sendFailureText(
+                  wallet.info.coin,
+                  e,
+                  ref.read(pAmountFormatter(wallet.info.coin)),
+                ),
                 rightButton: TextButton(
                   style: Theme.of(context)
                       .extension<StackColors>()!

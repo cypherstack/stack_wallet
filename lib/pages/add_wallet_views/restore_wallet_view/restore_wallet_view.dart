@@ -31,6 +31,8 @@ import '../../../services/transaction_notification_tracker.dart';
 import '../../../services/wallets.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/address_utils.dart';
+import '../../../utilities/amount/amount.dart';
+import '../../../utilities/amount/amount_formatter.dart';
 import '../../../utilities/assets.dart';
 import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/constants.dart';
@@ -44,8 +46,10 @@ import '../../../wallets/isar/models/wallet_info.dart';
 import '../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../wallets/wallet/impl/xelis_wallet.dart';
+import '../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../wallets/wallet/intermediate/external_wallet.dart';
+import '../../../wallets/wallet/intermediate/zcash_send.dart';
 import '../../../wallets/wallet/supporting/epiccash_wallet_info_extension.dart';
 import '../../../wallets/wallet/supporting/mimblewimblecoin_wallet_info_extension.dart';
 import '../../../wallets/wallet/wallet.dart';
@@ -307,15 +311,24 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
 
                     if (mounted) setState(() => _hideSeedWords = false);
 
+                    final cancelled = restored;
+                    // A Zcash restore saves its scan state as it goes, so
+                    // it stops before its files are deleted.
+                    if (cancelled is ZcashWallet) await cancelled.exit();
+
                     await ref
                         .read(pWallets)
                         .deleteWallet(info, ref.read(secureStoreProvider));
 
                     // Stop the cancelled restore's network work now: its
-                    // recover() fails and the wallet is never added.
-                    final cancelled = restored;
-                    if (cancelled is ElectrumXInterface) {
-                      await cancelled.electrumXClient.closeAdapter();
+                    // recover() fails and the wallet is never added. The
+                    // wallet may have been made while its files were deleted.
+                    final made = restored;
+                    if (made is ElectrumXInterface) {
+                      await made.electrumXClient.closeAdapter();
+                    }
+                    if (made is ZcashWallet && !identical(made, cancelled)) {
+                      await made.exit();
                     }
                   },
                 );
@@ -365,6 +378,10 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
               break;
 
             case XelisWallet():
+              await wallet.init(isRestore: true);
+              break;
+
+            case ZcashWallet():
               await wallet.init(isRestore: true);
               break;
 
@@ -460,6 +477,21 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
             await WakelockPlus.disable();
           }
 
+          // A failed Zcash restore stops before the failure dialog's Ok
+          // deletes its files. The dialog is shown even if stopping fails.
+          final failed = restored;
+          if (failed is ZcashWallet) {
+            try {
+              await failed.exit();
+            } catch (e, s) {
+              Logging.instance.e(
+                "Stopping a failed Zcash restore failed",
+                error: e,
+                stackTrace: s,
+              );
+            }
+          }
+
           // if (e is HiveError &&
           //     e.message == "Box has already been closed.") {
           //   // restore was cancelled
@@ -479,7 +511,20 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
               barrierDismissible: true,
               builder: (context) {
                 return RestoreFailedDialog(
-                  errorMessage: e.toString(),
+                  errorMessage: widget.coin is Zcash
+                      // In words for the user, its amounts as the wallet's
+                      // are shown.
+                      ? zcashErrorText(
+                          e,
+                          (zatoshis) => ref
+                              .read(pAmountFormatter(widget.coin))
+                              .format(
+                                zatoshis.toAmountAsRaw(
+                                  fractionDigits: widget.coin.fractionDigits,
+                                ),
+                              ),
+                        )
+                      : e.toString(),
                   walletId: info.walletId,
                   walletName: info.name,
                 );
@@ -495,6 +540,11 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
           if (unused is ElectrumXInterface &&
               !Wallets.sharedInstance.wallets.contains(unused)) {
             await unused.electrumXClient.closeAdapter();
+          }
+          // Nor its connection to a Zcash node.
+          if (unused is ZcashWallet &&
+              !Wallets.sharedInstance.wallets.contains(unused)) {
+            await unused.exit();
           }
         }
 

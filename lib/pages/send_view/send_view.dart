@@ -48,6 +48,7 @@ import '../../utilities/extensions/extensions.dart';
 import '../../utilities/logger.dart';
 import '../../utilities/prefs.dart';
 import '../../utilities/route_presentation.dart';
+import '../../utilities/text_formatters.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
@@ -56,6 +57,7 @@ import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
 import '../../wallets/wallet/impl/salvium_wallet.dart';
 import '../../wallets/wallet/impl/zcash_wallet.dart';
+import '../../wallets/wallet/intermediate/zcash_send.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -715,7 +717,21 @@ class _SendViewState extends ConsumerState<SendView>
             builder: (context) {
               return StackDialog(
                 title: "Transaction failed",
-                message: e.toString(),
+                message: coin is Zcash
+                    // In words for the user, its amounts as the wallet's
+                    // are shown.
+                    ? zcashErrorText(
+                        e,
+                        (zatoshis) => ref
+                            .read(pAmountFormatter(coin))
+                            .format(
+                              Amount(
+                                rawValue: BigInt.from(zatoshis),
+                                fractionDigits: coin.fractionDigits,
+                              ),
+                            ),
+                      )
+                    : e.toString(),
                 rightButton: TextButton(
                   style: Theme.of(context)
                       .extension<StackColors>()!
@@ -1299,7 +1315,8 @@ class _SendViewState extends ConsumerState<SendView>
                                 ),
                               ),
                             const SizedBox(height: 10),
-                            if (hasOptionalMemo || isValidSparkAddress)
+                            if ((hasOptionalMemo && !hidesMemo) ||
+                                isValidSparkAddress)
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(
                                   Constants.size.circularBorderRadius,
@@ -1307,6 +1324,12 @@ class _SendViewState extends ConsumerState<SendView>
                                 child: TextField(
                                   key: const Key("sendViewMemoFieldKey"),
                                   maxLength: (coin is Firo) ? 31 : null,
+                                  inputFormatters: [
+                                    if (coin is Zcash)
+                                      Utf8ByteLengthLimitingTextInputFormatter(
+                                        zcashMemoMaxBytes,
+                                      ),
+                                  ],
                                   controller: memoController,
                                   readOnly: false,
                                   autocorrect: false,
@@ -1373,8 +1396,10 @@ class _SendViewState extends ConsumerState<SendView>
                                                                 .trim();
 
                                                             memoController
-                                                                .text = content
-                                                                .trim();
+                                                                    .text =
+                                                                memoFitted(
+                                                                  content,
+                                                                );
 
                                                             setState(() {});
                                                           }

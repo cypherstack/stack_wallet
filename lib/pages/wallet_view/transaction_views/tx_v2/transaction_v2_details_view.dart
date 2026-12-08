@@ -42,6 +42,7 @@ import '../../../../wallets/crypto_currency/intermediate/nano_currency.dart';
 import '../../../../wallets/isar/models/spark_coin.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
+import '../../../../wallets/wallet/intermediate/zcash_wallet_state_controller.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/rbf_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/spark_interface.dart';
@@ -669,7 +670,9 @@ class _TransactionV2DetailsViewState
                                           TransactionType.outgoing) &&
                                   !((coin is Firo) &&
                                       _transaction.subType ==
-                                          TransactionSubType.mint))
+                                          TransactionSubType.mint) &&
+                                  // Zcash keeps no addresses in its history.
+                                  coin is! Zcash)
                                 isDesktop
                                     ? const _Divider()
                                     : const SizedBox(height: 12),
@@ -678,7 +681,8 @@ class _TransactionV2DetailsViewState
                                           TransactionType.outgoing) &&
                                   !((coin is Firo) &&
                                       _transaction.subType ==
-                                          TransactionSubType.mint))
+                                          TransactionSubType.mint) &&
+                                  coin is! Zcash)
                                 RoundedWhiteContainer(
                                   padding: isDesktop
                                       ? const EdgeInsets.all(16)
@@ -1077,14 +1081,22 @@ class _TransactionV2DetailsViewState
                               if (coin is! NanoCurrency &&
                                   !(coin is Xelis &&
                                       _transaction.type ==
-                                          TransactionType.incoming))
+                                          TransactionType.incoming) &&
+                                  !(coin is Zcash &&
+                                      ZcashStackStateMapper.isFeeUnknown(
+                                        _transaction,
+                                      )))
                                 isDesktop
                                     ? const _Divider()
                                     : const SizedBox(height: 12),
                               if (coin is! NanoCurrency &&
                                   !(coin is Xelis &&
                                       _transaction.type ==
-                                          TransactionType.incoming))
+                                          TransactionType.incoming) &&
+                                  !(coin is Zcash &&
+                                      ZcashStackStateMapper.isFeeUnknown(
+                                        _transaction,
+                                      )))
                                 RoundedWhiteContainer(
                                   padding: isDesktop
                                       ? const EdgeInsets.all(16)

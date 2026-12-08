@@ -29,6 +29,8 @@ import '../../../../services/event_bus/events/global/wallet_sync_status_changed_
 import '../../../../services/event_bus/global_event_bus.dart';
 import '../../../../services/tor_service.dart';
 import '../../../../themes/stack_colors.dart';
+import '../../../../utilities/amount/amount.dart';
+import '../../../../utilities/amount/amount_formatter.dart';
 import '../../../../utilities/assets.dart';
 import '../../../../utilities/constants.dart';
 import '../../../../utilities/text_styles.dart';
@@ -39,11 +41,14 @@ import '../../../../wallets/crypto_currency/coins/mimblewimblecoin.dart';
 import '../../../../wallets/crypto_currency/coins/monero.dart';
 import '../../../../wallets/crypto_currency/coins/salvium.dart';
 import '../../../../wallets/crypto_currency/coins/wownero.dart';
+import '../../../../wallets/crypto_currency/coins/zcash.dart';
 import '../../../../wallets/crypto_currency/intermediate/cryptonote_currency.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
+import '../../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
+import '../../../../wallets/wallet/intermediate/zcash_send.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/electrumx_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../../../widgets/animated_text.dart';
@@ -155,7 +160,10 @@ class _WalletNetworkSettingsViewState
             Navigator.of(context, rootNavigator: isDesktop).pop();
 
             final String message;
-            if (wallet is CryptonoteWallet || wallet is EpiccashWallet) {
+            if (wallet is CryptonoteWallet ||
+                wallet is EpiccashWallet ||
+                // Its scan is the refresh that the rescan starts.
+                wallet is ZcashWallet) {
               message = "Rescan started";
             } else {
               message = "Rescan completed";
@@ -196,13 +204,27 @@ class _WalletNetworkSettingsViewState
             Navigator.of(context, rootNavigator: isDesktop).pop();
 
             // show error
+            final coin = ref.read(pWalletCoin(widget.walletId));
             await showDialog<dynamic>(
               context: context,
               useSafeArea: false,
               barrierDismissible: true,
               builder: (context) => StackDialog(
                 title: "Rescan failed",
-                message: e.toString(),
+                message: coin is Zcash
+                    // In words for the user, its amounts as the wallet's
+                    // are shown.
+                    ? zcashErrorText(
+                        e,
+                        (zatoshis) => ref
+                            .read(pAmountFormatter(coin))
+                            .format(
+                              zatoshis.toAmountAsRaw(
+                                fractionDigits: coin.fractionDigits,
+                              ),
+                            ),
+                      )
+                    : e.toString(),
                 rightButton: TextButton(
                   style: Theme.of(context)
                       .extension<StackColors>()!
@@ -368,6 +390,11 @@ class _WalletNetworkSettingsViewState
               .highestPercent;
       if (_percent < highestPercent) {
         _percent = highestPercent.clamp(0.0, 1.0);
+      }
+    } else if (coin is Zcash) {
+      final wallet = ref.watch(pWallets).getWallet(widget.walletId);
+      if (wallet is ZcashWallet && _percent < wallet.highestRefreshPercent) {
+        _percent = wallet.highestRefreshPercent.clamp(0.0, 1.0);
       }
     }
 

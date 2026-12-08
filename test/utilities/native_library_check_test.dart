@@ -207,7 +207,9 @@ void main() {
         os: "windows",
         executable: _exe,
         open: (name) {
-          if (name != "salvium_libwallet2_api_c.dll") {
+          // Zcash's loads too, in an app that lists Zcash.
+          if (name != "salvium_libwallet2_api_c.dll" &&
+              name != "zcash_ffi.dll") {
             throw ArgumentError(_notFound);
           }
         },

@@ -11,9 +11,11 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:zcash_flutter/zcash_flutter.dart' as zcash show parseZcashUri;
 
 import '../app_config.dart';
 import '../wallets/crypto_currency/crypto_currency.dart';
+import 'amount/amount.dart';
 import 'logger.dart';
 
 /// Parsed parameters as a map, plus the values of the amount and label
@@ -262,6 +264,20 @@ class AddressUtils {
       return null;
     }
 
+    if (scheme == "zcash") {
+      try {
+        return _parseZcashUri(
+          uri,
+          allowMultipleRecipients: allowMultipleRecipients,
+        );
+      } catch (e, s) {
+        if (kDebugMode) {
+          logging?.i("Invalid payment URI: $uri", error: e, stackTrace: s);
+        }
+        return null;
+      }
+    }
+
     try {
       final parsedUri = _parseUri(uri);
       final Map<String, String> parsedData = parsedUri.params;
@@ -357,6 +373,57 @@ class AddressUtils {
     return request;
   }
 
+  /// A ZIP 321 payment request, with each of its recipients and its memo.
+  ///
+  /// A request that is not valid is refused, as ZIP 321 asks, and so is one
+  /// that holds what the send form cannot take: several recipients where
+  /// the caller takes one, a memo with several recipients, or a memo that
+  /// is not text.
+  static PaymentUriData _parseZcashUri(
+    String uri, {
+    required bool allowMultipleRecipients,
+  }) {
+    final request = zcash.parseZcashUri(uri);
+    if (request == null) {
+      throw const FormatException("Not a valid ZIP 321 payment request");
+    }
+    final payments = request.payments;
+    if (payments.length > 1) {
+      if (!allowMultipleRecipients) {
+        throw const FormatException(
+          "Multiple recipients are not supported here",
+        );
+      }
+      if (payments.any((payment) => payment.memo != null)) {
+        throw const FormatException(
+          "A memo for one of several recipients is not supported",
+        );
+      }
+    }
+    final memo = payments.first.memo;
+    return PaymentUriData(
+      scheme: "zcash",
+      recipients: [
+        for (final payment in payments)
+          PaymentUriRecipient(
+            address: payment.address,
+            amount: payment.amountZatoshis == null
+                ? null
+                : Amount(
+                    rawValue: payment.amountZatoshis!,
+                    fractionDigits: 8,
+                  ).decimal.toString(),
+            label: payment.label,
+          ),
+      ],
+      message: payments.first.message,
+      additionalParams: {
+        // Throws on bytes that are not UTF-8 text.
+        if (memo != null) "memo": utf8.decode(memo),
+      },
+    );
+  }
+
   /// Builds a uri string with the given address and query parameters (if any)
   static String buildUriString(
     String scheme,
@@ -375,7 +442,12 @@ class AddressUtils {
     }
 
     if (filteredParams.isNotEmpty) {
-      uriString += Uri(queryParameters: filteredParams).toString();
+      var query = Uri(queryParameters: filteredParams).toString();
+      // A space is written as a plus in a query, which ZIP 321 reads as a
+      // plus. A plus of the text is written as %2B, so each one left is a
+      // space.
+      if (scheme == "zcash") query = query.replaceAll("+", "%20");
+      uriString += query;
     }
 
     return uriString;

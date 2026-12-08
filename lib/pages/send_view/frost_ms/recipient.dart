@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../notifications/show_flush_bar.dart';
 import '../../../providers/providers.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/address_utils.dart';
@@ -145,6 +148,23 @@ class _RecipientState extends ConsumerState<Recipient> {
           _addressIsEmpty = addressController.text.isEmpty;
         });
         widget.onMultiRecipientUri!(paymentData);
+        return;
+      }
+
+      if (widget.coin is Zcash && !isSingle && paymentData.memo != null) {
+        // A Zcash memo goes with a single recipient, and this form is one of
+        // several. Keep this recipient as it was.
+        addressController.text = ref.read(pRecipient(_id))?.address ?? "";
+        setState(() {
+          _addressIsEmpty = addressController.text.isEmpty;
+        });
+        unawaited(
+          showFloatingFlushBar(
+            type: FlushBarType.warning,
+            message: "A payment request with a memo has to be paid on its own",
+            context: context,
+          ),
+        );
         return;
       }
 

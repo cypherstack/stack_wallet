@@ -18,11 +18,14 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:tuple/tuple.dart';
 
 import '../../../app_config.dart';
+import '../../../exceptions/sw_exception.dart';
 import '../../../pages_desktop_specific/my_stack_view/exit_to_my_stack_button.dart';
 import '../../../providers/global/secure_store_provider.dart';
 import '../../../providers/providers.dart';
 import '../../../services/transaction_notification_tracker.dart';
 import '../../../themes/stack_colors.dart';
+import '../../../utilities/amount/amount.dart';
+import '../../../utilities/amount/amount_formatter.dart';
 import '../../../utilities/assets.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/show_loading.dart';
@@ -30,7 +33,9 @@ import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../wallets/isar/models/wallet_info.dart';
+import '../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
+import '../../../wallets/wallet/intermediate/zcash_send.dart';
 import '../../../wallets/wallet/wallet.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/mnemonic_interface.dart';
 import '../../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -240,6 +245,31 @@ class _NewWalletRecoveryPhraseWarningViewState
 
       if (wallet is CryptonoteWallet) {
         await wallet.init(wordCount: wordCount);
+      } else if (wallet is ZcashWallet) {
+        // A new wallet starts scanning at the chain tip, which it asks its
+        // node for. Without an answer there is no wallet to keep.
+        final wallets = ref.read(pWallets);
+        final secureStore = ref.read(secureStoreProvider);
+        final formatter = ref.read(pAmountFormatter(coin));
+        try {
+          await wallet.init(isRestore: false);
+        } catch (e) {
+          await wallet.exit();
+          await wallets.deleteWallet(info, secureStore);
+          // The node is one cause among others, such as the device's
+          // secure storage, so the error says what went wrong, in words
+          // for the user.
+          final error = zcashErrorText(
+            e,
+            (zatoshis) => formatter.format(
+              zatoshis.toAmountAsRaw(fractionDigits: coin.fractionDigits),
+            ),
+          );
+          throw SWException(
+            "The Zcash wallet could not be created. $error\n\n"
+            "A new Zcash wallet asks its node for the current block.",
+          );
+        }
       } else {
         await wallet.init();
       }
