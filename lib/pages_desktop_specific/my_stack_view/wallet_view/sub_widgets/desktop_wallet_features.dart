@@ -28,6 +28,7 @@ import '../../../../pages/paynym/paynym_home_view.dart';
 import '../../../../pages/salvium_stake/salvium_create_stake_view.dart';
 import '../../../../pages/signing/signing_view.dart';
 import '../../../../pages/spark_names/spark_names_home_view.dart';
+import '../../../../pages/zcash_migration/zcash_migration_view.dart';
 import '../../../../providers/desktop/current_desktop_menu_item.dart';
 import '../../../../providers/global/paynym_api_provider.dart';
 import '../../../../providers/providers.dart';
@@ -46,6 +47,7 @@ import '../../../../wallets/wallet/impl/bitcoin_wallet.dart';
 import '../../../../wallets/wallet/impl/firo_wallet.dart';
 import '../../../../wallets/wallet/impl/namecoin_wallet.dart';
 import '../../../../wallets/wallet/impl/salvium_wallet.dart';
+import '../../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../../wallets/wallet/intermediate/lib_salvium_wallet.dart';
 import '../../../../wallets/wallet/wallet.dart' show Wallet;
@@ -96,6 +98,7 @@ enum WalletFeature {
   salviumStaking("Staking", "Staking"),
   sign("Sign/Verify", "Sign / Verify messages"),
   masternodes("Masternodes", "Manage masternodes"),
+  zcashMigration("Migrate", "Move Sapling and transparent funds to Ironwood"),
 
   // special cases
   clearSparkCache("", ""),
@@ -370,6 +373,11 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
         .pushNamed(DesktopChurningView.routeName, arguments: widget.walletId);
   }
 
+  void _onZcashMigrationPressed() {
+    Navigator.of(context)
+        .pushNamed(ZcashMigrationView.routeName, arguments: widget.walletId);
+  }
+
   void _onNamesPressed() {
     Navigator.of(context)
         .pushNamed(NamecoinNamesHomeView.routeName, arguments: widget.walletId);
@@ -535,6 +543,13 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
 
       if (!isViewOnly && (wallet is CryptonoteWallet))
         (WalletFeature.churn, Assets.svg.churn, _onChurnPressed),
+
+      if (wallet is ZcashWallet)
+        (
+          WalletFeature.zcashMigration,
+          Assets.svg.recycle,
+          _onZcashMigrationPressed,
+        ),
 
       if (wallet is NamecoinWallet)
         (WalletFeature.namecoinName, Assets.svg.robotHead, _onNamesPressed),
