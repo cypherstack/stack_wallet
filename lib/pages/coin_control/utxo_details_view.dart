@@ -64,9 +64,22 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
 
   bool _popWithRefresh = false;
 
+  /// Writes a change to the coin, unless a refresh took it, as one that was
+  /// moved: a change does not list it again.
+  Future<void> _change(UTXO Function(UTXO utxo) change) async {
+    final isar = MainDB.instance.isar;
+    await isar.writeTxn(() async {
+      final listed = await isar.utxos.get(widget.utxoId);
+      if (listed != null && listed.used != true) {
+        await isar.utxos.put(change(listed));
+      }
+    });
+  }
+
   Future<void> _toggleFreeze() async {
     _popWithRefresh = true;
-    await MainDB.instance.putUTXO(utxo!.copyWith(isBlocked: !utxo!.isBlocked));
+    final isBlocked = !utxo!.isBlocked;
+    await _change((utxo) => utxo.copyWith(isBlocked: isBlocked));
   }
 
   bool _isConfirmed(UTXO utxo, int currentChainHeight, Wallet wallet) {
@@ -83,10 +96,7 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
 
   @override
   void initState() {
-    utxo = MainDB.instance.isar.utxos
-        .where()
-        .idEqualTo(widget.utxoId)
-        .findFirstSync()!;
+    utxo = MainDB.instance.getUnusedUTXOSync(widget.utxoId);
 
     streamUTXO = MainDB.instance.watchUTXO(id: widget.utxoId);
 
@@ -109,11 +119,13 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
     final coin = ref.watch(pWalletCoin(widget.walletId));
     final currentHeight = ref.watch(pWalletChainHeight(widget.walletId));
 
-    final confirmed = _isConfirmed(
-      utxo!,
-      currentHeight,
-      ref.watch(pWallets.select((s) => s.getWallet(widget.walletId))),
-    );
+    final confirmed =
+        utxo != null &&
+        _isConfirmed(
+          utxo!,
+          currentHeight,
+          ref.watch(pWallets.select((s) => s.getWallet(widget.walletId))),
+        );
 
     return ConditionalParent(
       condition: !isDesktop,
@@ -158,8 +170,26 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
       child: StreamBuilder<UTXO?>(
         stream: streamUTXO,
         builder: (context, snapshot) {
-          if (snapshot.hasData) {
-            utxo = snapshot.data!;
+          if (snapshot.connectionState == ConnectionState.active) {
+            final row = snapshot.data;
+            utxo = row?.used == true ? null : row;
+          }
+          if (utxo == null) {
+            const gone = Text("This coin is no longer in the wallet.");
+            return isDesktop
+                ? const DesktopDialog(
+                    maxHeight: 200,
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [DesktopDialogCloseButton()],
+                        ),
+                        gone,
+                      ],
+                    ),
+                  )
+                : const Center(child: gone);
           }
           return ConditionalParent(
             condition: isDesktop,
@@ -307,11 +337,8 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                           SimpleEditButton(
                             editValue: utxo!.name,
                             editLabel: "label",
-                            onValueChanged: (newName) {
-                              MainDB.instance.putUTXO(
-                                utxo!.copyWith(name: newName),
-                              );
-                            },
+                            onValueChanged: (newName) =>
+                                _change((utxo) => utxo.copyWith(name: newName)),
                           ),
                         ],
                       ),
@@ -481,11 +508,10 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                                 SimpleEditButton(
                                   editValue: utxo!.blockedReason ?? "",
                                   editLabel: "freeze reason",
-                                  onValueChanged: (newReason) {
-                                    MainDB.instance.putUTXO(
-                                      utxo!.copyWith(blockedReason: newReason),
-                                    );
-                                  },
+                                  onValueChanged: (newReason) => _change(
+                                    (utxo) =>
+                                        utxo.copyWith(blockedReason: newReason),
+                                  ),
                                 ),
                               ],
                             ),

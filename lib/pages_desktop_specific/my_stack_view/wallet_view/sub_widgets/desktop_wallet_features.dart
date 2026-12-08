@@ -41,6 +41,7 @@ import '../../../../utilities/logger.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../wallets/crypto_currency/coins/banano.dart';
 import '../../../../wallets/crypto_currency/coins/firo.dart';
+import '../../../../wallets/crypto_currency/coins/zcash.dart';
 import '../../../../wallets/wallet/impl/bitcoin_wallet.dart';
 import '../../../../wallets/wallet/impl/firo_wallet.dart';
 import '../../../../wallets/wallet/impl/namecoin_wallet.dart';
@@ -550,8 +551,10 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
           ref.watch(
             prefsChangeNotifierProvider.select((value) => value.enableExchange),
           ),
-      (wallet is CoinControlInterface &&
-          wallet is! SalviumWallet &&
+      // A Zcash wallet has coin control for its transparent coins, which it
+      // moves to Ironwood. Its sends spend none of them.
+      (((wallet is CoinControlInterface && wallet is! SalviumWallet) ||
+              wallet.cryptoCurrency is Zcash) &&
           ref.watch(
             prefsChangeNotifierProvider.select(
               (value) => value.enableCoinControl,

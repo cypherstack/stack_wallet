@@ -326,7 +326,13 @@ class MainDB {
           await isar.utxos.putAll(utxos);
         });
 
-  Future<bool> updateUTXOs(String walletId, List<UTXO> utxos) async {
+  /// A coin that [hideIfUnblocked] hides keeps its row, marked as used, so
+  /// that it has its name again when it is listed again.
+  Future<bool> updateUTXOs(
+    String walletId,
+    List<UTXO> utxos, {
+    bool Function(UTXO)? hideIfUnblocked,
+  }) async {
     bool newUTXO = false;
 
     await isar.writeTxn(() async {
@@ -337,6 +343,15 @@ class MainDB {
             .where()
             .txidWalletIdVoutEqualTo(utxo.txid, utxo.walletId, utxo.vout)
             .findFirst();
+
+        // Test the stored freeze inside this transaction so a refresh
+        // cannot erase a concurrent freeze on a reserved coin.
+        if (storedUtxo?.isBlocked != true &&
+            hideIfUnblocked?.call(utxo) == true) {
+          set.remove(utxo);
+          if (storedUtxo != null) set.add(storedUtxo.copyWith(used: true));
+          continue;
+        }
 
         if (storedUtxo != null) {
           // update
@@ -364,6 +379,7 @@ class MainDB {
               name: applyAutoBlock && storedUtxo.name.isEmpty
                   ? utxo.name
                   : null,
+              used: hideIfUnblocked == null ? null : false,
             ),
           );
         } else {
@@ -378,6 +394,13 @@ class MainDB {
     });
 
     return newUTXO;
+  }
+
+  /// The coin in row [id], or null for one that left the wallet or is on its
+  /// way out: its row is gone, or marks it as used.
+  UTXO? getUnusedUTXOSync(Id id) {
+    final utxo = isar.utxos.getSync(id);
+    return utxo?.used == true ? null : utxo;
   }
 
   Stream<UTXO?> watchUTXO({required Id id, bool fireImmediately = false}) {

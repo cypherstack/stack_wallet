@@ -315,7 +315,9 @@ class _DesktopCoinControlUseDialogState
                               final utxo = MainDB.instance.isar.utxos
                                   .where()
                                   .idEqualTo(_list![index])
-                                  .findFirstSync()!;
+                                  .findFirstSync();
+                              // A refresh can take a coin that was moved.
+                              if (utxo == null) return const SizedBox.shrink();
                               final data = UtxoRowData(utxo.id, false);
                               data.selected = _selectedUTXOsData.contains(data);
 
@@ -412,7 +414,10 @@ class _DesktopCoinControlUseDialogState
                                   final utxo = MainDB.instance.isar.utxos
                                       .where()
                                       .idEqualTo(id)
-                                      .findFirstSync()!;
+                                      .findFirstSync();
+                                  // A refresh can take a coin that was moved.
+                                  if (utxo == null)
+                                    return const SizedBox.shrink();
                                   final data = UtxoRowData(utxo.id, false);
                                   data.selected = _selectedUTXOsData.contains(
                                     data,
