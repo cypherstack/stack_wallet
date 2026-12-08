@@ -288,6 +288,18 @@ final class ZcashPreparationCancellation {
   }
 }
 
+/// A payment of a set amount, as a trade or an order asks, that the wallet
+/// would make as a send of everything: the amount is the whole spendable
+/// balance, and the fee of the send would come out of it.
+class ZcashAmountShortException implements Exception {
+  const ZcashAmountShortException();
+
+  @override
+  String toString() =>
+      'The amount is the whole spendable balance of this wallet, which '
+      'leaves nothing for the fee. Add funds to the wallet first.';
+}
+
 /// A send that one transaction cannot make, of everything or of an amount
 /// the wallet holds: the funds are in more notes than a transaction spends.
 class ZcashTooManyNotesException implements Exception {

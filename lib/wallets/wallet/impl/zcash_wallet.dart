@@ -906,6 +906,15 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
     return null;
   }
 
+  /// Refuses [prepared], the payment of [amount] that a trade or an order
+  /// asks, when it pays less: a payment of the whole spendable balance is a
+  /// send of everything, whose fee comes out of the amount.
+  Future<void> checkPaysExactly(TxData prepared, Amount amount) async {
+    if (prepared.amount == amount) return;
+    await cancelSend(txData: prepared);
+    throw const ZcashAmountShortException();
+  }
+
   @override
   Future<void> cancelSend({required TxData txData}) =>
       _sendMutex.protect(() async {

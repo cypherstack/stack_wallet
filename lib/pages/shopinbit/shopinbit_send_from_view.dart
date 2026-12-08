@@ -27,6 +27,7 @@ import '../../wallets/isar/providers/eth/token_balance_provider.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/ethereum_wallet.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../wallets/wallet/intermediate/external_wallet.dart';
 import '../../wallets/wallet/wallet.dart';
 import '../../widgets/background.dart';
@@ -305,8 +306,14 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
               child: BuildingTransactionDialog(
                 coin: coin,
                 isSpark: false,
+                progress: parentWallet is ZcashWallet
+                    ? parentWallet.preparationProgress
+                    : null,
                 onCancel: () {
                   wasCancelled = true;
+                  if (parentWallet is ZcashWallet) {
+                    parentWallet.cancelPreparation();
+                  }
 
                   Navigator.of(context).pop();
                 },
@@ -319,6 +326,12 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
       if (parentWallet is ExternalWallet) {
         await parentWallet.init();
         await parentWallet.open();
+      }
+      // Leaving a Zcash wallet closes it unless it is kept syncing, and a
+      // payment from it opens it again. One cancelled meanwhile stops here.
+      if (parentWallet is ZcashWallet && parentWallet.isClosed) {
+        await parentWallet.init();
+        if (wasCancelled) return;
       }
 
       final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
@@ -359,6 +372,10 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
       final results = await Future.wait([txDataFuture, time]);
 
       txData = results.first as TxData;
+      // A payment of the whole balance would pay the amount less its fee.
+      if (wallet is ZcashWallet) {
+        await wallet.checkPaysExactly(txData, sendAmount);
+      }
 
       if (!wasCancelled) {
         if (mounted) {

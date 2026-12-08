@@ -1719,6 +1719,49 @@ void main() {
     await wallet.exit();
   });
 
+  test('a payment of a set amount that would pay less is refused, and what '
+      'it prepared is released', () async {
+    final client = SendClient();
+    final service = RecordingSendService();
+    final wallet = await _wallet(client, service, 'pays-exactly');
+    final address = (await wallet.getCurrentReceivingAddress())!.value;
+    Amount zatoshis(int value) =>
+        Amount(rawValue: BigInt.from(value), fractionDigits: 8);
+    TxData payment(int value) => TxData(
+      recipients: [
+        TxRecipient(
+          address: address,
+          amount: zatoshis(value),
+          isChange: false,
+          addressType: AddressType.zcashUnified,
+        ),
+      ],
+    );
+
+    // The fixture's send pays 40000 zatoshis, whatever was asked.
+    final exact = await wallet.prepareSend(txData: payment(40000));
+    await wallet.checkPaysExactly(exact, zatoshis(40000));
+
+    final short = await wallet.prepareSend(txData: payment(50000));
+    await expectLater(
+      wallet.checkPaysExactly(short, zatoshis(50000)),
+      throwsA(
+        isA<ZcashAmountShortException>().having(
+          (error) => '$error',
+          'what the user is told',
+          contains('leaves nothing for the fee'),
+        ),
+      ),
+    );
+    // It can no longer be sent.
+    await expectLater(
+      wallet.confirmSend(txData: short),
+      throwsA(isA<ZcashSendNotSentException>()),
+    );
+    expect(client.submitted, isEmpty);
+    await wallet.exit();
+  });
+
   test('routed payment broadcast preserves restart, rejection, and '
       'indeterminate reservation semantics', () async {
     final acknowledged = await _prepareTransparentIronwoodPayment();

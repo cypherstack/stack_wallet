@@ -22,6 +22,7 @@ import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../wallets/wallet/intermediate/external_wallet.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
@@ -242,8 +243,12 @@ class _CakePaySendFromCardState extends ConsumerState<_CakePaySendFromCard> {
               child: BuildingTransactionDialog(
                 coin: coin,
                 isSpark: false,
+                progress: wallet is ZcashWallet
+                    ? wallet.preparationProgress
+                    : null,
                 onCancel: () {
                   wasCancelled = true;
+                  if (wallet is ZcashWallet) wallet.cancelPreparation();
                   Navigator.of(context).pop();
                 },
               ),
@@ -255,6 +260,12 @@ class _CakePaySendFromCardState extends ConsumerState<_CakePaySendFromCard> {
       if (wallet is ExternalWallet) {
         await wallet.init();
         await wallet.open();
+      }
+      // Leaving a Zcash wallet closes it unless it is kept syncing, and a
+      // payment from it opens it again. One cancelled meanwhile stops here.
+      if (wallet is ZcashWallet && wallet.isClosed) {
+        await wallet.init();
+        if (wasCancelled) return;
       }
 
       final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
@@ -282,6 +293,10 @@ class _CakePaySendFromCardState extends ConsumerState<_CakePaySendFromCard> {
       final txData = (results.first as TxData).copyWith(
         note: "CakePay payment",
       );
+      // A payment of the whole balance would pay the amount less its fee.
+      if (wallet is ZcashWallet) {
+        await wallet.checkPaysExactly(txData, sendAmount);
+      }
 
       if (!wasCancelled) {
         if (mounted) {
