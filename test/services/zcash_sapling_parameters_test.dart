@@ -48,20 +48,55 @@ class _IosPaths extends PathProviderPlatform {
 }
 
 class _Source implements zcash.SaplingParameterSource {
-  _Source({this.spend, this.gate});
+  _Source({this.spend, this.gate, this.gatedFile});
 
   /// What is served for the spend file, when not the right bytes.
   final List<int>? spend;
+
+  /// What a file waits for before it is served: every file, or only the
+  /// one named [gatedFile] when it is set.
   final Future<void>? gate;
+  final String? gatedFile;
   final opened = <String>[];
 
   @override
   Stream<List<int>> open(zcash.SaplingParameterArtifact artifact) async* {
     opened.add(artifact.fileName);
-    await gate;
+    if (gatedFile == null || gatedFile == artifact.fileName) await gate;
     yield artifact.fileName == _manifest.spend.fileName
         ? spend ?? _spend
         : _output;
+  }
+}
+
+/// Serves [bytes] for every file.
+class _Server implements zcash.SaplingParameterSource {
+  _Server(this.bytes);
+
+  final Stream<List<int>> bytes;
+
+  @override
+  Stream<List<int>> open(zcash.SaplingParameterArtifact artifact) => bytes;
+}
+
+/// Serves both files, and calls [onSpendServed] once the whole spend file
+/// was taken.
+class _WithdrawAfterSpend implements zcash.SaplingParameterSource {
+  _WithdrawAfterSpend(this.onSpendServed);
+
+  final void Function() onSpendServed;
+  final opened = <String>[];
+
+  @override
+  Stream<List<int>> open(zcash.SaplingParameterArtifact artifact) async* {
+    opened.add(artifact.fileName);
+    if (artifact.fileName == _manifest.spend.fileName) {
+      yield _spend;
+      await Future<void>.delayed(Duration.zero);
+      onSpendServed();
+    } else {
+      yield _output;
+    }
   }
 }
 
@@ -260,6 +295,182 @@ void main() {
     expect(seen.last, isNull);
   });
 
+  test('says whether the parameters are on the device, without a '
+      'download', () async {
+    final source = _Source();
+    expect(await service(source).isInstalled(), isFalse);
+    expect(source.opened, isEmpty);
+
+    await service(source).resolve();
+    expect(await service(_Source()).isInstalled(), isTrue);
+  });
+
+  test('files that are deleted after they were verified are downloaded '
+      'again', () async {
+    final source = _Source();
+    final parameters = service(source);
+    final installed = await parameters.resolve();
+    expect(await parameters.isInstalled(), isTrue);
+
+    File(installed.outputParamsPath).deleteSync();
+    expect(await parameters.isInstalled(), isFalse);
+    await parameters.resolve();
+    expect(source.opened, hasLength(4));
+    expect(await parameters.isInstalled(), isTrue);
+
+    // A send that needs them finds out too, with no look before it.
+    File(installed.spendParamsPath).deleteSync();
+    final again = await parameters.resolve();
+    expect(source.opened, hasLength(6));
+    expect(File(again.spendParamsPath).readAsBytesSync(), _spend);
+  });
+
+  test('downloads against the settings once the user agrees', () async {
+    final source = _Source();
+    final parameters = service(
+      source,
+      refusal: () async => 'External calls are turned off.',
+    );
+
+    await expectLater(
+      parameters.resolve(),
+      throwsA(isA<ZcashSaplingParameterDownloadRefused>()),
+    );
+    expect(source.opened, isEmpty);
+
+    await parameters.resolve(overrideSettings: true);
+    expect(source.opened, hasLength(2));
+    expect(await parameters.isInstalled(), isTrue);
+  });
+
+  test('a look at the disk creates nothing, and does not wait for a '
+      'download', () async {
+    final gate = Completer<void>();
+    final parameters = service(_Source(gate: gate.future));
+    expect(await parameters.isInstalled(), isFalse);
+    expect(root.listSync(), isEmpty);
+
+    final download = parameters.resolve();
+    expect(parameters.downloading, isTrue);
+    // At once, while the download waits.
+    expect(await parameters.isInstalled(), isFalse);
+    gate.complete();
+    await download;
+    expect(parameters.downloading, isFalse);
+    expect(await parameters.isInstalled(), isTrue);
+  });
+
+  test('a download that starts during a look at the disk waits for the '
+      'look, and does not share it', () async {
+    final source = _Source();
+    final parameters = service(source);
+
+    final look = parameters.isInstalled();
+    final download = parameters.resolve();
+    expect(await look, isFalse);
+    await download;
+    expect(source.opened, hasLength(2));
+  });
+
+  test(
+    'a download the user agreed to against the settings stops when the '
+    'user stops waiting for it, and one the settings allow goes on',
+    () async {
+      for (final allowedNow in [false, true]) {
+        final gate = Completer<void>();
+        String? refused = 'External calls are turned off.';
+        final source = _Source(
+          gate: gate.future,
+          gatedFile: _manifest.output.fileName,
+        );
+        final parameters = service(source, refusal: () async => refused);
+
+        final download = parameters.resolve(overrideSettings: true);
+        // The output file waits.
+        while (source.opened.length < 2) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        parameters.withdrawAgreement();
+        if (allowedNow) refused = null;
+        gate.complete();
+        if (allowedNow) {
+          await download;
+          expect(await parameters.isInstalled(), isTrue);
+        } else {
+          await expectLater(
+            download,
+            throwsA(isA<ZcashSaplingParameterDownloadRefused>()),
+          );
+          expect(await parameters.isInstalled(), isFalse);
+        }
+      }
+    },
+  );
+
+  test('a download the user stops waiting for between the files opens no '
+      'other file against the settings', () async {
+    late ZcashSaplingParameters parameters;
+    final source = _WithdrawAfterSpend(() => parameters.withdrawAgreement());
+    parameters = service(
+      source,
+      refusal: () async => 'External calls are turned off.',
+    );
+
+    await expectLater(
+      parameters.resolve(overrideSettings: true),
+      throwsA(isA<ZcashSaplingParameterDownloadRefused>()),
+    );
+    expect(source.opened, ['sapling-spend.params']);
+  });
+
+  test('a caller that arrives during a download does not reset how far it '
+      'is', () async {
+    final gate = Completer<void>();
+    final parameters = service(
+      _Source(gate: gate.future, gatedFile: _manifest.output.fileName),
+    );
+
+    // The spend file comes, and the output file waits.
+    final first = parameters.resolve();
+    while (parameters.progress.value != _spend.length) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    final second = parameters.resolve();
+    expect(parameters.progress.value, _spend.length);
+    await pumpEventQueue();
+    expect(parameters.progress.value, _spend.length);
+    gate.complete();
+    await Future.wait([first, second]);
+  });
+
+  test('a caller that agreed to the download gets one, when the download '
+      'it arrived during was refused before it agreed', () async {
+    final refusal = Completer<String?>();
+    final asked = Completer<void>();
+    final source = _Source();
+    final parameters = service(
+      source,
+      refusal: () {
+        if (!asked.isCompleted) asked.complete();
+        return refusal.future;
+      },
+    );
+
+    final first = parameters.resolve();
+    // The first caller waits for the answer to whether a download is
+    // refused when the second one arrives.
+    await asked.future;
+    final second = parameters.resolve(overrideSettings: true);
+    refusal.complete('External calls are turned off.');
+
+    await expectLater(
+      first,
+      throwsA(isA<ZcashSaplingParameterDownloadRefused>()),
+    );
+    await second;
+    expect(source.opened, hasLength(2));
+  });
+
   test('a failure after a refusal is not told as that refusal', () async {
     String? refusal = 'External calls are turned off.';
     var rootFails = false;
@@ -286,6 +497,29 @@ void main() {
       error = e;
     }
     expect(error, isA<FileSystemException>());
+  });
+
+  test('a download that stalls is let go', () async {
+    // It sends the first bytes, and then nothing.
+    final server = StreamController<List<int>>()..add(_spend.sublist(1));
+    await expectLater(
+      runZoned(
+        service(_Server(server.stream)).resolve,
+        // The cache waits half a minute for the next bytes: here, a hundredth.
+        zoneSpecification: ZoneSpecification(
+          createTimer: (_, parent, zone, duration, run) =>
+              parent.createTimer(zone, duration ~/ 100, run),
+        ),
+      ),
+      throwsA(
+        isA<zcash.SaplingParameterException>().having(
+          (error) => error.failure,
+          'failure',
+          zcash.SaplingParameterFailure.requestTimedOut,
+        ),
+      ),
+    );
+    expect(server.hasListener, isFalse);
   });
 
   test(

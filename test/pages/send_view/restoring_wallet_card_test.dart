@@ -5,6 +5,7 @@ import 'package:stackwallet/models/wallet_restore_state.dart';
 import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/sub_widgets/restoring_item_card.dart';
 import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/sub_widgets/restoring_wallet_card.dart';
 import 'package:stackwallet/providers/stack_restore/stack_restoring_ui_state_provider.dart';
+import 'package:stackwallet/services/zcash_sapling_parameters.dart';
 import 'package:stackwallet/utilities/enums/stack_restoring_status.dart';
 
 import 'support/fake_wallets.dart';
@@ -16,6 +17,9 @@ void main() {
   testWithoutAnimation(
     'Retry of a Zcash wallet opens it as the restore of the backup does',
     (tester) async {
+      final parameters = ZcashSaplingParameters.instance;
+      ZcashSaplingParameters.instance = _InstalledParameters();
+      addTearDown(() => ZcashSaplingParameters.instance = parameters);
       final wallet = _WithoutRestoreHeight();
       final state = WalletRestoreState(
         walletId: wallet.walletId,
@@ -59,4 +63,9 @@ class _WithoutRestoreHeight extends FakeZcashWallet {
     restores.add(isRestore);
     throw StateError('no restore height');
   }
+}
+
+class _InstalledParameters extends Fake implements ZcashSaplingParameters {
+  @override
+  Future<bool> isInstalled() async => true;
 }
