@@ -105,6 +105,9 @@ final class ZcashEncryptedPendingSendStore {
   /// Optional in the payload: absent while no migration of Orchard funds is
   /// under way.
   static const _orchardField = 'orchard_migration';
+
+  /// Optional in the payload: absent until a memo is read from the chain.
+  static const _memosField = 'memos';
   static final _cipher = AesGcm.with256bits();
 
   final String path;
@@ -135,6 +138,7 @@ final class ZcashEncryptedPendingSendStore {
           pending: state.toJson(),
           moves: payload?[_movesField],
           orchard: payload?[_orchardField],
+          memos: payload?[_memosField],
         );
       });
 
@@ -154,8 +158,40 @@ final class ZcashEncryptedPendingSendStore {
       pending: _pendingOf(payload).toJson(),
       moves: {for (final move in moves.entries) move.key: move.value.toJson()},
       orchard: payload?[_orchardField],
+      memos: payload?[_memosField],
     );
   });
+
+  /// The memos read from the chain so far, by lower-case txid. An empty one
+  /// stands for a transaction that was read and has none.
+  Future<Map<String, String>> loadMemos() =>
+      withZcashFileLock(path, () async => _memosOf(await _loadPayload()));
+
+  /// Keeps [memo] as what the chain holds for the transaction [txid].
+  Future<void> saveMemo(String txid, String memo) =>
+      withZcashFileLock(path, () async {
+        final payload = await _loadPayload();
+        await _save(
+          pending: _pendingOf(payload).toJson(),
+          moves: payload?[_movesField],
+          orchard: payload?[_orchardField],
+          memos: {..._memosOf(payload), txid.toLowerCase(): memo},
+        );
+      });
+
+  static Map<String, String> _memosOf(Map<String, Object?>? payload) {
+    final stored = payload?[_memosField];
+    if (stored == null) return {};
+    try {
+      return (stored as Map).cast<String, String>().map(
+        (txid, memo) => MapEntry(txid, memo),
+      );
+    } on Object {
+      throw const ZcashStatePersistenceException(
+        'pending-send state holds malformed memos',
+      );
+    }
+  }
 
   /// The migration of Orchard funds under way, or null when there is none.
   Future<ZcashMigrationRecord?> loadOrchardMigration() =>
@@ -170,6 +206,7 @@ final class ZcashEncryptedPendingSendStore {
           pending: _pendingOf(payload).toJson(),
           moves: payload?[_movesField],
           orchard: migration?.toJson(),
+          memos: payload?[_memosField],
         );
       });
 
@@ -187,6 +224,7 @@ final class ZcashEncryptedPendingSendStore {
       pending: _pendingOf(payload).toJson(),
       moves: {for (final move in moves.entries) move.key: move.value.toJson()},
       orchard: migration?.toJson(),
+      memos: payload?[_memosField],
     );
   });
 
@@ -295,6 +333,7 @@ final class ZcashEncryptedPendingSendStore {
     required Map<String, Object?> pending,
     required Object? moves,
     required Object? orchard,
+    required Object? memos,
   }) async {
     await _refuseSymlink(path);
     await _refuseSymlink('$path.tmp');
@@ -313,6 +352,7 @@ final class ZcashEncryptedPendingSendStore {
         'pending': pending,
         _movesField: ?moves,
         _orchardField: ?orchard,
+        _memosField: ?memos,
       }),
     );
     final box = await _cipher.encrypt(
