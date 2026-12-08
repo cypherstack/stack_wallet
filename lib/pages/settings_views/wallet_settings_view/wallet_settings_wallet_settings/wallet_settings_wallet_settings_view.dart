@@ -392,11 +392,10 @@ class _WalletSettingsWalletSettingsViewState
                                   child: DraggableSwitchButton(
                                     isOn:
                                         ref.watch(
-                                              pWalletInfo(
-                                                widget.walletId,
-                                              ).select(
-                                                (value) => value.otherData,
-                                              ),
+                                              pWalletInfo(widget.walletId)
+                                                  .select(
+                                                    (value) => value.otherData,
+                                                  ),
                                             )[WalletInfoKeys.reuseAddress]
                                             as bool? ??
                                         false,
@@ -441,11 +440,10 @@ class _WalletSettingsWalletSettingsViewState
                                   child: DraggableSwitchButton(
                                     isOn:
                                         ref.watch(
-                                              pWalletInfo(
-                                                widget.walletId,
-                                              ).select(
-                                                (value) => value.otherData,
-                                              ),
+                                              pWalletInfo(widget.walletId)
+                                                  .select(
+                                                    (value) => value.otherData,
+                                                  ),
                                             )[WalletInfoKeys.mwebEnabled]
                                             as bool? ??
                                         false,
@@ -490,11 +488,10 @@ class _WalletSettingsWalletSettingsViewState
                                   child: DraggableSwitch(
                                     value:
                                         ref.watch(
-                                              pWalletInfo(
-                                                widget.walletId,
-                                              ).select(
-                                                (value) => value.otherData,
-                                              ),
+                                              pWalletInfo(widget.walletId)
+                                                  .select(
+                                                    (value) => value.otherData,
+                                                  ),
                                             )[WalletInfoKeys
                                                 .duressMarkedVisibleWalletKey]
                                             as bool? ??
@@ -540,11 +537,10 @@ class _WalletSettingsWalletSettingsViewState
                                   child: DraggableSwitch(
                                     value:
                                         ref.watch(
-                                              pWalletInfo(
-                                                widget.walletId,
-                                              ).select(
-                                                (value) => value.otherData,
-                                              ),
+                                              pWalletInfo(widget.walletId)
+                                                  .select(
+                                                    (value) => value.otherData,
+                                                  ),
                                             )[WalletInfoKeys
                                                 .enableLegacyAddresses]
                                             as bool? ??
@@ -655,9 +651,9 @@ class _WalletSettingsWalletSettingsViewState
                               child: Text(
                                 "Cancel",
                                 style: STextStyles.button(context).copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.accentColorDark,
+                                  color: Theme.of(context)
+                                      .extension<StackColors>()!
+                                      .accentColorDark,
                                 ),
                               ),
                             ),
