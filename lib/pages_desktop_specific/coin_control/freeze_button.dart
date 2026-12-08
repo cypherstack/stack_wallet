@@ -53,11 +53,10 @@ class _FreezeButtonState extends State<FreezeButton> {
     switch (_freezeLabelCache) {
       case "Freeze":
         for (final e in widget.selectedUTXOs) {
-          final utxo =
-              MainDB.instance.isar.utxos
-                  .where()
-                  .idEqualTo(e.utxoId)
-                  .findFirstSync()!;
+          final utxo = MainDB.instance.isar.utxos
+              .where()
+              .idEqualTo(e.utxoId)
+              .findFirstSync()!;
           if (!utxo.isBlocked) {
             utxosToUpdate.add(utxo.copyWith(isBlocked: true));
           }
@@ -66,11 +65,10 @@ class _FreezeButtonState extends State<FreezeButton> {
 
       case "Unfreeze":
         for (final e in widget.selectedUTXOs) {
-          final utxo =
-              MainDB.instance.isar.utxos
-                  .where()
-                  .idEqualTo(e.utxoId)
-                  .findFirstSync()!;
+          final utxo = MainDB.instance.isar.utxos
+              .where()
+              .idEqualTo(e.utxoId)
+              .findFirstSync()!;
           if (utxo.isBlocked) {
             utxosToUpdate.add(utxo.copyWith(isBlocked: false));
           }
