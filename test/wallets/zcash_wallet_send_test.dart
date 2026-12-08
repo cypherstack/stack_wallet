@@ -1240,6 +1240,36 @@ void main() {
     await wallet.exit();
   });
 
+  test(
+    'a payment to several recipients refuses the memo of a URI among them',
+    () async {
+      final service = RecordingSendService();
+      final wallet = await _wallet(SendClient(), service, 'review-batch-memo');
+      addTearDown(wallet.exit);
+      final address = (await wallet.getCurrentReceivingAddress())!.value;
+      final request = TxData(
+        recipients: [
+          for (final target in [address, 'zcash:$address?memo=aGk'])
+            TxRecipient(
+              address: target,
+              amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+              isChange: false,
+              addressType: AddressType.zcashUnified,
+            ),
+        ],
+      );
+      try {
+        final preview = await wallet.prepareSend(txData: request);
+        expect(service.request!.payments.last.memo, [0x68, 0x69]);
+        expect(preview.memo, isNull);
+        await wallet.cancelSend(txData: preview);
+        fail('A batch was prepared with a memo missing from the preview');
+      } on ArgumentError {
+        expect(service.request, isNull);
+      }
+    },
+  );
+
   test('ordered repeated recipients are kept and a changed one is '
       'refused', () async {
     final client = SendClient();
@@ -1931,6 +1961,52 @@ void main() {
     }
   });
 
+  for (final uri in [true, false]) {
+    test(
+      'a fixed payment of the whole balance stays exact with uri=$uri',
+      () async {
+        final service = RecordingSendService();
+        final wallet = await _wallet(SendClient(), service, 'fixed-$uri');
+        final address = (await wallet.getCurrentReceivingAddress())!.value;
+        Amount zatoshis(int value) =>
+            Amount(rawValue: BigInt.from(value), fractionDigits: 8);
+        await wallet.info.updateBalance(
+          newBalance: Balance(
+            total: zatoshis(90000),
+            spendable: zatoshis(70000),
+            blockedTotal: zatoshis(0),
+            pendingSpendable: zatoshis(20000),
+          ),
+          isar: MainDB.instance.isar,
+        );
+        addTearDown(wallet.exit);
+        final payment = TxData(
+          recipients: [
+            TxRecipient(
+              address: uri ? 'zcash:$address?amount=0.0007' : address,
+              amount: zatoshis(70000),
+              isChange: false,
+              addressType: AddressType.zcashUnified,
+            ),
+          ],
+        );
+        // This service returns only 40000. Do not show it for confirmation.
+        await expectLater(
+          wallet.prepareSend(txData: payment),
+          throwsA(isA<ZcashAmountShortException>()),
+        );
+        expect(service.request!.sendAll, isFalse);
+        if (uri) {
+          await expectLater(
+            wallet.prepareSend(txData: payment.copyWith(zcashSendAll: true)),
+            throwsA(isA<ZcashAmountShortException>()),
+          );
+          expect(service.request!.sendAll, isFalse);
+        }
+      },
+    );
+  }
+
   test('only an explicit Send all can deduct the fee', () async {
     final service = RecordingSendService();
     final wallet = await _wallet(SendClient(), service, 'send-all');
@@ -1961,6 +2037,49 @@ void main() {
     final all = await wallet.prepareSend(txData: payment.copyWith());
     expect(service.request!.sendAll, isTrue);
     expect(all.recipients!.single.amount, zatoshis(40000));
+  });
+
+  test('a payment of a set amount that would pay less is refused, and what '
+      'it prepared is released', () async {
+    final client = SendClient();
+    final service = RecordingSendService();
+    final wallet = await _wallet(client, service, 'pays-exactly');
+    final address = (await wallet.getCurrentReceivingAddress())!.value;
+    Amount zatoshis(int value) =>
+        Amount(rawValue: BigInt.from(value), fractionDigits: 8);
+    TxData payment(int value) => TxData(
+      recipients: [
+        TxRecipient(
+          address: address,
+          amount: zatoshis(value),
+          isChange: false,
+          addressType: AddressType.zcashUnified,
+        ),
+      ],
+    );
+
+    // The fixture's send pays 40000 zatoshis, whatever was asked.
+    final exact = await wallet.prepareSend(txData: payment(40000));
+    await wallet.checkPaysExactly(exact, zatoshis(40000));
+
+    final short = exact;
+    await expectLater(
+      wallet.checkPaysExactly(short, zatoshis(50000)),
+      throwsA(
+        isA<ZcashAmountShortException>().having(
+          (error) => '$error',
+          'what the user is told',
+          contains('does not match the requested amount'),
+        ),
+      ),
+    );
+    // It can no longer be sent.
+    await expectLater(
+      wallet.confirmSend(txData: short),
+      throwsA(isA<ZcashSendNotSentException>()),
+    );
+    expect(client.submitted, isEmpty);
+    await wallet.exit();
   });
 
   test('routed payment broadcast records what became of it', () async {

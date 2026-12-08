@@ -249,6 +249,16 @@ final class ZcashPreparationCancellation {
   }
 }
 
+/// A prepared payment differs from what the user asked to pay.
+class ZcashAmountShortException implements Exception {
+  const ZcashAmountShortException();
+
+  @override
+  String toString() =>
+      'The prepared payment does not match the requested amount. '
+      'Nothing was sent.';
+}
+
 /// The payment fits, but the fee would leave the recipient short.
 class ZcashFeeShortException extends zcash.IronwoodSelectionException {
   ZcashFeeShortException(this.shortfallZatoshis)
