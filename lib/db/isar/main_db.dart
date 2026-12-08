@@ -326,7 +326,11 @@ class MainDB {
           await isar.utxos.putAll(utxos);
         });
 
-  Future<bool> updateUTXOs(String walletId, List<UTXO> utxos) async {
+  Future<bool> updateUTXOs(
+    String walletId,
+    List<UTXO> utxos, {
+    bool Function(UTXO)? hideIfUnblocked,
+  }) async {
     bool newUTXO = false;
 
     await isar.writeTxn(() async {
@@ -337,6 +341,14 @@ class MainDB {
             .where()
             .txidWalletIdVoutEqualTo(utxo.txid, utxo.walletId, utxo.vout)
             .findFirst();
+
+        // Test the stored freeze inside this transaction so a refresh
+        // cannot erase a concurrent freeze on a reserved coin.
+        if (storedUtxo?.isBlocked != true &&
+            hideIfUnblocked?.call(utxo) == true) {
+          set.remove(utxo);
+          continue;
+        }
 
         if (storedUtxo != null) {
           // update

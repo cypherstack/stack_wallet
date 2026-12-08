@@ -35,11 +35,12 @@ class _FreezeButtonState extends State<FreezeButton> {
 
     bool hasUnblocked = false;
     for (final data in dataSet) {
-      if (!MainDB.instance.isar.utxos
+      // One that a refresh took, as it was moved, counts for nothing.
+      final utxo = MainDB.instance.isar.utxos
           .where()
           .idEqualTo(data.utxoId)
-          .findFirstSync()!
-          .isBlocked) {
+          .findFirstSync();
+      if (utxo != null && !utxo.isBlocked) {
         hasUnblocked = true;
         break;
       }
@@ -56,8 +57,8 @@ class _FreezeButtonState extends State<FreezeButton> {
           final utxo = MainDB.instance.isar.utxos
               .where()
               .idEqualTo(e.utxoId)
-              .findFirstSync()!;
-          if (!utxo.isBlocked) {
+              .findFirstSync();
+          if (utxo != null && !utxo.isBlocked) {
             utxosToUpdate.add(utxo.copyWith(isBlocked: true));
           }
         }
@@ -68,8 +69,8 @@ class _FreezeButtonState extends State<FreezeButton> {
           final utxo = MainDB.instance.isar.utxos
               .where()
               .idEqualTo(e.utxoId)
-              .findFirstSync()!;
-          if (utxo.isBlocked) {
+              .findFirstSync();
+          if (utxo != null && utxo.isBlocked) {
             utxosToUpdate.add(utxo.copyWith(isBlocked: false));
           }
         }
