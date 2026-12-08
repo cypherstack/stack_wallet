@@ -9,6 +9,7 @@
  */
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +30,8 @@ import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/route_presentation.dart';
 import '../../../../../utilities/text_styles.dart';
 import '../../../../../utilities/util.dart';
+import '../../../../../utilities/zcash_sapling_parameters_gate.dart';
+import '../../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../../widgets/conditional_parent.dart';
 import '../../../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../../../widgets/desktop/primary_button.dart';
@@ -112,7 +115,12 @@ class _StackRestoreProgressViewState
         : Navigator.of(context).pop();
   }
 
-  Future<bool> _requestCancel() async {
+  /// The answer to the last question whether to cancel, open or not.
+  Future<bool>? _asked;
+
+  Future<bool> _requestCancel() => _asked = _askToCancel();
+
+  Future<bool> _askToCancel() async {
     final result = await showDialog<dynamic>(
       barrierDismissible: false,
       context: context,
@@ -148,6 +156,22 @@ class _StackRestoreProgressViewState
     return false;
   }
 
+  /// Whether the backup holds a Zcash wallet. One that does not name Zcash
+  /// at all is not decoded for it.
+  bool get _holdsZcash {
+    if (!widget.jsonString.contains('zcash')) return false;
+    try {
+      final wallets = (jsonDecode(widget.jsonString) as Map)['wallets'] as List;
+      return wallets.any(
+        (wallet) => AppConfig.getCryptoCurrencyFor(
+          (wallet as Map)['coinName'] as String,
+        ) is Zcash,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _sayNotRestored(String why) => showDialog<void>(
     context: context,
     builder: (_) => StackOkDialog(
@@ -163,6 +187,24 @@ class _StackRestoreProgressViewState
       await _sayNotRestored("Another backup is still being restored.");
       if (mounted) Navigator.of(context).removeRoute(ModalRoute.of(context)!);
       return;
+    }
+    if (_holdsZcash) {
+      // A Zcash wallet is restored only once the Sapling parameters are on
+      // this device, so they are asked for before the restore starts. When
+      // the user declines the download or stops waiting for it, the rest of
+      // the backup is restored, and the card of a Zcash wallet says why it
+      // failed and retries. Under a page put over the view meanwhile, as
+      // the lock screen, nothing is restored, as no Zcash wallet opens then:
+      // the view takes away its own route, back to the backup, which can be
+      // restored again.
+      await ensureZcashSaplingParameters(context: context);
+      if (await _asked ?? false) return;
+      if (!mounted) return;
+      final route = ModalRoute.of(context);
+      if (route != null && !route.isCurrent) {
+        Navigator.of(context).removeRoute(route);
+        return;
+      }
     }
     ref.refresh(stackRestoringUIStateProvider);
     final uiState = ref.read(stackRestoringUIStateProvider);

@@ -13,6 +13,7 @@ import 'package:stackwallet/providers/global/secure_store_provider.dart';
 import 'package:stackwallet/providers/providers.dart';
 import 'package:stackwallet/services/node_service.dart';
 import 'package:stackwallet/services/wallets.dart';
+import 'package:stackwallet/services/zcash_sapling_parameters.dart';
 import 'package:stackwallet/themes/stack_colors.dart';
 import 'package:stackwallet/themes/theme_service.dart';
 import 'package:stackwallet/utilities/clipboard_interface.dart';
@@ -35,6 +36,9 @@ void main() {
     Util.layoutPlatform = platform.FakePlatform(operatingSystem: 'android');
     addTearDown(() => Util.layoutPlatform = layout);
     standInForWakelock();
+    final parameters = ZcashSaplingParameters.instance;
+    ZcashSaplingParameters.instance = _InstalledParameters();
+    addTearDown(() => ZcashSaplingParameters.instance = parameters);
     tester.view.physicalSize = const Size(1200, 4000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -90,6 +94,11 @@ class _Themes extends Fake implements ThemeService {
 
   @override
   StackTheme? getTheme({required String themeId}) => theme;
+}
+
+class _InstalledParameters extends ZcashSaplingParameters {
+  @override
+  Future<bool> isInstalled() async => true;
 }
 
 class _Phrase extends Fake implements ClipboardInterface {
