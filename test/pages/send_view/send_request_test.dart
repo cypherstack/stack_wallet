@@ -815,4 +815,34 @@ void main() {
       _expectRefused(f, "This payment request is for another network");
     });
   });
+
+  group("a ZIP 321 payment request", () {
+    final onZcash = SendViews(coinCases, wallet: FakeZcashWallet.new);
+    const shielded =
+        "u1qpatys4zruk99pg59gcscrt7y6akvl9vrhcfyhm9yxvxz7h87q6n8cgrzzpe9zru"
+        "68uq39uhmlpp5uefxu0su5uqyqfe5zp3tycn0ecl";
+
+    for (final (how, enter) in _entries) {
+      onZcash.test("$how with a memo that is not text is refused", (f) async {
+        const request = "zcash:$shielded?amount=2&memo=9g";
+        await enter(f, request);
+
+        expect(f.address, request);
+        _expectRefused(
+          f,
+          "This payment request has a memo that is not text, which this "
+          "wallet cannot send",
+        );
+        expect(f.previewEnabled, isFalse);
+      });
+    }
+
+    onZcash.test("that is not valid is an invalid address", (f) async {
+      // More decimals than a zatoshi has.
+      await f.scan("zcash:$shielded?amount=0.000000001");
+      expect(f.amount, "");
+      expect(find.text("Invalid address"), findsOneWidget);
+      expect(find.textContaining("This payment request"), findsNothing);
+    });
+  });
 }

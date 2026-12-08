@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'package:solana/solana.dart' show Ed25519HDPublicKey;
+import 'package:zcash_flutter/zcash_flutter.dart' as zcash show parseZcashUri;
 
 import '../../app_config.dart';
 import '../amount/amount.dart';
@@ -17,13 +18,15 @@ part 'nano_uri_format.dart';
 part 'no_spec_uri_format.dart';
 part 'sep7_uri_format.dart';
 part 'solana_pay_uri_format.dart';
+part 'zip321_uri_format.dart';
 
 /// How payment requests are written as URIs, after the spec a scheme names.
 abstract class PaymentUriFormat {
   const PaymentUriFormat();
 
-  /// The format of [scheme]. It does not depend on the coins of the app: the
-  /// swap views read requests for coins the app does not hold.
+  /// The format of [scheme]. The swap views read requests for coins the app
+  /// does not hold, so it does not depend on the app's coins, except for
+  /// Zcash: only an app that holds it has the library that reads ZIP 321.
   static PaymentUriFormat forScheme(String scheme) =>
       switch (scheme.toLowerCase()) {
         "bitcoin" ||
@@ -47,6 +50,7 @@ abstract class PaymentUriFormat {
         "stellar" || "web+stellar" => const Sep7UriFormat(),
         "cardano" || "web+cardano" => const Cip13UriFormat(),
         "nano" || "ban" => const NanoUriFormat(),
+        "zcash" when _coinForScheme("zcash") != null => const Zip321UriFormat(),
         "epic" ||
         "grin" ||
         "mimblewimblecoin" ||

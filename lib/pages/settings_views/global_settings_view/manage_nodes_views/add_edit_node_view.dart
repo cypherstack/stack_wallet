@@ -864,6 +864,12 @@ class _NodeFormState extends ConsumerState<NodeForm> {
     }
   }
 
+  /// The scheme that [host] starts with, as [ZcashEndpoint] reads it.
+  static String? _zcashScheme(String host) => RegExp(
+    r"^\s*(https?)://",
+    caseSensitive: false,
+  ).firstMatch(host)?.group(1)!.toLowerCase();
+
   void _updateState() {
     if (widget.busy || _changing) return;
     _copyToFormData();
@@ -960,6 +966,11 @@ class _NodeFormState extends ConsumerState<NodeForm> {
         enableSSLCheckbox = !node.host.startsWith("http");
       } else if (widget.coin is Mimblewimblecoin || widget.coin is Grin) {
         enableSSLCheckbox = !node.host.startsWith("http");
+      } else if (widget.coin is Zcash && _zcashScheme(node.host) != null) {
+        // The scheme sets SSL as it does when it is typed, also for a node
+        // that was saved with the other setting.
+        _useSSL = _zcashScheme(node.host) == "https";
+        enableSSLCheckbox = false;
       } else {
         enableSSLCheckbox = true;
       }
@@ -1139,7 +1150,12 @@ class _NodeFormState extends ConsumerState<NodeForm> {
                 }
               }
 
-              if (widget.coin is Epiccash) {
+              // A Zcash node's scheme must agree with its SSL setting.
+              if (widget.coin is Zcash) {
+                final scheme = _zcashScheme(newValue);
+                if (scheme != null) _useSSL = scheme == "https";
+                enableSSLCheckbox = scheme == null;
+              } else if (widget.coin is Epiccash) {
                 if (newValue.startsWith("https://")) {
                   _useSSL = true;
                   enableSSLCheckbox = false;

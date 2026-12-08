@@ -492,6 +492,31 @@ class ZcashReadinessTimeoutException implements Exception {
 class ZcashAccountSession {
   static const int maximumBlockHeight = 0xffffffff;
 
+  /// Whether [node] is a lightwalletd of [network] that answers, through
+  /// [proxy] when one is given, for the node form's connection test.
+  static Future<bool> answers(
+    NodeModel node,
+    zcash.ZcashNetwork network, {
+    ZcashProxy? proxy,
+    ZcashLightwalletdClientFactory? clientFactory,
+  }) async {
+    final session = ZcashAccountSession(
+      network: network,
+      clientFactory: clientFactory,
+      // The test of an Electrum server waits as long: 5 seconds, and 30
+      // through Tor.
+      requestTimeout: Duration(seconds: proxy == null ? 5 : 30),
+    );
+    try {
+      await session.replaceNode(node, proxy: proxy);
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      await session.close();
+    }
+  }
+
   ZcashAccountSession({
     required this.network,
     ZcashLightwalletdClientFactory? clientFactory,

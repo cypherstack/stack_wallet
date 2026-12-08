@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../models/isar/models/blockchain_data/address.dart';
 import '../../../notifications/show_flush_bar.dart';
 import '../../../providers/global/barcode_scanner_provider.dart';
 import '../../../providers/global/wallets_provider.dart';
@@ -19,6 +20,7 @@ import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/text_formatters.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
+import '../../../wallets/wallet/intermediate/zcash_send.dart';
 import '../../../widgets/dialogs/firo_exchange_address_dialog.dart';
 import '../frost_ms/recipient.dart';
 import '../sub_widgets/multi_recipient.dart';
@@ -74,17 +76,19 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     if (openAliasKey(value ?? "") != resolvedAlias?.alias) resolvedAlias = null;
   }
 
-  late final bool hasOptionalMemo = coin is Stellar || coin is Solana;
+  late final bool hasOptionalMemo =
+      coin is Stellar || coin is Solana || coin is Zcash;
 
   String? get optionalMemo => hasOptionalMemo && memoController.text.isNotEmpty
       ? memoController.text
       : null;
 
   /// The bytes a memo holds at most: a Spark memo as in Firo-QT, without
-  /// control characters, and a Stellar text memo.
+  /// control characters, a Stellar text memo, and a Zcash memo.
   late final int? memoBytes = switch (coin) {
     Firo() => 31,
     Stellar() => 28,
+    Zcash() => zcashMemoMaxBytes,
     _ => null,
   };
   static final _controlCharacters = RegExp(r"[\x00-\x1F\x7F]");
@@ -110,6 +114,16 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
   String get memoTooLongMessage => "Memo exceeds the $memoBytes byte limit";
 
+  /// A Zcash memo cannot go to a transparent address.
+  bool get isMemoRefused =>
+      _isTransparentZcashAddress && memoController.text.isNotEmpty;
+
+  String get memoRefusal => zcashTransparentMemoRefusal;
+
+  /// A Zcash memo goes with a single recipient, so the memo field is hidden
+  /// while the send has several, and emptied when it comes to have them.
+  bool get hidesMemo => coin is Zcash && recipientIndexes != null;
+
   String? _requestMemo;
 
   /// The [pRecipient] index of each recipient's form while sending to more
@@ -120,6 +134,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   late bool isValidAddress = isPaynymSend;
   bool isValidSparkAddress = false;
   bool _isExchangeAddress = false;
+  bool _isTransparentZcashAddress = false;
 
   bool _isFiroExWarningDisplayed = false;
 
@@ -210,6 +225,10 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     ];
     sendToAddress = null;
     sendToController.text = "";
+    if (hidesMemo) {
+      memoController.clear();
+      _requestMemo = null;
+    }
     setState(() {});
     multiRecipientsChanged();
   }
@@ -412,6 +431,11 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
           ? sanitizedMemo(message)
           : null;
     }
+    if (coin is Zcash) {
+      // A ZIP 321 request's memo is the memo of its payment, so a request
+      // without one empties the field.
+      return request.memo ?? "";
+    }
     final memo = request.additionalParams["memo"];
     return hasOptionalMemo && memo != null && memo.isNotEmpty ? memo : null;
   }
@@ -454,6 +478,12 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
             isValidAddress && coin.validateSparkAddress(address);
         _isExchangeAddress = isValidAddress && coin.isExchangeAddress(address);
         warnOfExchangeAddress();
+      }
+      if (coin is Zcash) {
+        _isTransparentZcashAddress = switch (coin.getAddressType(address)) {
+          AddressType.p2pkh || AddressType.p2sh => true,
+          _ => false,
+        };
       }
     }
     setState(() {});
@@ -498,7 +528,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   bool watchIsPreviewEnabled() {
     final isPrivateFiro = _watchIsPrivateFiro();
 
-    if (watchIsOpReturnRefused() || isMemoTooLong) {
+    if (watchIsOpReturnRefused() || isMemoTooLong || isMemoRefused) {
       return false;
     }
     if (ref.watch(pIsSlatepack(walletId))) {

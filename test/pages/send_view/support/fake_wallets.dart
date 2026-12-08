@@ -27,6 +27,7 @@ import 'package:stackwallet/wallets/wallet/impl/stellar_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/sub_wallets/eth_token_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/sub_wallets/solana_token_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/wownero_wallet.dart';
+import 'package:stackwallet/wallets/wallet/impl/zcash_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/wl_gen/interfaces/lib_spark_interface.dart';
 
@@ -313,6 +314,13 @@ class FakeFiroWallet extends FakeWallet<Firo> implements FiroWallet<Firo> {
       fractionDigits: 8,
     ),
   );
+}
+
+class FakeZcashWallet extends FakeWallet<Zcash> implements ZcashWallet {
+  FakeZcashWallet() : super(Zcash(CryptoCurrencyNetwork.main), testFees);
+
+  @override
+  bool get supportsMultiRecipient => true;
 }
 
 /// Epic Cash checking http(s) and epicbox addresses, as tests lack its native

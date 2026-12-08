@@ -148,6 +148,14 @@ class _RecipientState extends ConsumerState<Recipient> {
           "here";
       paymentData = null;
     }
+    // A Zcash memo goes with a single recipient, and this form is one of
+    // several.
+    if (widget.coin is Zcash && !isSingle && paymentData?.memo != null) {
+      _requestRefusal =
+          "This payment request has a memo, which cannot be sent to one of "
+          "several recipients";
+      paymentData = null;
+    }
 
     if (paymentData != null) {
       if (paymentData.isMultiRecipient) {
