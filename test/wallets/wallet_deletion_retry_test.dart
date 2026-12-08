@@ -143,7 +143,9 @@ void main() {
     await wallets.load(SessionPrefs(), db, false);
     expect(pending(), isEmpty);
 
-    final restoredId = SWB.restoredWalletIds([id], currentWalletIds: [])[id]!;
+    final restoredId = SWB.restoredWalletIds({
+      id: bitcoin.identifier,
+    }, currentWalletIds: [])[id]!;
     expect(restoredId, id);
     await db.putWalletInfo(
       WalletInfo.createNew(

@@ -51,6 +51,7 @@ import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/prefs.dart';
 import '../../../../../utilities/util.dart';
 import '../../../../../wallets/crypto_currency/coins/grin.dart';
+import '../../../../../wallets/crypto_currency/coins/zcash.dart';
 import '../../../../../wallets/crypto_currency/intermediate/frost_currency.dart';
 import '../../../../../wallets/isar/models/frost_wallet_info.dart';
 import '../../../../../wallets/isar/models/wallet_info.dart';
@@ -59,6 +60,7 @@ import '../../../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../../../wallets/wallet/impl/grin_wallet.dart';
 import '../../../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../../../wallets/wallet/impl/xelis_wallet.dart';
+import '../../../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../../../wallets/wallet/wallet.dart';
 import '../../../../../wallets/wallet/wallet_mixin_interfaces/mnemonic_interface.dart';
@@ -502,6 +504,10 @@ abstract class SWB {
           await wallet.init(isRestore: true);
           break;
 
+        case ZcashWallet():
+          await wallet.init(isRestore: true);
+          break;
+
         default:
           await wallet.init();
       }
@@ -647,7 +653,7 @@ abstract class SWB {
     await _restoreCakepayAndShopinBitInfo(validJSON, shopinbitService);
 
     Logging.instance.d("SWB restoring prefs");
-    await _restorePrefs(prefs);
+    await _restorePrefs(prefs, walletIds: oldToNewWalletIdMap);
 
     uiState?.preferences = StackRestoringStatus.success;
     uiState?.addressBook = StackRestoringStatus.restoring;
@@ -729,13 +735,12 @@ abstract class SWB {
     return remaining;
   }
 
-  /// The id each wallet in a backup is restored under: its own, unless a
-  /// wallet uses it or it waits to be deleted at the next start. The
-  /// startup cleanup removes whatever is stored under a queued id, so a
-  /// wallet restored under one would be deleted too.
+  /// Avoid IDs in use or queued for deletion at the next startup. A Zcash
+  /// backup restores the seed without private approvals, so it also needs
+  /// a fresh ID to avoid opening an orphaned pending journal.
   @visibleForTesting
   static Map<String, String> restoredWalletIds(
-    Iterable<String> backupIds, {
+    Map<String, String> coinsById, {
     required Iterable<String> currentWalletIds,
   }) {
     final taken = {
@@ -743,8 +748,12 @@ abstract class SWB {
       ...DB.instance.values<String>(boxName: DB.boxNameWalletsToDeleteOnStart),
     };
     return {
-      for (final id in backupIds)
-        id: taken.contains(id) ? const Uuid().v1() : id,
+      for (final MapEntry(key: id, value: coin) in coinsById.entries)
+        id: AppConfig.getCryptoCurrencyFor(coin) is Zcash
+            ? const Uuid().v4()
+            : taken.contains(id)
+            ? const Uuid().v1()
+            : id,
     };
   }
 
@@ -772,19 +781,18 @@ abstract class SWB {
       preRestoreJSON,
     );
 
-    final Map<String, String> oldToNewWalletIdMap = {};
-
     final Map<String, dynamic> validJSON =
         json.decode(jsonBackup) as Map<String, dynamic>;
 
     final List<dynamic> wallets = validJSON["wallets"] as List;
 
-    oldToNewWalletIdMap.addAll(
-      restoredWalletIds(
-        wallets.map((wallet) => wallet["id"] as String),
-        currentWalletIds: _currentWalletIds,
-      ),
-    );
+    final oldToNewWalletIdMap = restoredWalletIds({
+      for (final wallet in wallets)
+        wallet['id'] as String: wallet['coinName'] as String,
+    }, currentWalletIds: _currentWalletIds);
+    if (oldToNewWalletIdMap.length != wallets.length) {
+      throw const FormatException('Duplicate wallet ID in backup');
+    }
 
     uiState?.decryption = StackRestoringStatus.success;
 
@@ -984,6 +992,10 @@ abstract class SWB {
 
     return true;
   }
+
+  /// Undoes a restore, as a cancelled or failed one does.
+  @visibleForTesting
+  static const revertForTesting = _revert;
 
   static Future<void> _revert(
     PreRestoreState revertToState,
@@ -1200,13 +1212,22 @@ abstract class SWB {
         value: walletId,
       );
     }
+    for (final info in added.nonNulls.where((info) => info.coin is Zcash)) {
+      try {
+        await Wallets.sharedInstance.deleteWallet(info, secureStorageInterface);
+      } catch (e) {
+        // It is queued, and the next start needs its row to finish.
+        walletIdsToDelete.remove(info.walletId);
+        Logging.instance.w("SWB revert: ${info.walletId}: ${e.runtimeType}");
+      }
+    }
     await MainDB.instance.isar.writeTxn(() async {
       await MainDB.instance.isar.walletInfo.deleteAllByWalletId(
         walletIdsToDelete.toList(),
       );
     });
 
-    _cancelCompleter!.complete();
+    _cancelCompleter?.complete();
     _shouldCancelRestore = false;
     Logging.instance.d("Revert SWB complete");
   }
@@ -1235,10 +1256,12 @@ abstract class SWB {
 
   /// Restores the preferences of a backup, as [restoreStackWalletJSON] does.
   @visibleForTesting
-  static Future<void> restorePrefsForTesting(Map<String, dynamic> prefs) =>
-      _restorePrefs(prefs);
+  static const restorePrefsForTesting = _restorePrefs;
 
-  static Future<void> _restorePrefs(Map<String, dynamic> prefs) async {
+  static Future<void> _restorePrefs(
+    Map<String, dynamic> prefs, {
+    Map<String, String> walletIds = const {},
+  }) async {
     final _prefs = Prefs.instance;
     await _prefs.init();
     _prefs.currency = prefs['currency'] as String;
@@ -1256,10 +1279,10 @@ abstract class SWB {
         : prefs['syncType'] == "selectedWalletsAtStartup"
         ? SyncingType.currentWalletOnly
         : SyncingType.allWalletsOnStartup; //
-    _prefs.walletIdsSyncOnStartup =
-        (prefs['walletIdsSyncOnStartup'] as List<dynamic>)
-            .map<String>((e) => e as String)
-            .toList();
+    _prefs.walletIdsSyncOnStartup = [
+      for (final id in (prefs['walletIdsSyncOnStartup'] as List).cast<String>())
+        walletIds[id] ?? id,
+    ];
     _prefs.showTestNetCoins = prefs['showTestNetCoins'] as bool;
     _prefs.isAutoBackupEnabled = prefs['isAutoBackupEnabled'] as bool;
     _prefs.autoBackupLocation = prefs['autoBackupLocation'] as String?;

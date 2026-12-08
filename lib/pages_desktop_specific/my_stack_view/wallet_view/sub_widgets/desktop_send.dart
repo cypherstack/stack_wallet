@@ -50,6 +50,7 @@ import '../../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../../utilities/integer_input.dart';
 import '../../../../utilities/logger.dart';
 import '../../../../utilities/prefs.dart';
+import '../../../../utilities/send_failure_text.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/crypto_currency/crypto_currency.dart';
@@ -685,7 +686,11 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                       Padding(
                         padding: const EdgeInsets.only(right: 32),
                         child: Text(
-                          e.toString(),
+                          sendFailureText(
+                            coin,
+                            e,
+                            ref.read(pAmountFormatter(coin)),
+                          ),
                           textAlign: TextAlign.left,
                           style: STextStyles.desktopTextExtraExtraSmall(context)
                               .copyWith(fontSize: 18),
@@ -1611,8 +1616,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             );
           },
         ),
-        if (hasOptionalMemo || isValidSparkAddress) const SizedBox(height: 10),
-        if (hasOptionalMemo || isValidSparkAddress)
+        if ((hasOptionalMemo && !hidesMemo) || isValidSparkAddress)
+          const SizedBox(height: 10),
+        if ((hasOptionalMemo && !hidesMemo) || isValidSparkAddress)
           ClipRRect(
             borderRadius: BorderRadius.circular(
               Constants.size.circularBorderRadius,
@@ -1673,6 +1679,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             ),
           ),
         if (isMemoTooLong) FieldErrorText(memoTooLongMessage),
+        if (isMemoRefused) FieldErrorText(memoRefusal),
         if (!isPaynymSend) const SizedBox(height: 20),
         if (hasSendFee(coin) && coin is! Grin)
           DesktopSendFeeForm(

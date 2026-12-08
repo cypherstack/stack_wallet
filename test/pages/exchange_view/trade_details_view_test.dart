@@ -137,6 +137,11 @@ class _FakeAddressBookService extends AddressBookService {
   List<ContactEntry> get contacts => const [];
 }
 
+/// A wallet of the Zcash coin, for the details of the rows of its history.
+class _ZcashCoinWallet extends FakeWallet<Zcash> implements Wallet<Zcash> {
+  _ZcashCoinWallet() : super(Zcash(CryptoCurrencyNetwork.main));
+}
+
 class _FakeRbfBitcoinWallet extends FakeBitcoinWallet {
   int confirmSendCalls = 0;
   int refreshCalls = 0;
@@ -1056,6 +1061,104 @@ void main() {
         }
       },
     );
+  }
+
+  for (final desktop in [false, true]) {
+    for (final (type, fee) in [
+      (TransactionType.incoming, null),
+      (TransactionType.outgoing, 1000),
+      (TransactionType.outgoing, null),
+    ]) {
+      testWidgets('the details of a Zcash transaction show no addresses, and '
+          'a fee only when it is known (desktop=$desktop, ${type.name}, '
+          'fee=$fee)', (tester) async {
+        _setLayoutPlatform(isDesktop: desktop);
+        _useSampleThemesDir();
+
+        final wallet = _ZcashCoinWallet();
+        final outgoing = type == TransactionType.outgoing;
+        // As the wallet stores its history: no addresses, and a fee of 0
+        // that is marked unknown, under ZcashStackStateMapper.feeUnknownKey,
+        // when the wallet does not know it.
+        final tx = TransactionV2(
+          walletId: wallet.walletId,
+          blockHash: null,
+          hash: 'hash',
+          txid: 'txid',
+          timestamp: 1,
+          height: 5,
+          inputs: [
+            if (outgoing)
+              InputV2.isarCantDoRequiredInDefaultConstructor(
+                scriptSigHex: null,
+                scriptSigAsm: null,
+                sequence: null,
+                outpoint: null,
+                addresses: const [],
+                valueStringSats: '21000',
+                witness: null,
+                innerRedeemScriptAsm: null,
+                coinbase: null,
+                walletOwns: true,
+              ),
+          ],
+          outputs: [
+            OutputV2.isarCantDoRequiredInDefaultConstructor(
+              scriptPubKeyHex: '',
+              valueStringSats: outgoing ? '${21000 - (fee ?? 0)}' : '1000',
+              addresses: const [],
+              walletOwns: !outgoing,
+            ),
+          ],
+          version: -1,
+          type: type,
+          subType: TransactionSubType.none,
+          otherData: jsonEncode({
+            TxV2OdKeys.overrideFee: Amount(
+              rawValue: BigInt.from(fee ?? 0),
+              fractionDigits: 8,
+            ).toJsonString(),
+            if (fee == null) 'zcashFeeUnknown': true,
+          }),
+        );
+
+        await _pump(
+          tester,
+          _trade(payInCurrency: 'ZEC'),
+          home: Scaffold(
+            body: TransactionV2DetailsView(
+              transaction: tx,
+              walletId: wallet.walletId,
+              coin: wallet.cryptoCurrency,
+            ),
+          ),
+          wallets: _Wallets(wallet),
+          overrides: [
+            mainDBProvider.overrideWithValue(_FakeMainDB()),
+            pWalletName(tx.walletId).overrideWithValue('Zcash wallet'),
+            pWalletCoin(tx.walletId).overrideWithValue(wallet.cryptoCurrency),
+            pWalletChainHeight(tx.walletId).overrideWithValue(100),
+            pTransactionNote((walletId: tx.walletId, txid: tx.txid))
+                .overrideWithValue(null),
+          ],
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        for (final label in [
+          'Sent to',
+          'Receiving address',
+          'Receiving addresses',
+          'Outputs',
+        ]) {
+          expect(find.text(label), findsNothing, reason: label);
+        }
+        expect(
+          find.text('Transaction fee'),
+          fee == null ? findsNothing : findsOneWidget,
+        );
+      });
+    }
   }
 
   testWidgets("shows the pay-in ticker once for a known coin", (tester) async {

@@ -1,8 +1,11 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stackwallet/app_config.dart';
 import 'package:stackwallet/db/hive/db.dart';
 import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/helpers/restore_create_backup.dart';
+import 'package:stackwallet/utilities/prefs.dart';
+import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 
 void main() {
   late Directory root;
@@ -24,7 +27,7 @@ void main() {
       value: 'deleted',
     );
     final ids = SWB.restoredWalletIds(
-      ['deleted', 'open', 'new'],
+      {'deleted': 'bitcoin', 'open': 'bitcoin', 'new': 'bitcoin'},
       currentWalletIds: ['open'],
     );
     expect(ids.keys, ['deleted', 'open', 'new']);
@@ -33,4 +36,64 @@ void main() {
     expect(ids['deleted'], isNot(ids['open']));
     expect(ids['new'], 'new');
   });
+
+  test(
+    'restoring a Zcash backup twice cannot reuse a prior wallet journal',
+    () {
+      final main = Zcash(CryptoCurrencyNetwork.main);
+      final testnet = Zcash(CryptoCurrencyNetwork.test);
+      AppConfig.coinsOverride = [main, testnet];
+      addTearDown(() => AppConfig.coinsOverride = null);
+
+      Map<String, String> restore() => SWB.restoredWalletIds({
+        'first': main.identifier,
+        'second': testnet.identifier,
+        'other': 'bitcoin',
+      }, currentWalletIds: const []);
+      final one = restore();
+      final two = restore();
+      expect(one.values.toSet(), hasLength(3));
+      for (final id in ['first', 'second']) {
+        expect(one[id], isNot(id));
+        expect(two[id], isNot(id));
+        expect(two[id], isNot(one[id]));
+      }
+      expect(one['other'], 'other');
+      expect(two['other'], 'other');
+    },
+  );
+
+  test(
+    'startup selections follow restored IDs only on forward restore',
+    () async {
+      await DB.instance.hive.openBox<dynamic>(DB.boxNamePrefs);
+      addTearDown(() => DB.instance.mutex.protect(() async {}));
+      final backup = {
+        'currency': 'USD',
+        'language': Prefs.instance.language,
+        'showFavoriteWallets': true,
+        'wifiOnly': false,
+        'syncType': 'selectedWalletsAtStartup',
+        'walletIdsSyncOnStartup': ['kept', 'old', 'unrelated'],
+        'showTestNetCoins': false,
+        'isAutoBackupEnabled': false,
+      };
+      await SWB.restorePrefsForTesting(
+        backup,
+        walletIds: const {'old': 'fresh', 'kept': 'kept'},
+      );
+      expect(Prefs.instance.walletIdsSyncOnStartup, [
+        'kept',
+        'fresh',
+        'unrelated',
+      ]);
+      // Cancellation restores the original selections without remapping.
+      await SWB.restorePrefsForTesting(backup);
+      expect(Prefs.instance.walletIdsSyncOnStartup, [
+        'kept',
+        'old',
+        'unrelated',
+      ]);
+    },
+  );
 }

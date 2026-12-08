@@ -13,8 +13,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
+import 'package:isar_community/isar.dart';
 
 import '../../models/exchange/response_objects/trade.dart';
+import '../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../models/isar/models/isar_models.dart';
 import '../../models/trade_wallet_lookup.dart';
 import '../../notifications/show_flush_bar.dart';
@@ -26,11 +28,13 @@ import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/send_failure_text.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -78,6 +82,44 @@ class _ConfirmChangeNowSendViewState
   late final Trade trade;
 
   final isDesktop = Util.isDesktop;
+
+  /// Saves that [txid] of this wallet paid the trade, once: a confirmation
+  /// made again after one that got no answer is of the same transaction,
+  /// and the trade finds what paid it only while one record names it.
+  Future<void> _saveTradeLookup(String txid) async {
+    final lookup = ref.read(tradeSentFromStackLookupProvider);
+    if (lookup.all.any(
+      (saved) => saved.txid == txid && saved.tradeId == trade.tradeId,
+    )) {
+      return;
+    }
+    // An earlier payment of it that expired never paid it.
+    for (final saved in lookup.all.toList()) {
+      if (saved.tradeId != trade.tradeId || saved.walletIds.length != 1) {
+        continue;
+      }
+      final earlier = ref
+          .read(mainDBProvider)
+          .isar
+          .transactionV2s
+          .where()
+          .walletIdEqualTo(saved.walletIds.single)
+          .filter()
+          .txidEqualTo(saved.txid)
+          .findFirstSync();
+      if (earlier?.isExpired ?? false) {
+        await lookup.delete(tradeWalletLookup: saved);
+      }
+    }
+    await lookup.save(
+      tradeWalletLookup: TradeWalletLookup(
+        uuid: const Uuid().v1(),
+        txid: txid,
+        tradeId: trade.tradeId,
+        walletIds: [walletId],
+      ),
+    );
+  }
 
   Future<void> _attemptSend(BuildContext context) async {
     final wallet = ref.read(pWallets).getWallet(walletId);
@@ -143,16 +185,7 @@ class _ConfirmChangeNowSendViewState
       }
 
       for (final txid in confirmedTx.txids) {
-        await ref
-            .read(tradeSentFromStackLookupProvider)
-            .save(
-              tradeWalletLookup: TradeWalletLookup(
-                uuid: const Uuid().v1(),
-                txid: txid,
-                tradeId: trade.tradeId,
-                walletIds: [walletId],
-              ),
-            );
+        await _saveTradeLookup(txid);
       }
 
       // pop back to wallet
@@ -175,17 +208,35 @@ class _ConfirmChangeNowSendViewState
         stackTrace: s,
       );
 
+      // The node did not answer: the send may have left, and the wallet
+      // sends it again as it syncs. It keeps its note and its trade, as a
+      // send does.
+      final unanswered = e is ZcashSendUnansweredException;
+      if (unanswered) {
+        for (final txid in widget.txData.txids) {
+          await ref
+              .read(mainDBProvider)
+              .putTransactionNote(
+                TransactionNote(walletId: walletId, txid: txid, value: note),
+              );
+          await _saveTradeLookup(txid);
+        }
+      }
+
       // pop sending dialog
       closeSendingDialog();
 
+      if (!context.mounted) return;
       await showDialog<dynamic>(
         context: context,
         useSafeArea: false,
         barrierDismissible: true,
         builder: (context) {
           return StackDialog(
-            title: "Broadcast transaction failed",
-            message: e.toString(),
+            title: unanswered
+                ? "Transaction may have been sent"
+                : "Broadcast transaction failed",
+            message: sendFailureText(coin, e, ref.read(pAmountFormatter(coin))),
             rightButton: TextButton(
               style: Theme.of(context)
                   .extension<StackColors>()!
@@ -278,6 +329,7 @@ class _ConfirmChangeNowSendViewState
 
   @override
   Widget build(BuildContext context) {
+    final memo = widget.txData.memo ?? "";
     return ConditionalParent(
       condition: !isDesktop,
       builder: (child) {
@@ -541,6 +593,30 @@ class _ConfirmChangeNowSendViewState
                 ],
               ),
             ),
+            if (memo.isNotEmpty)
+              isDesktop
+                  ? Container(
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .background,
+                      height: 1,
+                    )
+                  : const SizedBox(height: 12),
+            if (memo.isNotEmpty)
+              RoundedWhiteContainer(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text("Memo", style: STextStyles.smallMed12(context)),
+                    const SizedBox(height: 4),
+                    SelectableText(
+                      memo,
+                      key: const Key("confirmTradeMemo"),
+                      style: STextStyles.itemSubtitle12(context),
+                    ),
+                  ],
+                ),
+              ),
             isDesktop
                 ? Container(
                     color: Theme.of(context)
