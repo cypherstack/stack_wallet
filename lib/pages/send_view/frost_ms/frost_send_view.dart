@@ -110,7 +110,7 @@ class _FrostSendViewState extends ConsumerState<FrostSendView> {
 
     try {
       // wait for keyboard to disappear
-      FocusScope.of(context).unfocus();
+      FocusManager.instance.primaryFocus?.unfocus();
       await Future<void>.delayed(const Duration(milliseconds: 100));
 
       TxData? txData;

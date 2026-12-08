@@ -345,7 +345,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
 
   Future<void> _previewTransaction() async {
     // wait for keyboard to disappear
-    FocusScope.of(context).unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     await Future<void>.delayed(const Duration(milliseconds: 100));
 
     final tokenWallet = ref.read(pCurrentSolanaTokenWallet);
