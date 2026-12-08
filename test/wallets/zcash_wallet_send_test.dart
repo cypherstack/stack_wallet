@@ -12,6 +12,7 @@ import 'package:path/path.dart' as path;
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
+import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/utxo.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import 'package:stackwallet/models/node_model.dart';
@@ -25,9 +26,11 @@ import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/models/tx_data.dart';
 import 'package:stackwallet/wallets/wallet/impl/zcash_wallet.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_account_session.dart';
+import 'package:stackwallet/wallets/wallet/intermediate/zcash_memo.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_orchard_migration.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_pending_send_store.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_send.dart';
+import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_persistence.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_state.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_state_controller.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
@@ -940,6 +943,22 @@ final class _ShortSendService implements ZcashWalletSendService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// A node that hands out transactions by their id.
+final class MemoClient extends SendClient
+    implements ZcashLightwalletdTransactionClient {
+  MemoClient({super.chainName});
+
+  final List<String> asked = [];
+  bool fail = false;
+
+  @override
+  Future<String> getTransactionHex(String txid) async {
+    asked.add(txid);
+    if (fail) throw StateError('the node has no such transaction');
+    return 'c0ffee';
+  }
+}
+
 /// A node that refuses every transaction while [refuse] is set, and gives
 /// no answer to one while [lose] is.
 final class RefusingSendClient extends SendClient {
@@ -1419,6 +1438,410 @@ void main() {
     expect(client.submitted, [
       Uint8List.fromList([0, 255, 16]),
     ]);
+    await wallet.exit();
+  });
+
+  test('the memo of a received transaction is read from the node once, and '
+      'kept in the wallet\'s file and out of the database', () async {
+    final client = MemoClient();
+    final secrets = MemorySecrets();
+    final wallet = await _wallet(
+      client,
+      RecordingSendService(),
+      'memo-read',
+      secureStorage: secrets,
+    );
+    final requests = <ZcashMemoRequest>[];
+    wallet.configureMemoReader((request) async {
+      requests.add(request);
+      return ['thanks', 'and again'];
+    });
+    final txid = 'AB' * 32;
+    // The transaction's row, as the wallet's history keeps it.
+    await MainDB.instance.updateOrPutTransactionV2s([
+      TransactionV2(
+        walletId: wallet.walletId,
+        blockHash: null,
+        hash: 'ab' * 32,
+        txid: 'ab' * 32,
+        timestamp: 1,
+        height: 40,
+        inputs: const [],
+        outputs: const [],
+        version: 5,
+        type: TransactionType.incoming,
+        subType: TransactionSubType.none,
+        otherData: null,
+      ),
+    ]);
+
+    // Nothing is asked for a transaction that no block holds.
+    expect(await wallet.memoOf(txid), isNull);
+    expect(client.asked, isEmpty);
+
+    expect(await wallet.memoOf(txid, minedHeight: 40), 'thanks\n\nand again');
+    expect(client.asked, ['ab' * 32]);
+    expect(requests.single.transactionHex, 'c0ffee');
+    expect(requests.single.network, zcash.ZcashNetwork.mainnet);
+    expect(requests.single.minedHeight, 40);
+    expect(requests.single.ufvk, startsWith('uview1'));
+
+    // Asked again, it comes from what the wallet holds.
+    expect(await wallet.memoOf(txid, minedHeight: 40), 'thanks\n\nand again');
+    expect(client.asked, hasLength(1));
+    await wallet.exit();
+
+    // And after the wallet is opened again, from its file.
+    final reopened = await Wallet.load(
+      walletId: wallet.walletId,
+      mainDB: MainDB.instance,
+      secureStorageInterface: secrets,
+      nodeService: SendNodes(),
+      prefs: SessionPrefs(),
+    ) as ZcashWallet;
+    reopened.configureAccountSessionFactory(
+      (network) =>
+          ZcashAccountSession(network: network, clientFactory: (_) => client),
+    );
+    reopened.configureMemoReader((_) => fail('the memo is on file'));
+    await reopened.init();
+    expect(await reopened.memoOf(txid, minedHeight: 40), 'thanks\n\nand again');
+    expect(client.asked, hasLength(1));
+
+    // The file is encrypted, and the database holds no memo.
+    final file = File(
+      path.join(
+        (await StackFileSystem.applicationRootDirectory()).path,
+        'zcash',
+        '${wallet.walletId}.pending',
+      ),
+    );
+    expect(await file.readAsString(), isNot(contains('thanks')));
+    final rows = await MainDB.instance.isar.transactionV2s
+        .where()
+        .walletIdEqualTo(wallet.walletId)
+        .findAll();
+    expect(rows.map((row) => row.txid), ['ab' * 32]);
+    expect('${rows.single}', isNot(contains('thanks')));
+    expect('${rows.single}', isNot(contains('again')));
+    await reopened.exit();
+  });
+
+  test('a memo is read once for details opened twice at once', () async {
+    final client = MemoClient();
+    final wallet = await _wallet(client, RecordingSendService(), 'memo-once');
+    final read = Completer<List<String>>();
+    var reads = 0;
+    wallet.configureMemoReader((_) {
+      reads++;
+      return read.future;
+    });
+    final txid = 'ef' * 32;
+
+    final first = wallet.memoOf(txid, minedHeight: 40);
+    final second = wallet.memoOf(txid.toUpperCase(), minedHeight: 40);
+    // Until the transaction has been handed out and the read has begun.
+    while (reads == 0) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    read.complete(['thanks']);
+    expect(await first, 'thanks');
+    expect(await second, 'thanks');
+    expect(reads, 1);
+    expect(client.asked, hasLength(1));
+    await wallet.exit();
+  });
+
+  test('a memo that cannot be kept in the file is kept until the wallet is '
+      'closed', () async {
+    final client = MemoClient();
+    final secrets = MemorySecrets();
+    final wallet = await _wallet(
+      client,
+      RecordingSendService(),
+      'memo-unsaved',
+      secureStorage: secrets,
+    );
+    wallet.configureMemoReader((_) async => ['thanks']);
+    // The file's key cannot be written, so neither can the file.
+    secrets.failingKey = zcashPendingSendKey(wallet.walletId);
+    final txid = '12' * 32;
+
+    expect(await wallet.memoOf(txid, minedHeight: 40), 'thanks');
+    expect(await wallet.memoOf(txid, minedHeight: 40), 'thanks');
+    expect(client.asked, hasLength(1));
+    await wallet.exit();
+  });
+
+  test('a memo from the chain is shown without the characters that would '
+      'hide or reorder its text', () async {
+    final client = MemoClient();
+    final wallet = await _wallet(client, RecordingSendService(), 'memo-clean');
+    wallet.configureMemoReader(
+      (_) async => [
+        // A right-to-left override, as in a name that ends "exe.txt".
+        'invoice\u202Etxt.exe',
+        // The same, with a zero-width space and a byte order mark.
+        'invoice\u200B\u202Etxt.exe\uFEFF',
+        // Nothing but an isolate and a control character.
+        '\u2066\u0007',
+        'and\r\nmore',
+      ],
+    );
+
+    expect(
+      await wallet.memoOf('34' * 32, minedHeight: 40),
+      'invoicetxt.exe\n\nand\nmore',
+    );
+    await wallet.exit();
+  });
+
+  test('a transaction without a memo is not asked for twice, and one the '
+      'node does not hand out is asked for again', () async {
+    final client = MemoClient();
+    final wallet = await _wallet(client, RecordingSendService(), 'memo-none');
+    wallet.configureMemoReader((_) async => const []);
+    final txid = 'cd' * 32;
+
+    client.fail = true;
+    expect(await wallet.memoOf(txid, minedHeight: 40), isNull);
+    expect(await wallet.memoOf(txid, minedHeight: 40), isNull);
+    expect(client.asked, hasLength(2));
+
+    client.fail = false;
+    expect(await wallet.memoOf(txid, minedHeight: 40), isNull);
+    expect(await wallet.memoOf(txid, minedHeight: 40), isNull);
+    expect(client.asked, hasLength(3));
+    await wallet.exit();
+  });
+
+  test('the memo of a payment the wallet made comes from the send on file, '
+      'without the node', () async {
+    final client = MemoClient();
+    final secrets = MemorySecrets();
+    final wallet = await _wallet(
+      client,
+      RecordingSendService(),
+      'memo-sent',
+      secureStorage: secrets,
+    );
+    wallet.configureMemoReader((_) => fail('the send is on file'));
+    final metadata = zcash.deriveNativeAccountMetadata(
+      seedHex: zcash
+          .nativeMnemonicToSeed(
+            'abandon abandon abandon abandon abandon abandon abandon abandon '
+            'abandon abandon abandon about',
+          )
+          .seedHex,
+      network: zcash.ZcashNetwork.mainnet,
+    );
+    Map<String, Object?> record(String txid, String? memoHex) => {
+      'pending_send_version': 3,
+      'transaction': '00',
+      'txid': txid,
+      'selected_nullifiers': [txid],
+      'source_pool': 'ironwood',
+      'recipient': 'u1destination',
+      'actual_destination_pool': 'ironwood',
+      'amount_zatoshis': 1000000,
+      'fee_zatoshis': 10000,
+      'expiry_height': 200,
+      'created_height': 30,
+      'broadcast_state': 'acknowledged',
+      'payment_outputs': [
+        {
+          'encoded_recipient': 'u1destination',
+          'receiver_address': 'u1destination',
+          'actual_destination_pool': 'ironwood',
+          'amount_zatoshis': 1000000,
+          'memo': ?memoHex,
+        },
+      ],
+    };
+    final withMemo = '11' * 32;
+    final without = '22' * 32;
+    await ZcashEncryptedPendingSendStore(
+      path: path.join(
+        (await StackFileSystem.applicationRootDirectory()).path,
+        'zcash',
+        '${wallet.walletId}.pending',
+      ),
+      walletId: wallet.walletId,
+      network: zcash.ZcashNetwork.mainnet.ffiLabel,
+      accountFingerprint: metadata.fingerprint,
+      secureStorage: secrets,
+    ).save(
+      zcash.IronwoodPendingSendState.fromJson({
+        'pending_send_state_version': 2,
+        'records': [
+          // "for bob", as the wallet hands it to the backend.
+          record(withMemo, '666f7220626f62'),
+          record(without, null),
+        ],
+      }),
+    );
+
+    // Mined or not: the wallet knows what it sent.
+    expect(await wallet.memoOf(withMemo), 'for bob');
+    expect(await wallet.memoOf(withMemo, minedHeight: 40), 'for bob');
+    expect(await wallet.memoOf(without, minedHeight: 40), isNull);
+    expect(client.asked, isEmpty);
+    await wallet.exit();
+  });
+
+  test('a move of the wallet is not asked of the node for its memo', () async {
+    final client = MemoClient();
+    final secrets = MemorySecrets();
+    final wallet = await _wallet(
+      client,
+      RecordingSendService(),
+      'memo-move',
+      secureStorage: secrets,
+    );
+    wallet.configureMemoReader((_) => fail('a move has no memo'));
+    final metadata = zcash.deriveNativeAccountMetadata(
+      seedHex: zcash
+          .nativeMnemonicToSeed(
+            'abandon abandon abandon abandon abandon abandon abandon abandon '
+            'abandon abandon abandon about',
+          )
+          .seedHex,
+      network: zcash.ZcashNetwork.mainnet,
+    );
+    // A step of a migration, which went to the node on a circuit of its own,
+    // and a move of transparent coins.
+    await ZcashEncryptedPendingSendStore(
+      path: path.join(
+        (await StackFileSystem.applicationRootDirectory()).path,
+        'zcash',
+        '${wallet.walletId}.pending',
+      ),
+      walletId: wallet.walletId,
+      network: zcash.ZcashNetwork.mainnet.ffiLabel,
+      accountFingerprint: metadata.fingerprint,
+      secureStorage: secrets,
+    ).updateMoves((moves) {
+      moves['cd' * 32] = const ZcashMoveRecord(
+        feeZatoshis: 15000,
+        expiryHeight: 100,
+        movedZatoshis: 100000000,
+        pool: 'orchard',
+      );
+      moves['ce' * 32] = const ZcashMoveRecord(
+        feeZatoshis: 15000,
+        expiryHeight: 100,
+        movedZatoshis: 85000,
+      );
+    });
+
+    expect(await wallet.memoOf('cd' * 32, minedHeight: 40), isNull);
+    expect(await wallet.memoOf('CE' * 32, minedHeight: 40), isNull);
+    expect(client.asked, isEmpty);
+    await wallet.exit();
+  });
+
+  test('a step of a migration that a restored wallet has no record of is not '
+      'asked of the node for its memo', () async {
+    // Two Orchard notes of 0.1 ZEC from block 20. In block 40 a ZIP 318
+    // preparation spent one and paid two notes of the wallet, less its fee,
+    // and in block 41 a transfer moved the other to Ironwood.
+    const fingerprint = 'fixture-account';
+    final preparation = 'e1' * 32;
+    final transfer = 'e2' * 32;
+    const half = (10000000 - zcash.zip318PreparationFeeZatoshis) ~/ 2;
+    zcash.ZcashScannedNote note(
+      String pool,
+      String tx,
+      int height,
+      int output,
+      int value,
+      int position,
+    ) => zcash.ZcashScannedNote(
+      height: height,
+      tx: tx,
+      output: output,
+      value: value,
+      pool: pool,
+      nullifier: '${pool == 'orchard' ? 'a' : 'b'}$position' * 32,
+      commitmentPosition: position,
+      recipient: 'uregtest1-wallet-$pool-note',
+      rseed: '11' * 32,
+      rho: '22' * 32,
+      noteVersion: pool == 'orchard' ? 'v2' : 'v3',
+    );
+    zcash.ZcashObservedSpend spend(String tx, int height, String nullifier) =>
+        zcash.ZcashObservedSpend(
+          height: height,
+          tx: tx,
+          pool: 'orchard',
+          nullifier: nullifier,
+          index: 0,
+        );
+    final first = note('orchard', 'e0' * 32, 20, 0, 10000000, 0);
+    final second = note('orchard', 'e0' * 32, 20, 1, 10000000, 1);
+    final state = zcash.ZcashWalletSyncState.atBirthday(
+      cursor: zcash.ZcashLightwalletdSyncCursor.origin(height: 1),
+      network: zcash.ZcashAddressNetwork.regtest,
+      accountFingerprint: fingerprint,
+    );
+    state.orchard.apply(
+      zcash.ZcashScanResult(
+        scannedBlocks: 22,
+        discoveredNotes: 4,
+        totalValue: 20000000 + 2 * half,
+        notes: [
+          first,
+          second,
+          note('orchard', preparation, 40, 0, half, 2),
+          note('orchard', preparation, 40, 1, half, 3),
+        ],
+        spends: [
+          spend(preparation, 40, first.nullifier!),
+          spend(transfer, 41, second.nullifier!),
+        ],
+        scannedHeightRange: const zcash.CompactBlockScanRange(
+          start: 20,
+          end: 41,
+        ),
+        orchardAnchor: 'cc' * 32,
+      ),
+      accountFingerprint: fingerprint,
+    );
+    state.ironwood.apply(
+      zcash.ZcashScanResult(
+        scannedBlocks: 22,
+        discoveredNotes: 1,
+        totalValue: 10000000 - zcash.zip318TransferFeeZatoshis,
+        notes: [
+          note(
+            'ironwood',
+            transfer,
+            41,
+            0,
+            10000000 - zcash.zip318TransferFeeZatoshis,
+            0,
+          ),
+        ],
+        scannedHeightRange: const zcash.CompactBlockScanRange(
+          start: 20,
+          end: 41,
+        ),
+        ironwoodAnchor: 'cc' * 32,
+      ),
+      accountFingerprint: fingerprint,
+    );
+    final client = MemoClient(chainName: 'test');
+    final (wallet, _) = await _orchardWallet(
+      'memo-restored-steps',
+      RecordingSendService(),
+      client,
+      state: state,
+    );
+    wallet.configureMemoReader((_) => fail('a step has no memo'));
+
+    expect(await wallet.memoOf(preparation, minedHeight: 40), isNull);
+    expect(await wallet.memoOf(transfer, minedHeight: 41), isNull);
+    expect(client.asked, isEmpty);
     await wallet.exit();
   });
 
