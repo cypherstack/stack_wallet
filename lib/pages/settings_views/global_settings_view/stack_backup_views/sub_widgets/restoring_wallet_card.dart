@@ -14,9 +14,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 
+import '../../../../../db/isar/main_db.dart';
 import '../../../../../models/wallet_restore_state.dart';
 import '../../../../../providers/stack_restore/stack_restoring_ui_state_provider.dart';
 import '../../../../../route_generator.dart';
+import '../../../../../services/zcash_sapling_parameters.dart';
 import '../../../../../themes/coin_icon_provider.dart';
 import '../../../../../themes/stack_colors.dart';
 import '../../../../../themes/theme_providers.dart';
@@ -25,10 +27,13 @@ import '../../../../../utilities/enums/stack_restoring_status.dart';
 import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/text_styles.dart';
 import '../../../../../utilities/util.dart';
+import '../../../../../utilities/zcash_sapling_parameters_gate.dart';
+import '../../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../../../wallets/wallet/impl/grin_wallet.dart';
 import '../../../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../../../wallets/wallet/impl/xelis_wallet.dart';
+import '../../../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../../../widgets/loading_indicator.dart';
 import '../../../../../widgets/rounded_container.dart';
@@ -47,6 +52,20 @@ class RestoringWalletCard extends ConsumerStatefulWidget {
 
 class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
   late final ChangeNotifierProvider<WalletRestoreState> provider;
+
+  /// Whether this is a Zcash wallet whose restore failed while the Sapling
+  /// parameters, which its retry asks for, are not on this device.
+  bool _withoutSaplingParameters = false;
+
+  Future<void> _checkSaplingParameters(StackRestoringStatus status) async {
+    if (ref.read(provider).coin is! Zcash) return;
+    final without =
+        status == StackRestoringStatus.failed &&
+        !await ZcashSaplingParameters.instance.isInstalled();
+    if (mounted && ref.read(provider).restoringState == status) {
+      setState(() => _withoutSaplingParameters = without);
+    }
+  }
 
   Future<void> _retry() async {
     final wallet = ref.read(provider).wallet!;
@@ -78,6 +97,25 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
 
         case GrinWallet():
           await wallet.init(isRestore: true);
+          break;
+
+        case ZcashWallet():
+          // A Zcash wallet is restored only once the Sapling parameters are
+          // on this device.
+          if (!await ensureZcashSaplingParameters(context: context)) {
+            throw StateError(
+              'A Zcash wallet is restored once the Sapling parameters are on '
+              'this device',
+            );
+          }
+          await wallet.init(isRestore: true);
+          // A restore that failed before this point did not mark the wallet
+          // as verified, and one that is not is removed at the next start.
+          try {
+            await wallet.info.setMnemonicVerified(isar: MainDB.instance.isar);
+          } catch (_) {
+            // Set already.
+          }
           break;
 
         default:
@@ -150,6 +188,7 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
   void initState() {
     provider = widget.provider;
     super.initState();
+    _checkSaplingParameters(ref.read(provider).restoringState);
   }
 
   @override
@@ -158,6 +197,14 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
     final restoringStatus = ref.watch(
       provider.select((value) => value.restoringState),
     );
+    ref.listen<StackRestoringStatus>(
+      provider.select((value) => value.restoringState),
+      (_, status) => _checkSaplingParameters(status),
+    );
+    final failure = _withoutSaplingParameters
+        ? "Unable to restore without the Sapling parameters. Tap icon to "
+              "retry."
+        : "Unable to restore. Tap icon to retry.";
     return !Util.isDesktop
         ? RestoringItemCard(
             left: SizedBox(
@@ -188,10 +235,7 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
             title:
                 "${ref.watch(provider.select((value) => value.walletName))} (${coin.ticker})",
             subTitle: restoringStatus == StackRestoringStatus.failed
-                ? Text(
-                    "Unable to restore. Tap icon to retry.",
-                    style: STextStyles.errorSmall(context),
-                  )
+                ? Text(failure, style: STextStyles.errorSmall(context))
                 : ref.watch(provider.select((value) => value.address)) != null
                 ? Text(
                     ref.watch(provider.select((value) => value.address))!,
@@ -277,10 +321,7 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
               title:
                   "${ref.watch(provider.select((value) => value.walletName))} (${coin.ticker})",
               subTitle: restoringStatus == StackRestoringStatus.failed
-                  ? Text(
-                      "Unable to restore. Tap icon to retry.",
-                      style: STextStyles.errorSmall(context),
-                    )
+                  ? Text(failure, style: STextStyles.errorSmall(context))
                   : ref.watch(provider.select((value) => value.address)) != null
                   ? Text(
                       ref.watch(provider.select((value) => value.address))!,

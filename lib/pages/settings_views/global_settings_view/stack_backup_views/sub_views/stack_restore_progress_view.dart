@@ -9,6 +9,7 @@
  */
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +29,8 @@ import '../../../../../utilities/enums/stack_restoring_status.dart';
 import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/text_styles.dart';
 import '../../../../../utilities/util.dart';
+import '../../../../../utilities/zcash_sapling_parameters_gate.dart';
+import '../../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../../widgets/conditional_parent.dart';
 import '../../../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../../../widgets/desktop/primary_button.dart';
@@ -153,7 +156,40 @@ class _StackRestoreProgressViewState
     return false;
   }
 
+  /// Whether the backup holds a Zcash wallet. One that does not name Zcash
+  /// at all is not decoded for it.
+  bool get _holdsZcash {
+    if (!widget.jsonString.contains('zcash')) return false;
+    try {
+      final wallets = (jsonDecode(widget.jsonString) as Map)['wallets'] as List;
+      return wallets.any(
+        (wallet) => AppConfig.getCryptoCurrencyFor(
+          (wallet as Map)['coinName'] as String,
+        ) is Zcash,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _restore() async {
+    if (_holdsZcash) {
+      // A Zcash wallet is restored only once the Sapling parameters are on
+      // this device, so they are asked for before the restore starts. When
+      // the user declines the download or stops waiting for it, the rest of
+      // the backup is restored, and the card of a Zcash wallet says why it
+      // failed and retries. When the download fails under a page put over
+      // the view meanwhile, as the lock screen, nothing is restored: the
+      // view takes away its own route, back to the backup, which can be
+      // restored again.
+      final ready = await ensureZcashSaplingParameters(context: context);
+      if (!mounted) return;
+      final route = ModalRoute.of(context);
+      if (!ready && route != null && !route.isCurrent) {
+        Navigator.of(context).removeRoute(route);
+        return;
+      }
+    }
     ref.refresh(stackRestoringUIStateProvider);
     final uiState = ref.read(stackRestoringUIStateProvider);
 
