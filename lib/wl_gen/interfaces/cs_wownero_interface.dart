@@ -1,6 +1,5 @@
 import '../../models/input.dart';
 import 'cs_monero_interface.dart';
-import 'cs_salvium_interface.dart' show WrappedWallet;
 
 export '../generated/cs_wownero_interface_impl.dart';
 

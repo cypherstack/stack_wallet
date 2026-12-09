@@ -51,10 +51,16 @@ abstract class AppConfig {
   }) {
     final _ticker = caseInsensitive ? ticker.toLowerCase() : ticker;
     try {
+      // Salvium is no longer supported, so swaps and purchases must not offer
+      // the Salvium wallets that are still listed.
       return coins.firstWhere(
         caseInsensitive
-            ? (e) => e.ticker.toLowerCase() == _ticker && e is! FrostCurrency
-            : (e) => e.ticker == _ticker && e is! FrostCurrency,
+            ? (e) =>
+                  e.ticker.toLowerCase() == _ticker &&
+                  e is! FrostCurrency &&
+                  e is! Salvium
+            : (e) =>
+                  e.ticker == _ticker && e is! FrostCurrency && e is! Salvium,
       );
     } catch (_) {
       return null;

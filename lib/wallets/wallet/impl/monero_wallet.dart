@@ -4,8 +4,6 @@ import 'package:compat/compat.dart' as lib_monero_compat;
 
 import '../../../utilities/amount/amount.dart';
 import '../../../wl_gen/interfaces/cs_monero_interface.dart';
-import '../../../wl_gen/interfaces/cs_salvium_interface.dart'
-    show WrappedWallet;
 import '../../crypto_currency/crypto_currency.dart';
 import '../intermediate/lib_monero_wallet.dart';
 import '../wallet_mixin_interfaces/sync_dependent_fee_estimate_interface.dart';

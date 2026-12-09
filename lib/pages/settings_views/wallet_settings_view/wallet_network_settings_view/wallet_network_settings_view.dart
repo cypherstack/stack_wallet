@@ -37,7 +37,6 @@ import '../../../../wallets/crypto_currency/coins/epiccash.dart';
 import '../../../../wallets/crypto_currency/coins/litecoin.dart';
 import '../../../../wallets/crypto_currency/coins/mimblewimblecoin.dart';
 import '../../../../wallets/crypto_currency/coins/monero.dart';
-import '../../../../wallets/crypto_currency/coins/salvium.dart';
 import '../../../../wallets/crypto_currency/coins/wownero.dart';
 import '../../../../wallets/crypto_currency/intermediate/cryptonote_currency.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
@@ -278,7 +277,6 @@ class _WalletNetworkSettingsViewState
     if (coin is Monero ||
         coin is Wownero ||
         coin is Epiccash ||
-        coin is Salvium ||
         coin is Mimblewimblecoin ||
         (coin is Litecoin &&
             ref.read(pWalletInfo(widget.walletId)).isMwebEnabled)) {
@@ -645,7 +643,6 @@ class _WalletNetworkSettingsViewState
                                 if (coin is Monero ||
                                     coin is Wownero ||
                                     coin is Epiccash ||
-                                    coin is Salvium ||
                                     coin is Mimblewimblecoin ||
                                     (coin is Litecoin &&
                                         ref.watch(

@@ -12,10 +12,11 @@ List<CryptoCurrency> creationCoins() {
   );
   expect(
     mainnet.map((coin) => coin.identifier).toSet(),
-    {...defaultWordCounts.keys, 'bitcoinFrost'},
+    {...defaultWordCounts.keys, 'bitcoinFrost', 'salvium'},
     reason:
         'Every configured main coin needs an explicit creation case. '
-        'Bitcoin FROST requires a separate multisig suite.',
+        'Bitcoin FROST requires a separate multisig suite. '
+        'Salvium is no longer supported and cannot be created.',
   );
   return [
     for (final id in defaultWordCounts.keys)

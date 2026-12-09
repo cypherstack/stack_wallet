@@ -1,5 +1,4 @@
 import '../../models/input.dart';
-import 'cs_salvium_interface.dart' show WrappedWallet;
 
 export '../generated/cs_monero_interface_impl.dart';
 
@@ -259,7 +258,6 @@ final class CsTransaction {
     required this.key,
     required this.timeStamp,
     required this.minConfirms,
-    this.salviumData,
   }) {
     if (fee.isNegative) throw Exception("negative fee");
     if (confirmations.isNegative) throw Exception("negative confirmations");
@@ -314,8 +312,6 @@ final class CsTransaction {
 
   /// Flag indicating whether the transaction is pending (i.e., not yet confirmed).
   bool get isPending => confirmations < minConfirms;
-
-  final ({int type, String typeDisplay, String asset})? salviumData;
 }
 
 // forwarding class
@@ -407,4 +403,13 @@ final class CsOutput {
     spent: spent,
     coinbase: coinbase,
   );
+}
+
+// lol...
+class WrappedWallet {
+  final Object _wallet;
+
+  const WrappedWallet(this._wallet);
+
+  T get<T>() => _wallet as T;
 }

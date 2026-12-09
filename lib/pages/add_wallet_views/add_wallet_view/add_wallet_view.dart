@@ -64,9 +64,14 @@ class _AddWalletViewState extends ConsumerState<AddWalletView> {
 
   String _searchTerm = "";
 
-  final _coinsTestnet = [...AppConfig.coins.where((e) => e.network.isTestNet)];
+  // Salvium is no longer supported so new Salvium wallets cannot be added.
+  final _coinsTestnet = [
+    ...AppConfig.coins.where((e) => e.network.isTestNet && e is! Salvium),
+  ];
   final _coins = [
-    ...AppConfig.coins.where((e) => e.network == CryptoCurrencyNetwork.main),
+    ...AppConfig.coins.where(
+      (e) => e.network == CryptoCurrencyNetwork.main && e is! Salvium,
+    ),
   ];
   final List<AddWalletListEntity> coinEntities = [];
   final List<AddWalletListEntity> coinTestnetEntities = [];

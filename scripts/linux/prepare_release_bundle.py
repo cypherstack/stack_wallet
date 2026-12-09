@@ -16,7 +16,6 @@ import sys
 WALLET_LIBRARIES = {
     "monero_libwallet2_api_c.so",
     "wownero_libwallet2_api_c.so",
-    "salvium_libwallet2_api_c.so",
 }
 
 

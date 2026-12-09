@@ -239,25 +239,27 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
               style: STextStyles.navBarTitle(context),
             ),
             actions: [
-              AspectRatio(
-                aspectRatio: 1,
-                child: AppBarIconButton(
-                  icon: SvgPicture.asset(
-                    Assets.svg.plus,
-                    width: 18,
-                    height: 18,
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.topNavIconPrimary,
+              // Salvium is no longer supported so new wallets cannot be added.
+              if (widget.coin is! Salvium)
+                AspectRatio(
+                  aspectRatio: 1,
+                  child: AppBarIconButton(
+                    icon: SvgPicture.asset(
+                      Assets.svg.plus,
+                      width: 18,
+                      height: 18,
+                      color: Theme.of(
+                        context,
+                      ).extension<StackColors>()!.topNavIconPrimary,
+                    ),
+                    onPressed: () {
+                      Navigator.of(context).pushNamed(
+                        CreateOrRestoreWalletView.routeName,
+                        arguments: CoinEntity(widget.coin),
+                      );
+                    },
                   ),
-                  onPressed: () {
-                    Navigator.of(context).pushNamed(
-                      CreateOrRestoreWalletView.routeName,
-                      arguments: CoinEntity(widget.coin),
-                    );
-                  },
                 ),
-              ),
             ],
           ),
           body: SafeArea(

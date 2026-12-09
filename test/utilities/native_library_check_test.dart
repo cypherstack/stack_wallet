@@ -19,7 +19,6 @@ const _notFound =
     "be found.\n (error code: 126)";
 
 final _monero = nativeLibraries[0];
-final _salvium = nativeLibraries[2];
 
 NativeLibraryCheckResult? _check(String? error, {required bool exists}) =>
     checkNativeLibrary(
@@ -67,7 +66,7 @@ void main() {
 
   test("file names", () {
     expect(_monero.fileName("windows"), _dll);
-    expect(_salvium.fileName("linux"), "salvium_libwallet2_api_c.so");
+    expect(_monero.fileName("linux"), "monero_libwallet2_api_c.so");
     expect(
       nativeLibraries[1].fileName("macos"),
       "WowneroWallet.framework/WowneroWallet",
@@ -186,11 +185,7 @@ void main() {
       checkNativeLibrariesOnStartup(
         os: "windows",
         executable: _exe,
-        open: (name) {
-          if (name != "salvium_libwallet2_api_c.dll") {
-            throw ArgumentError(_notFound);
-          }
-        },
+        open: (_) => throw ArgumentError(_notFound),
         // The Monero entry's file system check dies; Wownero's file is
         // present but won't load; secp256k1's check dies too.
         exists: (path) {

@@ -55,7 +55,6 @@ class NativeLibrary {
 bool _always() => true;
 bool _hasMonero() => AppConfig.coins.whereType<Monero>().isNotEmpty;
 bool _hasWownero() => AppConfig.coins.whereType<Wownero>().isNotEmpty;
-bool _hasSalvium() => AppConfig.coins.whereType<Salvium>().isNotEmpty;
 
 /// coinlib's secp256k1, named as in its secp256k1_io.dart. Every non
 /// cryptonote wallet needs it.
@@ -67,8 +66,8 @@ const secp256k1NativeLibrary = NativeLibrary(
 );
 
 /// Checked at startup in this order. The cryptonote names are the ones
-/// cs_monero, cs_wownero and cs_salvium pass to DynamicLibrary.open; their
-/// getters are private, so a rename there has to be mirrored here.
+/// cs_monero and cs_wownero pass to DynamicLibrary.open; their getters are
+/// private, so a rename there has to be mirrored here.
 const nativeLibraries = [
   NativeLibrary(
     displayName: "Monero wallets",
@@ -83,13 +82,6 @@ const nativeLibraries = [
     linux: "wownero_libwallet2_api_c.so",
     macos: "WowneroWallet.framework/WowneroWallet",
     isBundled: _hasWownero,
-  ),
-  NativeLibrary(
-    displayName: "Salvium wallets",
-    windows: "salvium_libwallet2_api_c.dll",
-    linux: "salvium_libwallet2_api_c.so",
-    macos: "SalviumWallet.framework/SalviumWallet",
-    isBundled: _hasSalvium,
   ),
   secp256k1NativeLibrary,
 ];

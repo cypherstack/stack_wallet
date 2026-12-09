@@ -31,7 +31,6 @@ import '../wallets/wallet/impl/bitcoin_frost_wallet.dart';
 import '../wallets/wallet/impl/epiccash_wallet.dart';
 import '../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../wallets/wallet/intermediate/cryptonote_wallet.dart';
-import '../wallets/wallet/intermediate/lib_salvium_wallet.dart';
 import '../wallets/wallet/wallet.dart';
 import '../wallets/wallet/wallet_mixin_interfaces/electrumx_interface.dart';
 import 'event_bus/events/wallet_added_event.dart';
@@ -92,15 +91,10 @@ class Wallets {
       );
       Logging.instance.d("Monero wallet: $walletId deleted");
     } else if (info.coin is Salvium) {
-      final path = await salviumWalletDir(
-        walletId: walletId,
-        appRoot: await StackFileSystem.applicationRootDirectory(),
-      );
-      final file = Directory(path);
-      final isExist = file.existsSync();
-
-      if (isExist) {
-        await file.delete(recursive: true);
+      final appRoot = await StackFileSystem.applicationRootDirectory();
+      final dir = Directory("${appRoot.path}/wallets/salvium/$walletId");
+      if (dir.existsSync()) {
+        await dir.delete(recursive: true);
       }
     } else {
       throw Exception("Not a valid CN coin");

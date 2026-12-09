@@ -86,9 +86,6 @@ class TxData {
   // wownero and monero specific
   final CsPendingTransaction? pendingTransaction;
 
-  // salvium
-  final CsPendingTransaction? pendingSalviumTransaction;
-
   // tezos specific
   final tezart.OperationsList? tezosOperationsList;
 
@@ -123,8 +120,6 @@ class TxData {
 
   final TxType type;
 
-  final bool salviumStakeTx;
-
   // Generic OP_RETURN data (hex string) - for Rosen Bridge and other protocols
   final String? opReturnData;
 
@@ -155,7 +150,6 @@ class TxData {
     this.chainId,
     this.solInstructions,
     this.pendingTransaction,
-    this.pendingSalviumTransaction,
     this.tezosOperationsList,
     this.sparkRecipients,
     this.otherData,
@@ -173,7 +167,6 @@ class TxData {
     this.overrideVersion,
     this.opReturnData,
     this.type = TxType.regular,
-    this.salviumStakeTx = false,
   }) : txids = List.unmodifiable(txids ?? (txid == null ? <String>[] : [txid]));
 
   Amount? get amount {
@@ -187,14 +180,6 @@ class TxData {
         if (pendingTransaction!.amount + fee!.raw == sum.raw) {
           return Amount(
             rawValue: pendingTransaction!.amount,
-            fractionDigits: recipients!.first.amount.fractionDigits,
-          );
-        }
-      }
-      if (pendingSalviumTransaction?.amount != null && fee != null) {
-        if (pendingSalviumTransaction!.amount + fee!.raw == sum.raw) {
-          return Amount(
-            rawValue: pendingSalviumTransaction!.amount,
             fractionDigits: recipients!.first.amount.fractionDigits,
           );
         }
@@ -231,14 +216,6 @@ class TxData {
           if (pendingTransaction!.amount + fee!.raw == sum.raw) {
             return Amount(
               rawValue: pendingTransaction!.amount,
-              fractionDigits: recipients!.first.amount.fractionDigits,
-            );
-          }
-        }
-        if (pendingSalviumTransaction?.amount != null && fee != null) {
-          if (pendingSalviumTransaction!.amount + fee!.raw == sum.raw) {
-            return Amount(
-              rawValue: pendingSalviumTransaction!.amount,
               fractionDigits: recipients!.first.amount.fractionDigits,
             );
           }
@@ -304,7 +281,6 @@ class TxData {
     BigInt? chainId,
     List<Instruction>? solInstructions,
     CsPendingTransaction? pendingTransaction,
-    CsPendingTransaction? pendingSalviumTransaction,
     int? jMintValue,
     List<int>? spendCoinIndexes,
     int? height,
@@ -362,8 +338,6 @@ class TxData {
       xelisPreparedTransaction:
           xelisPreparedTransaction ?? this.xelisPreparedTransaction,
       xelisSendAll: xelisSendAll ?? this.xelisSendAll,
-      pendingSalviumTransaction:
-          pendingSalviumTransaction ?? this.pendingSalviumTransaction,
       tezosOperationsList: tezosOperationsList ?? this.tezosOperationsList,
       sparkRecipients: sparkRecipients ?? this.sparkRecipients,
       sparkMints: sparkMints ?? this.sparkMints,
@@ -409,7 +383,6 @@ class TxData {
       'chainId: $chainId, '
       'solInstructions: $solInstructions, '
       'pendingTransaction: $pendingTransaction, '
-      'pendingSalviumTransaction: $pendingSalviumTransaction, '
       'tezosOperationsList: $tezosOperationsList, '
       'sparkRecipients: $sparkRecipients, '
       'sparkMints: $sparkMints, '

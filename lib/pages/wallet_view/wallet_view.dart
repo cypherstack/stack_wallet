@@ -52,9 +52,7 @@ import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/wallet/impl/bitcoin_frost_wallet.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
 import '../../wallets/wallet/impl/namecoin_wallet.dart';
-import '../../wallets/wallet/impl/salvium_wallet.dart';
 import '../../wallets/wallet/intermediate/cryptonote_wallet.dart';
-import '../../wallets/wallet/intermediate/lib_salvium_wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/cash_fusion_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
@@ -101,7 +99,6 @@ import '../ordinals/ordinals_view.dart';
 import '../paynym/paynym_claim_view.dart';
 import '../paynym/paynym_home_view.dart';
 import '../receive_view/receive_view.dart';
-import '../salvium_stake/salvium_create_stake_view.dart';
 import '../send_view/frost_ms/frost_send_view.dart';
 import '../send_view/send_view.dart';
 import '../settings_views/wallet_settings_view/wallet_network_settings_view/wallet_network_settings_view.dart';
@@ -1152,7 +1149,6 @@ class _WalletViewState extends ConsumerState<WalletView> {
                         },
                       ),
                     if (wallet is CoinControlInterface &&
-                        wallet is! SalviumWallet &&
                         ref.watch(
                           prefsChangeNotifierProvider.select(
                             (value) => value.enableCoinControl,
@@ -1302,17 +1298,6 @@ class _WalletViewState extends ConsumerState<WalletView> {
                           Navigator.of(context).pushNamed(
                             CashFusionView.routeName,
                             arguments: walletId,
-                          );
-                        },
-                      ),
-                    if (wallet is LibSalviumWallet)
-                      WalletNavigationBarItemData(
-                        label: "Staking",
-                        icon: const PaynymNavIcon(),
-                        onTap: () {
-                          Navigator.of(context).pushNamed(
-                            SalviumCreateStakeView.routeName,
-                            arguments: widget.walletId,
                           );
                         },
                       ),

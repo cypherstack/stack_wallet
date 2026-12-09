@@ -30,7 +30,6 @@ Highlights include:
     - [Namecoin](https://www.namecoin.org/)
     - [Particl](https://particl.io/)
     - [Peercoin](https://www.peercoin.net/)
-    - [Salvium](https://salvium.io/)
     - [Solana](https://solana.com/)
     - [Stellar](https://stellar.org/)
     - [Tezos](https://tezos.com/)

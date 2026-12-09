@@ -64,7 +64,7 @@ class PrepareReleaseBundleTest(unittest.TestCase):
         return {**os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"]}
 
     def test_all_wallets_are_nonexec_and_loadable(self):
-        for wallet in ("monero", "wownero", "salvium"):
+        for wallet in ("monero", "wownero"):
             self.copy_library(f"{wallet}_libwallet2_api_c.so")
         self.run_prepare()
         for path in (self.bundle / "lib").iterdir():

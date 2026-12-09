@@ -35,7 +35,7 @@ ArgParser argumentParser() => ArgParser()
   ..addFlag(
     'all-coins',
     negatable: false,
-    help: 'Accumulate all 24 wallets in one installation.',
+    help: 'Accumulate all 23 wallets in one installation.',
   )
   ..addFlag(
     'disposable-mobile',

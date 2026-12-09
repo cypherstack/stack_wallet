@@ -1,10 +1,11 @@
 import '../../../models/node_model.dart';
 import '../../../utilities/default_nodes.dart';
 import '../../../utilities/enums/derive_path_type_enum.dart';
-import '../../../wl_gen/interfaces/cs_salvium_interface.dart';
 import '../crypto_currency.dart';
 import '../intermediate/cryptonote_currency.dart';
 
+/// Salvium is no longer supported. This is kept so that existing Salvium
+/// wallets can still be listed and show their recovery phrase.
 class Salvium extends CryptonoteCurrency {
   Salvium(super.network) {
     _idMain = "salvium";
@@ -49,20 +50,9 @@ class Salvium extends CryptonoteCurrency {
   @override
   bool get torSupport => true;
 
+  // Salvium is no longer supported so there is nothing to use an address for.
   @override
-  bool validateAddress(String address) {
-    if (address.contains("111")) {
-      return false;
-    }
-    switch (network) {
-      case CryptoCurrencyNetwork.main:
-        return csSalvium.validateAddress(address, 0);
-      case CryptoCurrencyNetwork.test:
-        return csSalvium.validateAddress(address, 1);
-      default:
-        throw Exception("Unsupported network: $network");
-    }
-  }
+  bool validateAddress(String address) => false;
 
   @override
   NodeModel defaultNode({required bool isPrimary}) {

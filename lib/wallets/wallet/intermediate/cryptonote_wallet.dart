@@ -3,8 +3,7 @@ import 'package:meta/meta.dart';
 import '../../../models/input.dart';
 import '../../../models/keys/cw_key_data.dart';
 import '../../../wl_gen/interfaces/cs_monero_interface.dart'
-    show CsOutput, CsPendingTransaction, CsRecipient;
-import '../../../wl_gen/interfaces/cs_salvium_interface.dart';
+    show CsOutput, CsPendingTransaction, CsRecipient, WrappedWallet;
 import '../../crypto_currency/intermediate/cryptonote_currency.dart';
 import '../wallet_mixin_interfaces/coin_control_interface.dart';
 import '../wallet_mixin_interfaces/mnemonic_interface.dart';
