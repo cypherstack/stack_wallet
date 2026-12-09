@@ -7,7 +7,7 @@ These steps build the Linux desktop app and the Android app on Ubuntu 24.04
 
 | What | Needed for |
 |---|---|
-| [Flutter](https://docs.flutter.dev/install/manual) 3.47.2 | Every build |
+| [Flutter](https://docs.flutter.dev/install/manual) 3.50.1 | Every build |
 | The [Ubuntu packages](#ubuntu-packages) below | Every build |
 | [Rustup](https://rustup.rs/) | Every app, in both modes |
 | [Go](https://go.dev/doc/install) 1.24.1 or newer | Stack Wallet |
