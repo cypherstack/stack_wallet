@@ -11,6 +11,7 @@ import '../utilities/amount/amount_input_formatter.dart';
 import '../utilities/integer_input.dart';
 import '../utilities/text_styles.dart';
 import '../utilities/util.dart';
+import 'amount_keypad/amount_keypad_host.dart';
 import 'textfields/adaptive_text_field.dart';
 
 @immutable
@@ -283,7 +284,7 @@ class _EthFeeFormState extends State<EthFeeForm> {
           readOnly: false,
           autocorrect: false,
           enableSuggestions: false,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          keyboardType: AmountKeypadHost.keyboardType,
           inputFormatters: [
             AmountInputFormatter(
               controller: maxFeePerGasController,
@@ -324,7 +325,7 @@ class _EthFeeFormState extends State<EthFeeForm> {
           readOnly: false,
           autocorrect: false,
           enableSuggestions: false,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          keyboardType: AmountKeypadHost.keyboardType,
           inputFormatters: [
             AmountInputFormatter(
               controller: maxPriorityFeePerGasController,

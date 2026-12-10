@@ -13,6 +13,7 @@ import '../../utilities/amount/amount_field_relocalization.dart';
 import '../../utilities/amount/amount_input_formatter.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
+import '../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -501,7 +502,7 @@ class _DenominationSelector extends StatelessWidget {
           AdaptiveTextField(
             labelText: "Amount",
             controller: customAmountController,
-            keyboardType: const .numberWithOptions(decimal: true),
+            keyboardType: AmountKeypadHost.keyboardType,
             inputFormatters: [
               AmountInputFormatter(
                 controller: customAmountController,

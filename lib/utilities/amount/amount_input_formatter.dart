@@ -26,6 +26,13 @@ class AmountInputFormatter extends TextInputFormatter {
       ? max(decimals, 0)
       : max(decimals - unit!.shift, 0);
 
+  /// The one character this field accepts between the whole and the fraction
+  /// digits.
+  String get decimalSeparator => _decimalSeparator;
+
+  /// Whether this field takes fraction digits at all.
+  bool get allowsFraction => _maximumFractionDigits > 0;
+
   // Formatters are frequently constructed inline in build methods that
   // rebuild per keystroke, so the compiled patterns are cached globally
   // instead of per instance.
@@ -109,22 +116,12 @@ class AmountInputFormatter extends TextInputFormatter {
       return newValue;
     }
 
-    final recovery = _activeRecovery;
-    if (recovery != null && _continuesActiveComposition(recovery, oldValue)) {
-      final normalized = _normalizeDecimalKey(recovery.value, newValue);
-      if (_validPattern.hasMatch(normalized.text)) {
-        _clearRecovery();
-        return normalized;
-      }
-    }
-
-    newValue = _normalizeDecimalKey(oldValue, newValue);
-
     if (_validPattern.hasMatch(newValue.text)) {
       _clearRecovery();
       return newValue;
     }
 
+    final recovery = _activeRecovery;
     if (recovery != null && _continuesActiveComposition(recovery, oldValue)) {
       _clearRecovery();
       return recovery.value;
@@ -152,43 +149,6 @@ class AmountInputFormatter extends TextInputFormatter {
     // Never strip characters from the middle — joining the surrounding digits
     // would silently change the value ("1.5" must not become "15").
     return _validPrefix(newValue);
-  }
-
-  TextEditingValue _normalizeDecimalKey(
-    TextEditingValue oldValue,
-    TextEditingValue newValue,
-  ) {
-    // Android numeric keyboards do not all offer the locale's separator.
-    // Normalize one newly typed decimal key, but keep rejecting pasted or
-    // grouped input so that "1.234" is never silently reinterpreted.
-    if (_maximumFractionDigits == 0 ||
-        (_decimalSeparator != "." && _decimalSeparator != ",") ||
-        !_validPattern.hasMatch(oldValue.text) ||
-        newValue.text.length != oldValue.text.length + 1) {
-      return newValue;
-    }
-
-    int insertedAt = 0;
-    while (insertedAt < oldValue.text.length &&
-        oldValue.text.codeUnitAt(insertedAt) ==
-            newValue.text.codeUnitAt(insertedAt)) {
-      insertedAt++;
-    }
-    final inserted = newValue.text[insertedAt];
-    if ((inserted != "." && inserted != ",") ||
-        inserted == _decimalSeparator ||
-        newValue.text.replaceRange(insertedAt, insertedAt + 1, "") !=
-            oldValue.text) {
-      return newValue;
-    }
-
-    return newValue.copyWith(
-      text: newValue.text.replaceRange(
-        insertedAt,
-        insertedAt + 1,
-        _decimalSeparator,
-      ),
-    );
   }
 
   TextEditingValue _validPrefix(TextEditingValue value) {

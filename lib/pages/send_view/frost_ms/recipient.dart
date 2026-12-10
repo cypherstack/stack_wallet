@@ -14,8 +14,8 @@ import '../../../utilities/amount/amount_unit.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/text_styles.dart';
-import '../../../utilities/util.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
+import '../../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../../widgets/custom_buttons/blue_text_button.dart';
 import '../../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../../widgets/icon_widgets/qrcode_icon.dart';
@@ -473,12 +473,7 @@ class _RecipientState extends ConsumerState<Recipient> {
             onChanged: (_) {
               _updateRecipientData();
             },
-            keyboardType: Util.isDesktop
-                ? null
-                : const TextInputType.numberWithOptions(
-                    signed: false,
-                    decimal: true,
-                  ),
+            keyboardType: AmountKeypadHost.keyboardType,
             textAlign: TextAlign.right,
             inputFormatters: [
               AmountInputFormatter(

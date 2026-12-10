@@ -78,6 +78,7 @@ import 'utilities/util.dart';
 import 'wallets/crypto_currency/crypto_currency.dart';
 import 'wallets/isar/providers/all_wallets_info_provider.dart';
 import 'wallets/wallet/wallet_mixin_interfaces/spark_interface.dart';
+import 'widgets/amount_keypad/amount_keypad_host.dart';
 import 'widgets/crypto_notifications.dart';
 import 'wl_gen/interfaces/cs_monero_interface.dart';
 import 'wl_gen/interfaces/cs_wownero_interface.dart';
@@ -597,6 +598,9 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
   }
 
   @override
+  Future<bool> didPopRoute() async => AmountKeypadHost.dismiss();
+
+  @override
   void didChangeLocales(List<Locale>? locales) {
     ref.read(localeServiceChangeNotifierProvider).loadLocale();
     super.didChangeLocales(locales);
@@ -764,6 +768,7 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
       title: AppConfig.appName,
       onGenerateRoute: RouteGenerator.generateRoute,
       theme: stackThemeData(colorScheme),
+      builder: (context, child) => AmountKeypadHost(child: child!),
       home: CryptoNotifications(
         child: Util.isDesktop
             ? FutureBuilder(
