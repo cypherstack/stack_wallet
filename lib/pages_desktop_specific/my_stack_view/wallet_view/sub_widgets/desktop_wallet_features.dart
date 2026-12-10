@@ -98,7 +98,10 @@ enum WalletFeature {
   salviumStaking("Staking", "Staking"),
   sign("Sign/Verify", "Sign / Verify messages"),
   masternodes("Masternodes", "Manage masternodes"),
-  zcashMigration("Migrate", "Move Sapling and transparent funds to Ironwood"),
+  zcashMigration(
+    "Migrate",
+    "Move Sapling, Orchard and transparent funds to Ironwood",
+  ),
 
   // special cases
   clearSparkCache("", ""),

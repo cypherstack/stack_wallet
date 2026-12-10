@@ -1,6 +1,7 @@
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
 import 'zcash_database_delivery.dart';
+import 'zcash_orchard_migration.dart';
 import 'zcash_wallet_persistence.dart';
 
 /// A move to Ironwood that was handed to the node and that is not among the
@@ -13,6 +14,7 @@ final class ZcashMoveRecord {
     this.movedZatoshis = 0,
     this.pool = 'transparent',
     this.outpoints = const {},
+    this.orchardNote,
     this.awaitingReply = false,
   });
 
@@ -21,10 +23,10 @@ final class ZcashMoveRecord {
   factory ZcashMoveRecord.fromJson(Map<String, Object?> json) {
     final pool = json['pool'];
     final coins = json['outpoints'];
-    if (pool != 'transparent' ||
+    if ((pool != 'transparent' && pool != 'orchard') ||
         coins is! List ||
         json['awaiting'] is! bool ||
-        (json['awaiting'] == true && coins.isEmpty)) {
+        (pool == 'transparent' && json['awaiting'] == true && coins.isEmpty)) {
       throw const FormatException('invalid pending move');
     }
     for (final coin in coins) {
@@ -39,6 +41,7 @@ final class ZcashMoveRecord {
       movedZatoshis: json['moved'] as int,
       pool: pool as String,
       outpoints: coins.cast<String>().toSet(),
+      orchardNote: json['note'] as String?,
       awaitingReply: json['awaiting'] as bool,
     );
   }
@@ -59,6 +62,10 @@ final class ZcashMoveRecord {
   /// The coins the move spends, as `txid:index`.
   final Set<String> outpoints;
 
+  /// The nullifier of the note a transfer from Orchard spends: one whose
+  /// note is gone was spent by another transaction, and is never mined.
+  final String? orchardNote;
+
   /// An unanswered handoff may retry the original authorization in WalletDb.
   final bool awaitingReply;
 
@@ -70,6 +77,7 @@ final class ZcashMoveRecord {
     movedZatoshis: movedZatoshis,
     pool: pool,
     outpoints: outpoints,
+    orchardNote: orchardNote,
   );
 
   Map<String, Object?> toJson() => {
@@ -78,6 +86,7 @@ final class ZcashMoveRecord {
     'moved': movedZatoshis,
     'pool': pool,
     'outpoints': outpoints.toList(),
+    'note': ?orchardNote,
     'awaiting': awaitingReply,
   };
 }
@@ -98,6 +107,7 @@ final class ZcashEncryptedPendingSendStore extends ZcashWalletDatabase {
   String get kind => 'pending';
 
   static const _movesField = 'moves';
+  static const _orchardField = 'orchard_migration';
 
   static DatabaseDocument? _checked(DatabaseDocument? payload) {
     try {
@@ -149,6 +159,48 @@ final class ZcashEncryptedPendingSendStore extends ZcashWalletDatabase {
   Future<void> updateMoves(
     void Function(Map<String, ZcashMoveRecord> moves) change,
   ) => _update((payload) => _changeMoves(payload, change));
+
+  Future<ZcashMigrationRecord?> loadOrchardMigration() async =>
+      _orchardOf(await _read());
+
+  void _setMigration(
+    DatabaseDocument payload,
+    ZcashMigrationRecord? migration,
+  ) {
+    // An unreadable plan may still hold an unanswered transfer.
+    _orchardOf(payload);
+    if (migration == null) {
+      payload.remove(_orchardField);
+    } else {
+      payload[_orchardField] = migration.toJson();
+    }
+  }
+
+  Future<void> saveOrchardMigration(ZcashMigrationRecord? migration) =>
+      _update((payload) => _setMigration(payload, migration));
+
+  /// Store the approved step and its matching move atomically.
+  Future<void> updateMovesWithOrchardMigration(
+    void Function(Map<String, ZcashMoveRecord> moves) change,
+    ZcashMigrationRecord? migration,
+  ) => _update((payload) {
+    _changeMoves(payload, change);
+    _setMigration(payload, migration);
+  });
+
+  static ZcashMigrationRecord? _orchardOf(Map<String, Object?>? payload) {
+    final stored = payload?[_orchardField];
+    if (stored == null) return null;
+    try {
+      return ZcashMigrationRecord.fromJson(
+        (stored as Map).cast<String, Object?>(),
+      );
+    } on Object {
+      throw const ZcashStatePersistenceException(
+        'pending-send state holds a malformed Orchard migration',
+      );
+    }
+  }
 
   // An unreadable reservation may cover a submitted transaction. Do not
   // make its inputs available or drop the record on the next write.
