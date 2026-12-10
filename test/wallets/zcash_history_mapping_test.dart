@@ -320,6 +320,182 @@ void main() {
     expect(move.type, TransactionType.sentToSelf);
     expect(received(move), BigInt.from(8980000));
     expect(move.getFee(fractionDigits: 8).raw, BigInt.from(1020000));
+
+    // A transfer from Orchard also returns change to Orchard. Its row shows
+    // what the record says was moved, mined as before it was mined.
+    final transfer = _mapper
+        .transactions(
+          _history(sendMinedAt: 131),
+          moveFees: {_sendTxid: 1020000},
+          moveAmounts: {_sendTxid: 5000000},
+        )
+        .first;
+    expect(transfer.type, TransactionType.sentToSelf);
+    expect(received(transfer), BigInt.from(5000000));
+    expect(transfer.getFee(fractionDigits: 8).raw, BigInt.from(1020000));
+  });
+
+  test('a transfer from Orchard that the wallet has no record of, as after a '
+      'restore, shows what it moved and its fee', () {
+    // An Orchard note of ten million, then a transfer that spends it and
+    // pays five million to Ironwood and the change, less 15000, to Orchard.
+    final transferTxid = 'cc' * 32;
+    final state = zcash.ZcashWalletSyncState.atBirthday(
+      cursor: zcash.ZcashLightwalletdSyncCursor.origin(height: 131),
+      network: zcash.ZcashAddressNetwork.regtest,
+      accountFingerprint: 'account-a',
+    );
+    zcash.ZcashScannedNote note(
+      String tx,
+      int height,
+      String pool,
+      int value,
+      String nullifier,
+    ) => zcash.ZcashScannedNote(
+      height: height,
+      tx: tx,
+      output: 0,
+      value: value,
+      pool: pool,
+      nullifier: nullifier,
+      commitmentPosition: 0,
+      blockHash: _blockHash,
+    );
+    zcash.ZcashScanResult scan(
+      List<zcash.ZcashScannedNote> notes, [
+      List<zcash.ZcashObservedSpend> spends = const [],
+    ]) => zcash.ZcashScanResult(
+      scannedBlocks: 12,
+      discoveredNotes: notes.length,
+      totalValue: notes.fold(0, (sum, note) => sum + note.value),
+      scannedHeightRange: const zcash.CompactBlockScanRange(
+        start: 120,
+        end: 131,
+      ),
+      notes: notes,
+      spends: spends,
+    );
+    state.orchard.apply(
+      scan(
+        [
+          note(_receiveTxid, 120, 'orchard', 10000000, _sourceNullifier),
+          note(transferTxid, 130, 'orchard', 4985000, _changeNullifier),
+        ],
+        [
+          zcash.ZcashObservedSpend(
+            height: 130,
+            tx: transferTxid,
+            pool: 'orchard',
+            nullifier: _sourceNullifier,
+            index: 0,
+            blockHash: _blockHash,
+          ),
+        ],
+      ),
+      accountFingerprint: 'account-a',
+    );
+    state.ironwood.apply(
+      scan([note(transferTxid, 130, 'ironwood', 5000000, _otherNullifier)]),
+      accountFingerprint: 'account-a',
+    );
+    final ironwood = ZcashWalletSnapshot.ironwoodReceivedOf(state);
+    expect(ironwood, {transferTxid: 5000000});
+
+    TransactionV2 row(Map<String, int> ironwoodReceived) => _mapper
+        .transactions(state.history(), ironwoodReceived: ironwoodReceived)
+        .firstWhere(
+          (tx) => tx.txid == zcash.reverseTxidByteOrder(transferTxid),
+        );
+    final transfer = row(ironwood);
+    expect(transfer.type, TransactionType.sentToSelf);
+    expect(
+      transfer.getAmountReceivedInThisWallet(fractionDigits: 8).raw,
+      BigInt.from(5000000),
+    );
+    expect(transfer.getFee(fractionDigits: 8).raw, BigInt.from(15000));
+
+    // Without what it paid to Ironwood it is not known for one.
+    expect(row(const {}).type, isNot(TransactionType.sentToSelf));
+  });
+
+  test('a note preparation that the wallet has no record of, as after a '
+      'restore, is a transfer to self with its fee, from NU6.3', () {
+    // An Orchard note of ten million, then a preparation that spends it and
+    // pays two notes of the wallet, less the fee of its 16 actions.
+    final preparationTxid = 'dd' * 32;
+    final state = zcash.ZcashWalletSyncState.atBirthday(
+      cursor: zcash.ZcashLightwalletdSyncCursor.origin(height: 131),
+      network: zcash.ZcashAddressNetwork.regtest,
+      accountFingerprint: 'account-a',
+    );
+    zcash.ZcashScannedNote note(
+      String tx,
+      int height,
+      int output,
+      int value,
+      String nullifier,
+    ) => zcash.ZcashScannedNote(
+      height: height,
+      tx: tx,
+      output: output,
+      value: value,
+      pool: 'orchard',
+      nullifier: nullifier,
+      commitmentPosition: output,
+      blockHash: _blockHash,
+    );
+    const half = (10000000 - zcash.zip318PreparationFeeZatoshis) ~/ 2;
+    state.orchard.apply(
+      zcash.ZcashScanResult(
+        scannedBlocks: 12,
+        discoveredNotes: 3,
+        totalValue: 10000000 + 2 * half,
+        scannedHeightRange: const zcash.CompactBlockScanRange(
+          start: 120,
+          end: 131,
+        ),
+        notes: [
+          note(_receiveTxid, 120, 0, 10000000, _sourceNullifier),
+          note(preparationTxid, 130, 0, half, _changeNullifier),
+          note(preparationTxid, 130, 1, half, _otherNullifier),
+        ],
+        spends: [
+          zcash.ZcashObservedSpend(
+            height: 130,
+            tx: preparationTxid,
+            pool: 'orchard',
+            nullifier: _sourceNullifier,
+            index: 0,
+            blockHash: _blockHash,
+          ),
+        ],
+      ),
+      accountFingerprint: 'account-a',
+    );
+
+    TransactionV2 row(int? nu63ActivationHeight) => _mapper
+        .transactions(
+          state.history(),
+          nu63ActivationHeight: nu63ActivationHeight,
+        )
+        .firstWhere(
+          (tx) => tx.txid == zcash.reverseTxidByteOrder(preparationTxid),
+        );
+    final preparation = row(125);
+    expect(preparation.type, TransactionType.sentToSelf);
+    expect(
+      preparation.getAmountReceivedInThisWallet(fractionDigits: 8).raw,
+      BigInt.from(2 * half),
+    );
+    expect(
+      preparation.getFee(fractionDigits: 8).raw,
+      BigInt.from(zcash.zip318PreparationFeeZatoshis),
+    );
+
+    // Before NU6.3 an Orchard bundle could pay others, and without the
+    // height it is not known: either is listed as a send.
+    expect(row(131).type, TransactionType.outgoing);
+    expect(row(null).type, TransactionType.outgoing);
   });
 
   test('what a send pays the wallet as well as others is received, and not '

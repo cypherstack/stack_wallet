@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stackwallet/wallets/wallet/intermediate/zcash_orchard_migration.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_pending_send_store.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_persistence.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_state.dart';
@@ -234,6 +235,189 @@ void main() {
     moves = await store().loadMoves();
     expect(moves.keys.toSet(), {'88' * 32, '99' * 32});
     expect(moves.values.map((move) => move.outpoints), everyElement(isEmpty));
+  });
+
+  group('the migration of Orchard funds', () {
+    late Directory directory;
+    late MemorySecrets secrets;
+    late String path;
+    ZcashEncryptedPendingSendStore store() => ZcashEncryptedPendingSendStore(
+      path: path,
+      walletId: 'wallet-id',
+      network: 'main',
+      accountFingerprint: 'account-a',
+      secureStorage: secrets,
+    );
+
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('zcash_pending_store_');
+      secrets = MemorySecrets();
+      path = '${directory.path}/wallet.pending';
+    });
+    tearDown(() => directory.delete(recursive: true));
+
+    ZcashMigrationRecord migration({bool stopped = false}) =>
+        ZcashMigrationRecord(
+          steps: [
+            ZcashMigrationStep(
+              kind: ZcashMigrationStepKind.preparation,
+              broadcastHeight: 3500000,
+              expiryHeight: 3594240,
+              inputs: [
+                ZcashMigrationInput.note(
+                  nullifier: '61' * 32,
+                  valueZatoshis: 300000000,
+                ),
+              ],
+              outputs: const [200015000, 99905000],
+              state: ZcashMigrationStepState.sent,
+              txid: 'ab' * 32,
+              transactionHex: '0a0b',
+              spends: ['61' * 32],
+            ),
+            const ZcashMigrationStep(
+              kind: ZcashMigrationStepKind.transfer,
+              broadcastHeight: 3500100,
+              expiryHeight: 3594240,
+              denominationZatoshis: 200000000,
+              fundingZatoshis: 200015000,
+            ),
+          ],
+          plannedAtHeight: 3499990,
+          residualZatoshis: 99905000,
+          shiftedBlocks: 120,
+          stopped: stopped,
+        );
+
+    test('is kept encrypted, and read back as it was saved', () async {
+      // Nothing was saved yet.
+      expect(await store().loadOrchardMigration(), isNull);
+      await store().saveOrchardMigration(migration());
+      expect(await File(path).readAsString(), isNot(contains('61' * 32)));
+      expect((await store().load()).records, isEmpty);
+      expect(await store().loadMoves(), isEmpty);
+      final kept = (await store().loadOrchardMigration())!;
+      expect(kept.toJson(), migration().toJson());
+      expect(kept.steps.first.spends, ['61' * 32]);
+      expect(kept.steps.first.state, ZcashMigrationStepState.sent);
+      expect(kept.shiftedBlocks, 120);
+      await store().saveOrchardMigration(migration(stopped: true));
+      expect((await store().loadOrchardMigration())!.stopped, isTrue);
+    });
+
+    test('a save of the pending sends or the moves keeps it, its save keeps '
+        'them, and clearing it removes only it', () async {
+      await store().saveOrchardMigration(migration());
+      // A save of the pending sends, as a refresh makes, and an update of
+      // the moves, as a broadcast of the migration makes, keep it.
+      await store().save(zcash.IronwoodPendingSendState());
+      await store().updateMoves(
+        (moves) => moves['ab' * 32] = ZcashMoveRecord(
+          feeZatoshis: 80000,
+          expiryHeight: 3594240,
+          pool: 'orchard',
+          orchardNote: '62' * 32,
+          transactionHex: '0a0b',
+        ),
+      );
+      expect(
+        (await store().loadOrchardMigration())!.toJson(),
+        migration().toJson(),
+      );
+      final move = (await store().loadMoves())['ab' * 32]!;
+      expect(move.pool, 'orchard');
+      expect(move.orchardNote, '62' * 32);
+      expect(move.movedZatoshis, 0);
+
+      // Saving it keeps the moves.
+      await store().saveOrchardMigration(migration(stopped: true));
+      expect((await store().loadMoves()).keys, ['ab' * 32]);
+      expect((await store().load()).records, isEmpty);
+
+      await store().saveOrchardMigration(null);
+      expect(await store().loadOrchardMigration(), isNull);
+      expect((await store().loadMoves()).keys, ['ab' * 32]);
+      await _rewritePayload(
+        path,
+        secrets,
+        (payload) => expect(payload.containsKey('orchard_migration'), isFalse),
+      );
+    });
+
+    test('a move and the migration are saved in one write, which keeps the '
+        'pending sends and the other moves', () async {
+      await store().updateMoves(
+        (moves) => moves['77' * 32] = const ZcashMoveRecord(
+          feeZatoshis: 15000,
+          expiryHeight: 83,
+        ),
+      );
+      await store().saveOrchardMigration(migration());
+      await _rewritePayload(
+        path,
+        secrets,
+        (payload) => payload['orchard_migration'] = {'steps': 'all'},
+      );
+
+      // It replaces a record that does not read.
+      await store().updateMovesWithOrchardMigration(
+        (moves) => moves['ab' * 32] = const ZcashMoveRecord(
+          feeZatoshis: 80000,
+          expiryHeight: 3594240,
+          pool: 'orchard',
+          transactionHex: '0a0b',
+        ),
+        migration(stopped: true),
+      );
+      expect((await store().loadMoves()).keys, ['77' * 32, 'ab' * 32]);
+      expect((await store().loadOrchardMigration())!.stopped, isTrue);
+      expect((await store().load()).records, isEmpty);
+
+      await store().updateMovesWithOrchardMigration(
+        (moves) => moves.remove('ab' * 32),
+        null,
+      );
+      expect((await store().loadMoves()).keys, ['77' * 32]);
+      expect(await store().loadOrchardMigration(), isNull);
+    });
+
+    test(
+      'one that does not read is reported, and costs nothing else',
+      () async {
+        await store().updateMoves(
+          (moves) => moves['77' * 32] = const ZcashMoveRecord(
+            feeZatoshis: 15000,
+            expiryHeight: 83,
+          ),
+        );
+        await store().saveOrchardMigration(migration());
+        await _rewritePayload(
+          path,
+          secrets,
+          (payload) => payload['orchard_migration'] = {'steps': 'all'},
+        );
+
+        await expectLater(
+          store().loadOrchardMigration(),
+          throwsA(
+            isA<ZcashStatePersistenceException>().having(
+              (error) => error.message,
+              'message',
+              'pending-send state holds a malformed Orchard migration',
+            ),
+          ),
+        );
+        // The sends and the moves read as before.
+        expect((await store().load()).records, isEmpty);
+        expect((await store().loadMoves()).keys, ['77' * 32]);
+        // A new migration replaces it.
+        await store().saveOrchardMigration(migration());
+        expect(
+          (await store().loadOrchardMigration())!.toJson(),
+          migration().toJson(),
+        );
+      },
+    );
   });
 }
 
