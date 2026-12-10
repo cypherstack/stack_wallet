@@ -80,7 +80,46 @@ class ZcashWalletSnapshot {
     this.unanchoredNotes = const {},
     this.transparentCoins = const {},
     this.saplingNotes = const {},
+    this.ironwoodReceived = const {},
+    this.orchardNotes = const {},
   });
+
+  /// What each transaction paid to the wallet's Ironwood notes, by protocol
+  /// txid: the part of a transfer from Orchard that was moved, which the
+  /// history adds up with the Orchard change.
+  final Map<String, int> ironwoodReceived;
+
+  /// The [ironwoodReceived] of [state].
+  static Map<String, int> ironwoodReceivedOf(zcash.ZcashWalletSyncState state) {
+    final mined = state.minedHistory;
+    if (mined != null) {
+      return {
+        for (final row in mined.entries)
+          if ((row.ironwoodReceived ?? 0) > 0)
+            row.protocolTxid: row.ironwoodReceived!,
+      };
+    }
+    final received = <String, int>{};
+    for (final note in state.ironwood.notes) {
+      received[note.tx] = (received[note.tx] ?? 0) + note.value;
+    }
+    return received;
+  }
+
+  /// The nullifiers of the wallet's unspent Orchard notes. A transfer from
+  /// Orchard that is not mined spends one of them, and one whose note is
+  /// gone from here was spent by another transaction.
+  final Set<String> orchardNotes;
+
+  /// The [orchardNotes] of [state].
+  static Set<String> orchardNotesOf(zcash.ZcashWalletSyncState state) {
+    final spent = {for (final spend in state.orchard.spends) spend.nullifier};
+    return {
+      for (final note in state.orchard.notes)
+        if (note.nullifier != null && !spent.contains(note.nullifier))
+          note.nullifier!,
+    };
+  }
 
   /// What [saved] holds of the wallet.
   factory ZcashWalletSnapshot.of(ZcashPersistedWalletState saved) {
@@ -96,6 +135,8 @@ class ZcashWalletSnapshot {
       unanchoredNotes: unanchoredNotesOf(state, saved.observedChainHeight),
       transparentCoins: transparentCoinsOf(state),
       saplingNotes: saplingNotesOf(state),
+      ironwoodReceived: ironwoodReceivedOf(state),
+      orchardNotes: orchardNotesOf(state),
     );
   }
 
@@ -126,9 +167,6 @@ class ZcashWalletSnapshot {
   /// The value of each note a send can spend, by nullifier: the unspent
   /// Ironwood notes. Funds of the other pools count towards the total only.
   ///
-  /// The backend's own spendable count is not used. It wants each note's
-  /// witness, which the wallet keeps only up to the anchor of a send, and
-  /// which a send makes when it does not find it.
   final Map<String, int> spendableNotes;
 
   /// The upstream four-confirmation balance excludes pending spends, locks
@@ -359,6 +397,17 @@ class ZcashStackStateMapper {
   /// A send that pays [ownAddresses] only, as a move of funds to Ironwood
   /// does, is a transfer to self. [moveFees] has the fee of each move of
   /// transparent coins, by txid: the wallet has no other record of them.
+  /// [moveAmounts] has what each move brought to Ironwood.
+  /// A transfer from Orchard that the wallet has no record of, as in a
+  /// wallet restored from its phrase, is known by its shape: it spends
+  /// Orchard notes, pays notes of the wallet only, Ironwood among them, and
+  /// what it spends less what comes back is the fee of a ZIP 318
+  /// transfer. [ironwoodReceived] has what each transaction paid to
+  /// Ironwood, by protocol txid, which is what such a transfer moved. So is
+  /// a note preparation of a migration: from NU6.3, at
+  /// [nu63ActivationHeight], it spends Orchard notes and pays Orchard notes
+  /// of the wallet only, and what it spends less what comes back is the
+  /// fee of a ZIP 318 preparation.
   /// Those of [unminedMoves] that [history] does not hold are listed as not
   /// confirmed.
   /// Those of [expiredMoves] that it does not hold are listed as expired.
@@ -370,7 +419,11 @@ class ZcashStackStateMapper {
     Set<String> ownAddresses = const {},
     List<ZcashUnminedMove> expiredMoves = const [],
     Map<String, int> moveFees = const {},
+    Map<String, int> moveAmounts = const {},
     List<ZcashUnminedMove> unminedMoves = const [],
+    Map<String, int> ironwoodReceived = const {},
+    int? nu63ActivationHeight,
+    String network = 'regtest',
   }) {
     final mined = {
       for (final entry in history.entries) entry.txid.toLowerCase(),
@@ -386,6 +439,10 @@ class ZcashStackStateMapper {
           timestamps[entry.txid],
           ownAddresses,
           moveFees[entry.txid.toLowerCase()],
+          moveAmounts[entry.txid.toLowerCase()],
+          ironwoodReceived[entry.protocolTxid],
+          nu63ActivationHeight,
+          network,
         ),
       if (chainHeight != null)
         for (final record in expiredSends(history, pendingSends, chainHeight))
@@ -432,10 +489,32 @@ class ZcashStackStateMapper {
     int? timestamp,
     Set<String> ownAddresses,
     int? moveFee,
+    int? moveAmount,
+    int? ironwoodReceived,
+    int? nu63ActivationHeight,
+    String network,
   ) {
-    // The scan reports a fee only for transparent activity, and the wallet's
-    // own sends and moves record theirs. When none does, the amount of a
-    // send includes its fee.
+    if (pending == null && moveFee == null && moveAmount == null) {
+      if (isUnrecordedOrchardTransfer(
+        entry,
+        ironwoodReceived,
+        network: network,
+      )) {
+        moveFee = entry.feeZatoshis ?? -entry.netZatoshis;
+        moveAmount =
+            entry.poolCrossingValue ??
+            entry.ironwoodReceived ??
+            ironwoodReceived;
+      } else if (isUnrecordedOrchardPreparation(
+        entry,
+        nu63ActivationHeight,
+        network: network,
+      )) {
+        moveFee = entry.feeZatoshis ?? -entry.netZatoshis;
+      }
+    }
+    // Compact history can lack the fee. When the wallet has no local
+    // record either, the displayed amount includes that unknown fee.
     final feeZatoshis = entry.feeZatoshis ?? pending?.feeZatoshis ?? moveFee;
     // A move whose coins were read before the block that holds it, as while
     // the node's answer for them is behind: the history has only what it
@@ -475,6 +554,9 @@ class ZcashStackStateMapper {
         // What the wallet sent to itself, not the change with it.
         if (toSelf && pending != null)
           _output(pending.amountZatoshis, walletOwns: true)
+        // What a recorded move moved, not the change with it either.
+        else if (toSelf && moveAmount != null)
+          _output(moveAmount, walletOwns: true)
         else if (entry.receivedZatoshis > 0)
           _output(entry.receivedZatoshis, walletOwns: true),
       ],
@@ -490,6 +572,79 @@ class ZcashStackStateMapper {
         pools: entry.pools.toList()..sort(),
       ),
     );
+  }
+
+  /// Whether [entry], which paid [ironwoodReceived] to the wallet's Ironwood
+  /// notes, has the shape of a ZIP 318 transfer from Orchard to the wallet's
+  /// own Ironwood receiver. See [transactions].
+  static bool isUnrecordedOrchardTransfer(
+    zcash.ZcashHistoryEntry entry,
+    int? ironwoodReceived, {
+    String network = 'regtest',
+  }) {
+    // ZIP 318 classification is append-only. An unrecognized code, like
+    // zero, supplies no evidence for releasing the memo privacy guard.
+    switch (entry.zip318Kind) {
+      case 3:
+        return true;
+      case 1 || 2:
+        return false;
+    }
+    return (entry.ironwoodReceived ?? ironwoodReceived ?? 0) > 0 &&
+        entry.unvaluedSpends == 0 &&
+        entry.pools.contains('orchard') &&
+        entry.pools.every((pool) => pool == 'orchard' || pool == 'ironwood') &&
+        _paysMigrationFee(entry, network, preparation: false);
+  }
+
+  /// Whether [entry] has the shape of a ZIP 318 note preparation: from
+  /// NU6.3, at [nu63ActivationHeight], an Orchard bundle pays only the
+  /// addresses its notes were spent from, and a preparation pays the
+  /// wallet's own Orchard notes, less the fee of its 16 actions. See
+  /// [transactions].
+  static bool isUnrecordedOrchardPreparation(
+    zcash.ZcashHistoryEntry entry,
+    int? nu63ActivationHeight, {
+    String network = 'regtest',
+  }) {
+    switch (entry.zip318Kind) {
+      case 2:
+        return true;
+      case 1 || 3:
+        return false;
+    }
+    return nu63ActivationHeight != null &&
+        entry.height >= nu63ActivationHeight &&
+        entry.unvaluedSpends == 0 &&
+        entry.receivedZatoshis > 0 &&
+        entry.pools.length == 1 &&
+        entry.pools.contains('orchard') &&
+        _paysMigrationFee(entry, network, preparation: true);
+  }
+
+  // A step signed before the reduction can still be mined at the old fee.
+  // Only query the native rate for a candidate with a smaller difference.
+  static bool _paysMigrationFee(
+    zcash.ZcashHistoryEntry entry,
+    String network, {
+    required bool preparation,
+  }) {
+    final paid = -entry.netZatoshis;
+    final legacy = preparation
+        ? zcash.zip318PreparationFeeZatoshis
+        : zcash.zip318TransferFeeZatoshis;
+    if (paid <= 0 ||
+        paid > legacy ||
+        entry.height <= 0 ||
+        entry.height > 0xffffffff) {
+      return false;
+    }
+    if (paid == legacy) return true;
+    final fees = zcash.NativeZcashFees(
+      network: network,
+      targetHeight: entry.height,
+    );
+    return paid == (preparation ? fees.preparation : fees.transfer);
   }
 
   /// A submitted send that no block contains yet. Its change is not known

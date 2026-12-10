@@ -237,6 +237,17 @@ class ZcashMoveException implements Exception {
   String toString() => message;
 }
 
+/// A migration that was signed although its start failed, or may have been:
+/// the next sync goes on with it.
+class ZcashMigrationStartedException extends ZcashMoveException {
+  const ZcashMigrationStartedException()
+    : super(
+        'The wallet was interrupted while the migration was started. If it '
+        'started, it goes on with the next sync, and is shown here. Stop it '
+        'here if you do not want it.',
+      );
+}
+
 /// A chosen coin that a move cannot take now, with why. [valueZatoshis] is
 /// null for a coin the wallet does not hold.
 typedef ZcashUnmovableCoin = ({
@@ -1213,4 +1224,16 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
       rethrow;
     }
   }
+}
+
+/// A migration transaction the wallet cannot build yet, and builds at a
+/// later sync: a note it spends needs more confirmations, or no anchor
+/// boundary of ZIP 318 holds it yet.
+class ZcashMigrationNotYetException implements Exception {
+  const ZcashMigrationNotYetException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }
