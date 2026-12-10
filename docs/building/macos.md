@@ -7,7 +7,7 @@ the build fits together, see the [overview](../building.md).
 
 | What | Needed for |
 |---|---|
-| [Flutter](https://docs.flutter.dev/install/manual) 3.47.2 | Every build |
+| [Flutter](https://docs.flutter.dev/install/manual) 3.50.1 | Every build |
 | Your usual Xcode | Building the app, in both modes |
 | Xcode **27.0**, release build **27A266a**, installed next to your usual Xcode | Source mode, the default: dnix builds its four packages with it, including during `flutter test`. It doesn't need to be selected; see [Install Xcode 27.0](#install-xcode-270) |
 | [Homebrew](https://brew.sh/) packages below | Every build |

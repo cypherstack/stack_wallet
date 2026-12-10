@@ -1,7 +1,7 @@
 # Building
 
 Stack Wallet, Stack Duo and Campfire are built from this repository with
-Flutter **3.47.2**. Follow the guide for the computer you build on:
+Flutter **3.50.1**. Follow the guide for the computer you build on:
 
 | Your computer | What it builds | Guide |
 |---|---|---|

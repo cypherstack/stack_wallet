@@ -14,8 +14,8 @@ description: PLACEHOLDER
 version: PLACEHOLDER_V+PLACEHOLDER_B
 
 environment:
-  sdk: ">=3.13.0 <4.0.0"
-  flutter: ^3.47.2
+  sdk: ">=3.14.0 <4.0.0"
+  flutter: ^3.50.1
 
 dependencies:
   flutter:
@@ -193,8 +193,8 @@ dependencies:
   lottie: ^3.3.2
   file_picker: ^10.3.3
   connectivity_plus: ^7.3.1
-  isar_community: 3.3.2
-  isar_community_flutter_libs: 3.3.2
+  isar_community: 3.4.1
+  isar_community_flutter_libs: 3.4.1
   dropdown_button2: ^2.1.3
   string_validator: ^0.3.0
   equatable: ^2.0.5
@@ -294,12 +294,12 @@ dev_dependencies:
   hive_test: ^1.0.1
   mockito: ^5.6.4
   mockingjay: ^0.2.0
-  analyzer: ^10.2.0
+  analyzer: ^14.0.0
   import_sorter: ^4.6.0
   flutter_lints: ^3.0.1
-  isar_community_generator: 3.3.2
-  # Later drift_dev releases require analyzer >=13; Isar supports <11.
-  drift_dev: 2.34.0
+  isar_community_generator: 3.4.1
+  # Keep drift_dev on the same minor version as drift.
+  drift_dev: 2.34.6
 
 flutter_native_splash:
   image: assets/icon/splash.png
@@ -346,7 +346,7 @@ dependency_overrides:
   decimal: ^3.2.4
 
   # xelis override
-  freezed: ^3.1.0
+  freezed: ^4.0.1
   freezed_annotation: ^3.1.0
 
 # %%ENABLE_ISAR%%
