@@ -212,6 +212,7 @@ import 'pages/wallet_view/transaction_views/tx_v2/transaction_v2_details_view.da
 import 'pages/wallet_view/wallet_view.dart';
 import 'pages/wallets_view/wallets_overview.dart';
 import 'pages/wallets_view/wallets_view.dart';
+import 'pages/zcash_migration/zcash_migration_view.dart';
 import 'pages_desktop_specific/address_book_view/desktop_address_book.dart';
 import 'pages_desktop_specific/addresses/desktop_wallet_addresses_view.dart';
 import 'pages_desktop_specific/cashfusion/desktop_cashfusion_view.dart';
@@ -1032,6 +1033,16 @@ class RouteGenerator {
             builder: (_) => AppConfig.hasFeature(AppFeature.tor)
                 ? FusionProgressView(walletId: args)
                 : throw Exception("Tor not configured in prebuild setup"),
+            settings: RouteSettings(name: settings.name),
+          );
+        }
+        return _routeError("${settings.name} invalid args: ${args.toString()}");
+
+      case ZcashMigrationView.routeName:
+        if (args is String) {
+          return getRoute(
+            shouldUseMaterialRoute: useMaterialPageRoute,
+            builder: (_) => ZcashMigrationView(walletId: args),
             settings: RouteSettings(name: settings.name),
           );
         }
