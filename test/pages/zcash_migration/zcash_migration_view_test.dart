@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
@@ -13,6 +14,7 @@ import 'package:stackwallet/pages/wallet_view/wallet_view.dart';
 import 'package:stackwallet/pages/zcash_migration/zcash_migration_view.dart';
 import 'package:stackwallet/providers/global/prefs_provider.dart';
 import 'package:stackwallet/providers/global/wallets_provider.dart';
+import 'package:stackwallet/services/tor_service.dart';
 import 'package:stackwallet/services/wallets.dart';
 import 'package:stackwallet/services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import 'package:stackwallet/services/event_bus/global_event_bus.dart';
@@ -22,14 +24,18 @@ import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/amount/amount_formatter.dart';
 import 'package:stackwallet/utilities/amount/amount_unit.dart';
 import 'package:stackwallet/utilities/prefs.dart';
+import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/providers/wallet_info_provider.dart';
 import 'package:stackwallet/wallets/models/tx_data.dart';
 import 'package:stackwallet/wallets/wallet/impl/zcash_wallet.dart';
+import 'package:stackwallet/wallets/wallet/intermediate/zcash_orchard_migration.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_send.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
+import 'package:stackwallet/widgets/desktop/desktop_dialog.dart';
 import 'package:stackwallet/widgets/desktop/primary_button.dart';
+import 'package:stackwallet/widgets/desktop/secondary_button.dart';
 
 import '../../sample_data/theme_json.dart';
 
@@ -42,13 +48,97 @@ bool _enabled(WidgetTester tester, ZcashMovablePool pool) => tester
     .widget<PrimaryButton>(find.byKey(Key('zcash_move_${pool.name}')))
     .enabled;
 
+const _noOrchard = ZcashOrchardMigration(orchardZatoshis: 0, chainHeight: 1000);
+
+const _tooLittle =
+    'Too little to move: a transfer moves 1000000 zatoshis at least and pays '
+    'a fee of 15000 zatoshis, and the transaction that makes a note of that '
+    'value pays 80000 zatoshis.';
+
+ZcashMigrationStep _preparation(
+  int height, {
+  ZcashMigrationStepState state = ZcashMigrationStepState.planned,
+  bool answered = false,
+}) => ZcashMigrationStep(
+  kind: ZcashMigrationStepKind.preparation,
+  broadcastHeight: height,
+  expiryHeight: height + 80,
+  state: state,
+  txid: state == ZcashMigrationStepState.planned ? null : 'aa$height',
+  answered: answered,
+);
+
+ZcashMigrationStep _transfer(
+  int height,
+  int denomination, {
+  ZcashMigrationStepState state = ZcashMigrationStepState.planned,
+  bool answered = false,
+  String? failure,
+  int? handedHeight,
+}) => ZcashMigrationStep(
+  kind: ZcashMigrationStepKind.transfer,
+  broadcastHeight: height,
+  expiryHeight: height + 80,
+  denominationZatoshis: denomination,
+  fundingZatoshis: denomination + 15000,
+  state: state,
+  txid: state == ZcashMigrationStepState.planned ? null : 'bb$height',
+  answered: answered,
+  failure: failure,
+  handedHeight: handedHeight,
+);
+
+ZcashOrchardMigration _orchard(
+  List<ZcashMigrationStep> steps, {
+  int orchardZatoshis = 300000000,
+  int? shiftedBlocks,
+  bool outsideSpend = false,
+  bool stopped = false,
+}) => ZcashOrchardMigration(
+  orchardZatoshis: orchardZatoshis,
+  chainHeight: 1000,
+  record: ZcashMigrationRecord(
+    steps: steps,
+    plannedAtHeight: 900,
+    residualZatoshis: 0,
+    shiftedBlocks: shiftedBlocks,
+    outsideSpend: outsideSpend,
+    stopped: stopped,
+  ),
+);
+
+/// A migration two preparations and two transfers long, planned at block
+/// 1000, of 1.6 ZEC in Orchard.
+ZcashOrchardMigrationProposal _proposal() => ZcashOrchardMigrationProposal(
+  record: ZcashMigrationRecord(
+    steps: [
+      _preparation(1010),
+      _preparation(1020),
+      _transfer(1100, 100000000),
+      _transfer(1200, 50000000),
+    ],
+    plannedAtHeight: 1000,
+    residualZatoshis: 9810000,
+  ),
+  orchardZatoshis: 160000000,
+  migratedZatoshis: 150000000,
+  feeZatoshis: 190000,
+  chainHeight: 1000,
+  secondsPerBlock: 75,
+);
+
 void main() {
   late platform.Platform originalPlatform;
 
   setUp(() => originalPlatform = Util.layoutPlatform);
   tearDown(() => Util.layoutPlatform = originalPlatform);
 
-  Future<void> pump(WidgetTester tester, Widget home) async {
+  Future<void> pump(
+    WidgetTester tester,
+    Widget home, {
+    _Prefs? prefs,
+    TorService? tor,
+  }) async {
     final theme = StackTheme.fromJson(json: lightThemeJsonMap);
     tester.view.physicalSize = const Size(1200, 2400);
     tester.view.devicePixelRatio = 1;
@@ -59,7 +149,8 @@ void main() {
           pThemeService.overrideWithValue(_TestThemeService(theme)),
           pWallets.overrideWithValue(_Wallets()),
           pWalletCoin('zcash').overrideWithValue(_coin),
-          prefsChangeNotifierProvider.overrideWithValue(_Prefs()),
+          prefsChangeNotifierProvider.overrideWithValue(prefs ?? _Prefs()),
+          if (tor != null) pTorService.overrideWithValue(tor),
           pAmountFormatter(_coin).overrideWithValue(
             AmountFormatter(
               unit: AmountUnit.normal,
@@ -90,8 +181,13 @@ void main() {
             ZcashMovablePool.sapling: _zatoshis(250000),
             ZcashMovablePool.transparent: _zatoshis(0),
           },
+          orchard: _noOrchard,
           format: (amount) => '${amount.raw} zatoshis',
           onMove: moved.add,
+          onPlanOrchard: () {},
+          onRetryOrchard: () {},
+          onSendOrchardNow: () {},
+          onStopOrchard: () {},
         ),
       ),
     );
@@ -112,6 +208,808 @@ void main() {
     await tester.tap(find.byKey(const Key('zcash_move_transparent')));
     await tester.tap(find.byKey(const Key('zcash_move_sapling')));
     expect(moved, [ZcashMovablePool.sapling]);
+    // A wallet without Orchard funds has no Orchard card.
+    expect(find.byKey(const Key('zcash_movable_orchard')), findsNothing);
+    expect(find.text('Orchard funds'), findsNothing);
+  });
+
+  group('the Orchard card', () {
+    final actions = <String>[];
+
+    Future<void> pumpPanel(
+      WidgetTester tester,
+      ZcashOrchardMigration orchard, {
+      bool orchardBusy = false,
+    }) {
+      actions.clear();
+      return pump(
+        tester,
+        Scaffold(
+          body: ZcashMigrationPanel(
+            funds: {
+              ZcashMovablePool.sapling: _zatoshis(0),
+              ZcashMovablePool.transparent: _zatoshis(0),
+            },
+            orchard: orchard,
+            format: (amount) => '${amount.raw} zatoshis',
+            onMove: (_) => actions.add('move'),
+            onPlanOrchard: () => actions.add('plan'),
+            onRetryOrchard: () => actions.add('retry'),
+            onSendOrchardNow: () => actions.add('send'),
+            onStopOrchard: () => actions.add('stop'),
+            orchardBusy: orchardBusy,
+          ),
+        ),
+      );
+    }
+
+    Finder key(String name) => find.byKey(Key(name));
+
+    testWidgets('shows the balance at risk and plans its move', (tester) async {
+      await pumpPanel(
+        tester,
+        const ZcashOrchardMigration(
+          orchardZatoshis: 300000000,
+          chainHeight: 1000,
+        ),
+      );
+
+      expect(
+        tester.widget<Text>(key('zcash_movable_orchard')).data,
+        '300000000 zatoshis',
+      );
+      expect(find.textContaining('at risk'), findsOneWidget);
+      expect(find.text('No migration is planned.'), findsOneWidget);
+      expect(
+        tester.widget<PrimaryButton>(key('zcash_plan_orchard')).label,
+        'Plan the move',
+      );
+      expect(key('zcash_stop_orchard'), findsNothing);
+      expect(key('zcash_retry_orchard'), findsNothing);
+      expect(key('zcash_send_orchard_now'), findsNothing);
+
+      await tester.tap(key('zcash_plan_orchard'));
+      expect(actions, ['plan']);
+    });
+
+    testWidgets('a migration under way shows its progress, what waits, what '
+        'is next, and what moved later', (tester) async {
+      await pumpPanel(
+        tester,
+        _orchard([
+          _preparation(950, state: ZcashMigrationStepState.mined),
+          _preparation(
+            990,
+            state: ZcashMigrationStepState.sent,
+            answered: true,
+          ),
+          _transfer(970, 100000000, state: ZcashMigrationStepState.mined),
+          _transfer(1048, 50000000),
+          _transfer(980, 10000000, state: ZcashMigrationStepState.refused),
+        ], shiftedBlocks: 192),
+      );
+
+      expect(
+        find.text('1 of 3 transfers mined, 100000000 zatoshis moved.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('A preparation transaction was sent and waits to be mined.'),
+        findsOneWidget,
+      );
+      // 192 blocks of 75 seconds.
+      expect(
+        find.text(
+          'Transactions could not be sent at their time: the wallet was '
+          'closed or could not reach the node, or they waited for a '
+          'preparation. The first is sent now, and the rest of the schedule '
+          'moved about 4 hours later.',
+        ),
+        findsOneWidget,
+      );
+      // One that expired is planned again by the next sync: what waits for
+      // the user is one a node refused.
+      expect(
+        find.text(
+          'A node refused a transaction. It can be planned again for a new '
+          'time.',
+        ),
+        findsOneWidget,
+      );
+      // The transfer waits for the preparation: it is not named next yet.
+      expect(find.textContaining('Next, a transfer'), findsNothing);
+      expect(key('zcash_plan_orchard'), findsNothing);
+      expect(key('zcash_send_orchard_now'), findsNothing);
+
+      await tester.tap(key('zcash_retry_orchard'));
+      await tester.tap(key('zcash_stop_orchard'));
+      expect(actions, ['retry', 'stop']);
+
+      // Once the preparations are mined, the transfer is next.
+      await pumpPanel(
+        tester,
+        _orchard([
+          _preparation(950, state: ZcashMigrationStepState.mined),
+          _preparation(990, state: ZcashMigrationStepState.mined),
+          _transfer(970, 100000000, state: ZcashMigrationStepState.mined),
+          _transfer(1048, 50000000),
+        ]),
+      );
+      // 48 blocks of 75 seconds.
+      expect(
+        find.text(
+          'Next, a transfer of 50000000 zatoshis, at block 1048, in about 60 '
+          'minutes.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a step that is due says so, and a preparation is named as '
+        'one', (tester) async {
+      await pumpPanel(
+        tester,
+        _orchard([_preparation(990), _transfer(1100, 100000000)]),
+      );
+
+      expect(
+        find.text(
+          'Next, a preparation transaction, due now: it is built at the next '
+          'sync.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('0 of 1 transfers mined, 0 zatoshis moved.'),
+        findsOneWidget,
+      );
+      expect(key('zcash_retry_orchard'), findsNothing);
+      expect(key('zcash_send_orchard_now'), findsNothing);
+      expect(key('zcash_stop_orchard'), findsOneWidget);
+    });
+
+    testWidgets('a preparation that spends what an earlier one makes waits '
+        'for it, and is not said to be due', (tester) async {
+      await pumpPanel(
+        tester,
+        ZcashOrchardMigration(
+          orchardZatoshis: 300000000,
+          chainHeight: 1000,
+          record: ZcashMigrationRecord(
+            steps: [
+              _preparation(
+                980,
+                state: ZcashMigrationStepState.sent,
+                answered: true,
+              ),
+              const ZcashMigrationStep(
+                kind: ZcashMigrationStepKind.preparation,
+                broadcastHeight: 990,
+                expiryHeight: 1070,
+                inputs: [
+                  ZcashMigrationInput.prior(step: 0, valueZatoshis: 400030000),
+                ],
+              ),
+              _transfer(1100, 100000000),
+            ],
+            plannedAtHeight: 900,
+            residualZatoshis: 0,
+          ),
+        ),
+      );
+      expect(
+        find.text(
+          'Next, a preparation transaction, once the preparation it spends '
+          'from is mined.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('due now'), findsNothing);
+    });
+
+    testWidgets('a migration whose every transaction is mined is kept until '
+        'the last is final, with nothing to press', (tester) async {
+      await pumpPanel(
+        tester,
+        _orchard([
+          _preparation(
+            950,
+            state: ZcashMigrationStepState.mined,
+          ).minedAt(955, keepTransaction: false),
+          const ZcashMigrationStep(
+            kind: ZcashMigrationStepKind.transfer,
+            broadcastHeight: 970,
+            expiryHeight: 1050,
+            denominationZatoshis: 100000000,
+            fundingZatoshis: 100015000,
+            state: ZcashMigrationStepState.sent,
+            txid: 'bb970',
+            transactionHex: '0c0d',
+          ).minedAt(980, keepTransaction: true),
+        ], orchardZatoshis: 0),
+      );
+      expect(
+        find.text('1 of 1 transfers mined, 100000000 zatoshis moved.'),
+        findsOneWidget,
+      );
+      // 80 blocks of 75 seconds.
+      expect(
+        find.text(
+          'Every transaction of the migration is mined. The migration is kept '
+          'until the last of them is too deep to leave the chain, at block '
+          '1080, in about 2 hours, so that it is sent again if a '
+          'reorganisation takes its block out.',
+        ),
+        findsOneWidget,
+      );
+      expect(key('zcash_stop_orchard'), findsNothing);
+      expect(key('zcash_plan_orchard'), findsNothing);
+      expect(key('zcash_send_orchard_now'), findsNothing);
+    });
+
+    testWidgets('a transaction the node did not answer can be sent now', (
+      tester,
+    ) async {
+      await pumpPanel(
+        tester,
+        _orchard([
+          _transfer(990, 100000000, state: ZcashMigrationStepState.sent),
+          _transfer(1100, 50000000),
+        ]),
+      );
+
+      expect(
+        find.text(
+          'A transaction was sent and the node did not answer. The wallet '
+          'sends it again a while after its next sync, or now.',
+        ),
+        findsOneWidget,
+      );
+      // What comes after it is not said while it waits.
+      expect(find.textContaining('Next,'), findsNothing);
+      expect(key('zcash_retry_orchard'), findsNothing);
+
+      await tester.tap(key('zcash_send_orchard_now'));
+      expect(actions, ['send']);
+    });
+
+    testWidgets('what a node said when it refused transactions is shown, '
+        'once for each reason', (tester) async {
+      await pumpPanel(
+        tester,
+        _orchard([
+          _transfer(
+            980,
+            100000000,
+            state: ZcashMigrationStepState.refused,
+            failure: 'bad-txns-orchard-anchor',
+          ),
+          _transfer(
+            985,
+            50000000,
+            state: ZcashMigrationStepState.refused,
+            failure: 'bad-txns-orchard-anchor',
+          ),
+          _transfer(
+            990,
+            10000000,
+            state: ZcashMigrationStepState.refused,
+            failure: 'tx-expiring-soon',
+          ),
+          _transfer(1100, 50000000),
+        ]),
+      );
+
+      expect(
+        find.text(
+          'A node refused 3 transactions. They can be planned again for new '
+          'times.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text('The node said: bad-txns-orchard-anchor; tx-expiring-soon.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a built step goes before one the node did not answer that '
+        'was the last handed over, and the card says so', (tester) async {
+      await pumpPanel(
+        tester,
+        _orchard([
+          _transfer(
+            980,
+            100000000,
+            state: ZcashMigrationStepState.sent,
+            handedHeight: 999,
+          ),
+          _transfer(995, 50000000, state: ZcashMigrationStepState.built),
+        ]),
+      );
+
+      expect(
+        find.text(
+          'The next transaction is built and is sent shortly, or now. A '
+          'transaction the node did not answer is sent again after it.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('A transaction was sent'), findsNothing);
+      expect(key('zcash_send_orchard_now'), findsOneWidget);
+    });
+
+    testWidgets('a copy the node refused of a transaction it did not answer '
+        'says what the node said', (tester) async {
+      await pumpPanel(
+        tester,
+        _orchard([
+          _transfer(
+            990,
+            100000000,
+            state: ZcashMigrationStepState.sent,
+            failure: 'bad-txns-orchard-anchor',
+          ),
+          _transfer(1100, 50000000),
+        ]),
+      );
+
+      expect(
+        find.text(
+          'The node refused a copy of a transaction that was sent before: '
+          'bad-txns-orchard-anchor. A node may have the one sent before. The '
+          'wallet sends it again a while after its next sync, or now.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('did not answer'), findsNothing);
+      expect(key('zcash_send_orchard_now'), findsOneWidget);
+    });
+
+    testWidgets('a transaction that is built and due can be sent now', (
+      tester,
+    ) async {
+      await pumpPanel(
+        tester,
+        _orchard([
+          _transfer(995, 100000000, state: ZcashMigrationStepState.built),
+          _transfer(1100, 50000000),
+        ]),
+      );
+
+      expect(
+        find.text('The next transaction is built and is sent shortly.'),
+        findsOneWidget,
+      );
+      expect(key('zcash_send_orchard_now'), findsOneWidget);
+
+      // One built for a later block is not due, and is not sent now.
+      await pumpPanel(
+        tester,
+        _orchard([
+          _transfer(1005, 100000000, state: ZcashMigrationStepState.built),
+        ]),
+      );
+      await tester.pump();
+      expect(key('zcash_send_orchard_now'), findsNothing);
+    });
+
+    testWidgets('a migration whose notes were spent another way is planned '
+        'again, or stopped, which clears it when nothing is left to plan', (
+      tester,
+    ) async {
+      final steps = [
+        _transfer(970, 100000000, state: ZcashMigrationStepState.mined),
+        _transfer(990, 50000000, state: ZcashMigrationStepState.built),
+        _transfer(1100, 10000000),
+      ];
+      await pumpPanel(tester, _orchard(steps, outsideSpend: true));
+
+      expect(
+        find.text(
+          'Orchard funds of this wallet were spent outside the migration, so '
+          'its schedule no longer fits what is left.',
+        ),
+        findsOneWidget,
+      );
+      // Nothing more is built or sent, and the card does not say otherwise.
+      expect(find.textContaining('Next,'), findsNothing);
+      expect(find.textContaining('sent shortly'), findsNothing);
+      expect(
+        tester.widget<PrimaryButton>(key('zcash_plan_orchard')).label,
+        'Plan again',
+      );
+      expect(key('zcash_send_orchard_now'), findsNothing);
+      expect(key('zcash_retry_orchard'), findsNothing);
+
+      await tester.tap(key('zcash_plan_orchard'));
+      await tester.tap(key('zcash_stop_orchard'));
+      expect(actions, ['plan', 'stop']);
+
+      // With nothing left in Orchard, or too little to move, there is
+      // nothing to plan: the migration is stopped to clear it.
+      for (final left in [0, 500000]) {
+        actions.clear();
+        await pumpPanel(
+          tester,
+          _orchard(steps, outsideSpend: true, orchardZatoshis: left),
+        );
+        await tester.pump();
+        expect(key('zcash_plan_orchard'), findsNothing);
+        expect(
+          find.text(_tooLittle),
+          left == 0 ? findsNothing : findsOneWidget,
+        );
+        await tester.tap(key('zcash_stop_orchard'));
+        expect(actions, ['stop']);
+      }
+    });
+
+    testWidgets('what a migration leaves in Orchard that is too little to '
+        'move is not offered to plan', (tester) async {
+      // 0.01 ZEC and its fee, without the preparation that makes a note of
+      // that value, is too little.
+      for (final orchard in [900000, 1050000]) {
+        await pumpPanel(
+          tester,
+          ZcashOrchardMigration(orchardZatoshis: orchard, chainHeight: 1000),
+        );
+        await tester.pump();
+        expect(find.text(_tooLittle), findsOneWidget);
+        expect(key('zcash_plan_orchard'), findsNothing);
+        expect(key('zcash_stop_orchard'), findsNothing);
+      }
+
+      // With the preparation's fee it is enough, and so is a note of
+      // exactly 0.01 ZEC and its fee, which needs no preparation.
+      await pumpPanel(
+        tester,
+        const ZcashOrchardMigration(
+          orchardZatoshis: 1095000,
+          chainHeight: 1000,
+        ),
+      );
+      await tester.pump();
+      expect(find.text('No migration is planned.'), findsOneWidget);
+      expect(key('zcash_plan_orchard'), findsOneWidget);
+      await pumpPanel(
+        tester,
+        const ZcashOrchardMigration(
+          orchardZatoshis: 1015000,
+          chainHeight: 1000,
+          holdsSmallestTransfer: true,
+        ),
+      );
+      await tester.pump();
+      expect(find.text('No migration is planned.'), findsOneWidget);
+      expect(key('zcash_plan_orchard'), findsOneWidget);
+    });
+
+    testWidgets('a step being built says so, and the buttons wait while an '
+        'action on the migration is under way', (tester) async {
+      final steps = [_transfer(990, 100000000), _transfer(1100, 50000000)];
+      await pumpPanel(
+        tester,
+        ZcashOrchardMigration(
+          orchardZatoshis: 300000000,
+          chainHeight: 1000,
+          building: true,
+          record: _orchard(steps).record,
+        ),
+      );
+      expect(
+        find.text(
+          'The next transaction is being built. This can take a few minutes.',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<SecondaryButton>(key('zcash_stop_orchard')).enabled,
+        isTrue,
+      );
+      await pumpPanel(tester, _orchard(steps), orchardBusy: true);
+      await tester.pump();
+      expect(
+        tester.widget<SecondaryButton>(key('zcash_stop_orchard')).enabled,
+        isFalse,
+      );
+    });
+
+    testWidgets('a stopped migration says so, and what is left can be '
+        'planned again once no transaction of it may still be mined', (
+      tester,
+    ) async {
+      await pumpPanel(
+        tester,
+        _orchard([
+          _transfer(990, 100000000, state: ZcashMigrationStepState.sent),
+        ], stopped: true),
+      );
+
+      expect(
+        find.text(
+          'The migration was stopped. A transaction that was sent may still '
+          'be mined.',
+        ),
+        findsOneWidget,
+      );
+      // A new plan would spend its notes again.
+      expect(
+        find.text(
+          'A new migration can be planned once the transaction that was sent '
+          'is mined, or block 1070 is past.',
+        ),
+        findsOneWidget,
+      );
+      expect(key('zcash_plan_orchard'), findsNothing);
+      // A stopped migration builds nothing more, and offers nothing to send.
+      expect(find.textContaining('did not answer'), findsNothing);
+      expect(key('zcash_send_orchard_now'), findsNothing);
+      expect(key('zcash_stop_orchard'), findsNothing);
+
+      // Once it is mined.
+      await pumpPanel(
+        tester,
+        _orchard([
+          _transfer(990, 100000000, state: ZcashMigrationStepState.mined),
+        ], stopped: true),
+      );
+      await tester.pump();
+      expect(
+        find.textContaining('A new migration can be planned'),
+        findsNothing,
+      );
+      expect(
+        tester.widget<PrimaryButton>(key('zcash_plan_orchard')).label,
+        'Plan again',
+      );
+
+      // With nothing left in Orchard, there is nothing to plan.
+      await pumpPanel(
+        tester,
+        _orchard(
+          [_transfer(990, 100000000, state: ZcashMigrationStepState.mined)],
+          stopped: true,
+          orchardZatoshis: 0,
+        ),
+      );
+      await tester.pump();
+      expect(key('zcash_movable_orchard'), findsOneWidget);
+      expect(key('zcash_plan_orchard'), findsNothing);
+    });
+
+    testWidgets('a migration on file that does not read is reported, and '
+        'can be stopped', (tester) async {
+      await pumpPanel(
+        tester,
+        const ZcashOrchardMigration(
+          orchardZatoshis: 300000000,
+          chainHeight: 1000,
+          unreadable: true,
+        ),
+      );
+
+      expect(
+        find.text(
+          'The migration on file could not be read. Stop it to plan a new '
+          'one. A transaction it sent may still be mined.',
+        ),
+        findsOneWidget,
+      );
+      expect(key('zcash_plan_orchard'), findsNothing);
+      await tester.tap(key('zcash_stop_orchard'));
+      expect(actions, ['stop']);
+    });
+  });
+
+  group('the review of a migration', () {
+    String format(int zatoshis) => '$zatoshis zat';
+
+    testWidgets('shows the whole schedule and its fees', (tester) async {
+      Util.layoutPlatform = platform.FakePlatform(operatingSystem: 'android');
+      await pump(
+        tester,
+        ZcashOrchardMigrationReview(proposal: _proposal(), format: format),
+      );
+
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('zcash_orchard_summary')))
+            .data,
+        'This wallet holds 160000000 zat in Orchard. The migration moves '
+        '150000000 zat to Ironwood in 2 transfers, for 190000 zat in fees. '
+        '9810000 zat stays in Orchard for now: what is too little for a '
+        'transfer and its fee, what was received too recently, and what is '
+        'more than one migration moves, which a later one can.',
+      );
+      expect(
+        find.text(
+          '2 transactions split the funds into notes of the amounts below. '
+          'Each pays a fee of 80000 zat.',
+        ),
+        findsOneWidget,
+      );
+      // Blocks of 75 seconds from block 1000.
+      expect(
+        find.text('Preparation at block 1010, in about 12 minutes'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Preparation at block 1020, in about 25 minutes'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Each transfer pays a fee of 15000 zat.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('100000000 zat at block 1100, in about 2 hours'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('50000000 zat at block 1200, in about 4 hours'),
+        findsOneWidget,
+      );
+      // It does not promise what it cannot.
+      expect(find.textContaining('not guaranteed'), findsOneWidget);
+      expect(find.textContaining('automatic'), findsNothing);
+    });
+
+    testWidgets('without Tor, says what a node can learn and offers Tor', (
+      tester,
+    ) async {
+      Util.layoutPlatform = platform.FakePlatform(operatingSystem: 'android');
+      await pump(
+        tester,
+        ZcashOrchardMigrationReview(proposal: _proposal(), format: format),
+      );
+
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('zcash_orchard_tor_status')))
+            .data,
+        'Tor is off. Each transaction is sent to the node straight from this '
+        'device.',
+      );
+      expect(find.textContaining('sees the IP address'), findsOneWidget);
+      expect(find.textContaining('A VPN you trust'), findsOneWidget);
+      expect(find.byKey(const Key('zcash_orchard_use_tor')), findsOneWidget);
+    });
+
+    testWidgets('with Tor, says each transaction takes a circuit of its own', (
+      tester,
+    ) async {
+      Util.layoutPlatform = platform.FakePlatform(operatingSystem: 'android');
+      await pump(
+        tester,
+        ZcashOrchardMigrationReview(proposal: _proposal(), format: format),
+        prefs: _Prefs()..useTor = true,
+      );
+
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('zcash_orchard_tor_status')))
+            .data,
+        'Tor is on. Each transaction of the migration is sent through Tor on '
+        'a circuit of its own, and waits while Tor is not connected. The sync '
+        'before it reads what it needs from the chain the way every sync of '
+        'the wallet does, about a minute before it is sent.',
+      );
+      expect(find.textContaining('sees the IP address'), findsOneWidget);
+      expect(
+        find.textContaining('can tie a transfer to this wallet'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('zcash_orchard_use_tor')), findsNothing);
+    });
+
+    testWidgets('Turn on Tor starts it, and turns it on in the settings once '
+        'it is connected, even after the review was left', (tester) async {
+      Util.layoutPlatform = platform.FakePlatform(operatingSystem: 'android');
+      final root = Directory.systemTemp.createTempSync('zcash_review_tor');
+      addTearDown(() => root.deleteSync(recursive: true));
+      StackFileSystem.setDesktopOverrideDir(root.path);
+      final tor = _Tor();
+      final prefs = _Prefs();
+      await pump(
+        tester,
+        const Scaffold(body: SizedBox()),
+        prefs: prefs,
+        tor: tor,
+      );
+      final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+      final answer = navigator.push<bool>(
+        MaterialPageRoute(
+          builder: (_) => ZcashOrchardMigrationReview(
+            proposal: _proposal(),
+            format: format,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.ensureVisible(
+        find.byKey(const Key('zcash_orchard_use_tor')),
+      );
+      await tester.tap(find.byKey(const Key('zcash_orchard_use_tor')));
+      await tester.pump();
+      // On a phone, Tor keeps its files in the app's own directory.
+      expect(tor.initialized, root.path);
+      expect(
+        tester
+            .widget<SecondaryButton>(
+              find.byKey(const Key('zcash_orchard_use_tor')),
+            )
+            .label,
+        'Connecting to Tor…',
+      );
+      // A migration is not started while it is not known how it is sent.
+      expect(
+        tester
+            .widget<PrimaryButton>(find.byKey(const Key('zcash_start_orchard')))
+            .enabled,
+        isFalse,
+      );
+      expect(prefs.useTor, isFalse);
+
+      await tester.ensureVisible(find.text('Cancel'));
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await answer, isFalse);
+      tor.started.complete();
+      await tester.pumpAndSettle();
+      expect(prefs.useTor, isTrue);
+    });
+
+    for (final os in ['android', 'linux']) {
+      testWidgets('$os: starting it says yes, and leaving it says no', (
+        tester,
+      ) async {
+        Util.layoutPlatform = platform.FakePlatform(operatingSystem: os);
+        await pump(tester, const Scaffold(body: SizedBox()));
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        Future<bool?> open() => os == 'android'
+            ? navigator.push<bool>(
+                MaterialPageRoute(
+                  builder: (_) => ZcashOrchardMigrationReview(
+                    proposal: _proposal(),
+                    format: format,
+                  ),
+                ),
+              )
+            : showDialog<bool>(
+                context: navigator.context,
+                builder: (_) => DesktopDialog(
+                  maxWidth: 720,
+                  maxHeight: null,
+                  child: ZcashOrchardMigrationReview(
+                    proposal: _proposal(),
+                    format: format,
+                  ),
+                ),
+              );
+
+        var answer = open();
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const Key('zcash_start_orchard')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('zcash_start_orchard')));
+        await tester.pumpAndSettle();
+        expect(await answer, isTrue);
+        expect(find.byType(ZcashOrchardMigrationReview), findsNothing);
+
+        answer = open();
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancel'));
+        await tester.pumpAndSettle();
+        expect(await answer, isFalse);
+        expect(find.byType(ZcashOrchardMigrationReview), findsNothing);
+      });
+    }
   });
 
   for (final os in ['android', 'linux']) {
@@ -435,6 +1333,125 @@ void main() {
       expect(find.textContaining('0.0025'), findsNothing);
       expect(_enabled(tester, ZcashMovablePool.sapling), isFalse);
     });
+
+    testWidgets('$os: the Orchard move is planned, shown whole, and started '
+        'only once the user agrees', (tester) async {
+      Util.layoutPlatform = platform.FakePlatform(operatingSystem: os);
+      final wallet = _Wallets.wallet
+        ..resetOrchard()
+        ..orchard = const ZcashOrchardMigration(
+          orchardZatoshis: 160000000,
+          chainHeight: 1000,
+        );
+      addTearDown(wallet.resetOrchard);
+      await pump(tester, const ZcashMigrationView(walletId: 'zcash'));
+      await tester.pump();
+      expect(find.text('No migration is planned.'), findsOneWidget);
+
+      // The user reads the schedule and leaves it: nothing starts.
+      await tester.tap(find.byKey(const Key('zcash_plan_orchard')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ZcashOrchardMigrationReview), findsOneWidget);
+      expect(find.textContaining('Preparation at block 1010'), findsOneWidget);
+      await tester.ensureVisible(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ZcashOrchardMigrationReview), findsNothing);
+      expect(wallet.started, isEmpty);
+
+      // The user agrees: it starts, and the view shows it under way.
+      await tester.tap(find.byKey(const Key('zcash_plan_orchard')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('zcash_start_orchard')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('zcash_start_orchard')));
+      await tester.pumpAndSettle();
+      expect(wallet.started, hasLength(1));
+      expect(find.byType(ZcashOrchardMigrationReview), findsNothing);
+      expect(find.byKey(const Key('zcash_plan_orchard')), findsNothing);
+      expect(find.byKey(const Key('zcash_stop_orchard')), findsOneWidget);
+      expect(
+        find.textContaining('Next, a preparation transaction, at block 1010'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('$os: a move the wallet cannot plan says why', (tester) async {
+      Util.layoutPlatform = platform.FakePlatform(operatingSystem: os);
+      final wallet = _Wallets.wallet
+        ..resetOrchard()
+        ..orchard = const ZcashOrchardMigration(
+          orchardZatoshis: 5000000,
+          chainHeight: 1000,
+        )
+        ..planRefusal = const ZcashMoveException(
+          'This wallet has no confirmed Orchard funds to move.',
+        );
+      addTearDown(wallet.resetOrchard);
+      await pump(tester, const ZcashMigrationView(walletId: 'zcash'));
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('zcash_plan_orchard')));
+      await tester.pumpAndSettle();
+      expect(find.text('The migration was not planned'), findsOneWidget);
+      expect(
+        find.text('This wallet has no confirmed Orchard funds to move.'),
+        findsOneWidget,
+      );
+      expect(find.byType(ZcashOrchardMigrationReview), findsNothing);
+      expect(wallet.started, isEmpty);
+    });
+
+    testWidgets('$os: the view follows the migration as it is broadcast, '
+        'without a sync', (tester) async {
+      Util.layoutPlatform = platform.FakePlatform(operatingSystem: os);
+      final wallet = _Wallets.wallet
+        ..resetOrchard()
+        ..orchard = _orchard([
+          _transfer(995, 100000000, state: ZcashMigrationStepState.built),
+        ]);
+      addTearDown(wallet.resetOrchard);
+      await pump(tester, const ZcashMigrationView(walletId: 'zcash'));
+      await tester.pump();
+      expect(
+        find.text('The next transaction is built and is sent shortly.'),
+        findsOneWidget,
+      );
+
+      wallet.orchard = _orchard([
+        _transfer(
+          995,
+          100000000,
+          state: ZcashMigrationStepState.sent,
+          answered: true,
+        ),
+        _transfer(1100, 50000000),
+      ]);
+      wallet.changes.value++;
+      await tester.pumpAndSettle();
+      expect(find.textContaining('sent shortly'), findsNothing);
+      expect(find.textContaining('at block 1100'), findsOneWidget);
+    });
+
+    testWidgets('$os: the migration is stopped only once the user confirms', (
+      tester,
+    ) async {
+      Util.layoutPlatform = platform.FakePlatform(operatingSystem: os);
+      final wallet = _Wallets.wallet
+        ..resetOrchard()
+        ..orchard = _orchard([_transfer(1100, 50000000)]);
+      addTearDown(wallet.resetOrchard);
+      await pump(tester, const ZcashMigrationView(walletId: 'zcash'));
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('zcash_stop_orchard')));
+      await tester.pumpAndSettle();
+      expect(find.text('Stop the migration?'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('zcash_stop_orchard_confirm')));
+      await tester.pumpAndSettle();
+      expect(wallet.stops, 1);
+    });
   }
 }
 
@@ -454,7 +1471,21 @@ class _Wallets extends Fake implements Wallets {
   Wallet getWallet(String walletId) => wallet;
 }
 
+class _Tor extends Fake implements TorService {
+  String? initialized;
+  final started = Completer<void>();
+
+  @override
+  void init({required String torDataDirPath}) => initialized = torDataDirPath;
+
+  @override
+  Future<void> start() => started.future;
+}
+
 class _Prefs extends ChangeNotifier implements Prefs {
+  @override
+  bool useTor = false;
+
   @override
   bool get externalCalls => false;
 
@@ -487,6 +1518,47 @@ class _Wallet extends Fake implements ZcashWallet {
       ),
     ],
   );
+
+  /// Where the migration of the Orchard funds stands.
+  ZcashOrchardMigration orchard = _noOrchard;
+  final changes = ValueNotifier<int>(0);
+  Exception? planRefusal;
+  final started = <ZcashOrchardMigrationProposal>[];
+  var stops = 0;
+
+  void resetOrchard() {
+    orchard = _noOrchard;
+    planRefusal = null;
+    started.clear();
+    stops = 0;
+  }
+
+  @override
+  ValueListenable<int> get orchardMigrationChanges => changes;
+
+  @override
+  Future<ZcashOrchardMigration> orchardMigration() async => orchard;
+
+  @override
+  Future<ZcashOrchardMigrationProposal> proposeOrchardMigration() async {
+    if (planRefusal != null) throw planRefusal!;
+    return _proposal();
+  }
+
+  @override
+  Future<void> startOrchardMigration(
+    ZcashOrchardMigrationProposal proposal,
+  ) async {
+    started.add(proposal);
+    orchard = ZcashOrchardMigration(
+      orchardZatoshis: proposal.orchardZatoshis,
+      chainHeight: proposal.chainHeight,
+      record: proposal.record,
+    );
+  }
+
+  @override
+  Future<void> stopOrchardMigration() async => stops++;
 
   @override
   Future<void> cancelSend({required TxData txData}) async =>

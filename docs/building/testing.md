@@ -47,7 +47,15 @@ a `zebrad` and a `lightwalletd` on free local ports, in a temporary directory,
 and stops them when it ends. It covers a new wallet, receiving, a send with a
 memo from broadcast to confirmation, spending received funds, a restore from
 the recovery phrase and birthday, a payment to a Sapling address, and moving
-Sapling and transparent funds to Ironwood. Run it through the wrapper, on a
+Sapling and transparent funds to Ironwood. A second test starts a chain of
+its own, where NU6.3 activates after thirteen coinbases mature, funds
+thirteen Orchard notes below it, and migrates them to Ironwood as ZIP 318
+plans it: a preparation inside Orchard merges the notes, a second splits the
+note the first made, and a transfer from a note of exactly its amount and
+fee follows at its block. Each is built at a sync and
+sent by a broadcast of its own after it. The test spends what moved, checks
+the transfer in a wallet restored from the phrase, and stops the rest of the
+migration. It takes several hundred blocks. Run it through the wrapper, on a
 Linux host with an app configured with `ZCASH` enabled:
 
 ```sh

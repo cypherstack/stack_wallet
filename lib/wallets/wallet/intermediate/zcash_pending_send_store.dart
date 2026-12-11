@@ -6,6 +6,7 @@ import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
 import '../../../utilities/flutter_secure_storage_interface.dart';
 import '../../../utilities/logger.dart';
+import 'zcash_orchard_migration.dart';
 import 'zcash_wallet_state.dart';
 import 'zcash_wallet_persistence.dart';
 
@@ -19,6 +20,7 @@ final class ZcashMoveRecord {
     this.movedZatoshis = 0,
     this.pool = 'transparent',
     this.outpoints = const {},
+    this.orchardNote,
     this.transactionHex,
   });
 
@@ -29,6 +31,7 @@ final class ZcashMoveRecord {
         movedZatoshis: json['moved'] as int? ?? 0,
         pool: json['pool'] as String? ?? 'transparent',
         outpoints: {...(json['outpoints'] as List? ?? const []).cast<String>()},
+        orchardNote: json['note'] as String?,
         transactionHex: json['tx'] as String?,
       );
 
@@ -49,6 +52,10 @@ final class ZcashMoveRecord {
   /// longer held back.
   final Set<String> outpoints;
 
+  /// The nullifier of the note a transfer from Orchard spends: one whose
+  /// note is gone was spent by another transaction, and is never mined.
+  final String? orchardNote;
+
   /// The transaction, while no node has answered a submission of it: the
   /// wallet hands it to the node again as it syncs.
   final String? transactionHex;
@@ -61,6 +68,7 @@ final class ZcashMoveRecord {
     movedZatoshis: movedZatoshis,
     pool: pool,
     outpoints: outpoints,
+    orchardNote: orchardNote,
   );
 
   Map<String, Object?> toJson() => {
@@ -69,6 +77,7 @@ final class ZcashMoveRecord {
     'moved': movedZatoshis,
     'pool': pool,
     'outpoints': outpoints.toList(),
+    'note': ?orchardNote,
     'tx': ?transactionHex,
   };
 }
@@ -92,6 +101,10 @@ final class ZcashEncryptedPendingSendStore {
 
   /// Optional in the payload: absent until a move is recorded.
   static const _movesField = 'moves';
+
+  /// Optional in the payload: absent while no migration of Orchard funds is
+  /// under way.
+  static const _orchardField = 'orchard_migration';
   static final _cipher = AesGcm.with256bits();
 
   final String path;
@@ -112,13 +125,17 @@ final class ZcashEncryptedPendingSendStore {
 
   Future<void> save(zcash.IronwoodPendingSendState state) =>
       withZcashFileLock(path, () async {
-        Object? moves;
+        Map<String, Object?>? payload;
         try {
-          moves = (await _loadPayload())?[_movesField];
+          payload = await _loadPayload();
         } on ZcashStatePersistenceException {
           // A file that cannot be read is replaced, as before it held moves.
         }
-        await _save(pending: state.toJson(), moves: moves);
+        await _save(
+          pending: state.toJson(),
+          moves: payload?[_movesField],
+          orchard: payload?[_orchardField],
+        );
       });
 
   /// The recorded moves, by lower-case txid.
@@ -136,8 +153,56 @@ final class ZcashEncryptedPendingSendStore {
     await _save(
       pending: _pendingOf(payload).toJson(),
       moves: {for (final move in moves.entries) move.key: move.value.toJson()},
+      orchard: payload?[_orchardField],
     );
   });
+
+  /// The migration of Orchard funds under way, or null when there is none.
+  Future<ZcashMigrationRecord?> loadOrchardMigration() =>
+      withZcashFileLock(path, () async => _orchardOf(await _loadPayload()));
+
+  /// Stores [migration] as the migration of Orchard funds under way, or
+  /// none.
+  Future<void> saveOrchardMigration(ZcashMigrationRecord? migration) =>
+      withZcashFileLock(path, () async {
+        final payload = await _loadPayload();
+        await _save(
+          pending: _pendingOf(payload).toJson(),
+          moves: payload?[_movesField],
+          orchard: migration?.toJson(),
+        );
+      });
+
+  /// Applies [change] to the recorded moves and stores the result with
+  /// [migration] as the migration of Orchard funds under way, in one write:
+  /// a step of the migration and the move that lists it change together.
+  Future<void> updateMovesWithOrchardMigration(
+    void Function(Map<String, ZcashMoveRecord> moves) change,
+    ZcashMigrationRecord? migration,
+  ) => withZcashFileLock(path, () async {
+    final payload = await _loadPayload();
+    final moves = _movesOf(payload);
+    change(moves);
+    await _save(
+      pending: _pendingOf(payload).toJson(),
+      moves: {for (final move in moves.entries) move.key: move.value.toJson()},
+      orchard: migration?.toJson(),
+    );
+  });
+
+  static ZcashMigrationRecord? _orchardOf(Map<String, Object?>? payload) {
+    final stored = payload?[_orchardField];
+    if (stored == null) return null;
+    try {
+      return ZcashMigrationRecord.fromJson(
+        (stored as Map).cast<String, Object?>(),
+      );
+    } on Object {
+      throw const ZcashStatePersistenceException(
+        'pending-send state holds a malformed Orchard migration',
+      );
+    }
+  }
 
   static zcash.IronwoodPendingSendState _pendingOf(
     Map<String, Object?>? payload,
@@ -229,6 +294,7 @@ final class ZcashEncryptedPendingSendStore {
   Future<void> _save({
     required Map<String, Object?> pending,
     required Object? moves,
+    required Object? orchard,
   }) async {
     await _refuseSymlink(path);
     await _refuseSymlink('$path.tmp');
@@ -246,6 +312,7 @@ final class ZcashEncryptedPendingSendStore {
         'account_fingerprint': accountFingerprint,
         'pending': pending,
         _movesField: ?moves,
+        _orchardField: ?orchard,
       }),
     );
     final box = await _cipher.encrypt(

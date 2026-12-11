@@ -4,6 +4,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:bip39/bip39.dart' as bip39;
@@ -32,6 +33,7 @@ import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/models/tx_data.dart';
 import 'package:stackwallet/wallets/wallet/impl/zcash_wallet.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_account_session.dart';
+import 'package:stackwallet/wallets/wallet/intermediate/zcash_orchard_migration.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_send.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_state_controller.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
@@ -142,7 +144,7 @@ Future<ZcashWallet> wallet(
     ),
   );
   wallet.configureRegtestConsensus(
-    nu63ActivationHeight: ZcashRegtestChain.nu63ActivationHeight,
+    nu63ActivationHeight: chain.nu63ActivationHeight,
   );
   if (_saplingParameters.isNotEmpty) {
     wallet.configureSaplingParameterResolver(
@@ -784,4 +786,235 @@ void main() {
       expect(await movableCoins(), zec(amount ~/ 16));
     });
   }, timeout: const Timeout(Duration(minutes: 15)));
+
+  testWidgets('Orchard funds move to Ironwood in a ZIP 318 migration: '
+      'preparations inside Orchard, then transfers', (tester) async {
+    await tester.runAsync(() async {
+      // Orchard takes new funds below NU6.3 only: a chain of its own, where
+      // NU6.3 comes after the first coinbase can be spent.
+      for (final wallet in _open.reversed) {
+        await wallet.exit();
+      }
+      _open.clear();
+      await chain.close();
+      chain = await ZcashRegtestChain.start(
+        zebradPath: _zebrad,
+        lightwalletdPath: _lightwalletd,
+        nu63ActivationHeight: ZcashRegtestChain.coinbaseMaturity + 22,
+      );
+
+      final carol = await wallet('carol');
+      // Each broadcast starts as soon as the sync before it ends.
+      carol.configureOrchardMigration(
+        timing: (fromSync: 0, toSync: 0, coolDown: 0),
+      );
+      // Thirteen notes of a coinbase each, which the planner merges in one
+      // preparation and splits in a second, from the note the first made.
+      await chain.mine(12);
+      var funded = 0;
+      for (var note = 0; note < 13; note++) {
+        funded += (await chain.fundOrchard(await address(carol))).zatoshis;
+      }
+      await chain.mine(1);
+      expect(await chain.height(), lessThan(chain.nu63ActivationHeight));
+      await chain.mine(zcashAnchorDepth);
+      await sync(carol);
+      // Orchard funds count towards the total. A send spends Ironwood notes.
+      expect(carol.info.cachedBalance.total, zec(funded));
+      expect(carol.info.cachedBalance.spendable, zec(0));
+      expect((await carol.orchardMigration()).orchardZatoshis, funded);
+
+      // The whole schedule is planned, and shown, before anything is sent.
+      final proposal = await carol.proposeOrchardMigration();
+      final preparations = proposal.record.preparations.toList();
+      final transfers = proposal.record.transfers.toList();
+      expect(transfers, isNotEmpty);
+      // A preparation after the first spends an output of one before it.
+      expect(
+        preparations.skip(1).expand((step) => step.inputs),
+        contains(predicate<ZcashMigrationInput>((input) => input.step != null)),
+      );
+      expect(
+        transfers.fold(0, (sum, step) => sum + step.denominationZatoshis),
+        proposal.migratedZatoshis,
+      );
+      expect(
+        proposal.feeZatoshis,
+        preparations.length * zcash.zip318PreparationFeeZatoshis +
+            transfers.length * zcash.zip318TransferFeeZatoshis,
+      );
+      await carol.startOrchardMigration(proposal);
+
+      /// The step of the migration at [place], once [done] says it got
+      /// where it should, a sync after another until a block holds it,
+      /// mining a block before each.
+      Future<ZcashMigrationStep> step(
+        int place,
+        bool Function(ZcashMigrationStep step) done, {
+        int maxBlocks = 1200,
+      }) async {
+        for (var mined = 0; mined <= maxBlocks; mined++) {
+          for (var wait = 0; wait < 600; wait++) {
+            final record = (await carol.orchardMigration()).record!;
+            final current = record.steps[place];
+            if (done(current)) return current;
+            // Built and due: the broadcast after the sync sends it.
+            if (current.state != ZcashMigrationStepState.built) break;
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+          final record = (await carol.orchardMigration()).record!;
+          final current = record.steps[place];
+          final tip = await chain.height();
+          // Straight to the block it is due at, then one at a time.
+          await chain.mine(max(1, current.broadcastHeight - tip));
+          await sync(carol);
+        }
+        fail('step $place of the migration did not get there');
+      }
+
+      // The preparation is built at a sync, and sent by the broadcast after
+      // it.
+      final first = proposal.record.steps.indexOf(preparations.first);
+      final prepared = await step(first, (step) => step.answered);
+      expect(prepared.state, ZcashMigrationStepState.sent);
+      await chain.waitForMempool(prepared.txid!);
+      final minedPreparation = await step(
+        first,
+        (step) => step.state == ZcashMigrationStepState.mined,
+      );
+      expect(minedPreparation.minedHeight, isNotNull);
+      expect(fee(await row(carol, prepared.txid!)), zec(80000));
+
+      // Then the first transfer, once every preparation is mined, at its
+      // block or after it, from a note of exactly its amount and fee. Each
+      // later preparation finds the note it spends of an earlier one by the
+      // transaction that made it.
+      for (final preparation in preparations.skip(1)) {
+        await step(
+          proposal.record.steps.indexOf(preparation),
+          (step) => step.state == ZcashMigrationStepState.mined,
+        );
+      }
+      final record = (await carol.orchardMigration()).record!;
+      final place = record.steps.indexWhere((step) => !step.isPreparation);
+      final transferred = await step(place, (step) => step.answered);
+      final txid = transferred.txid!;
+      final amount = zec(transferred.denominationZatoshis);
+      expect(
+        transferred.broadcastHeight,
+        greaterThanOrEqualTo(record.steps[place].broadcastHeight),
+      );
+      await chain.waitForMempool(txid);
+      // It is listed as not confirmed.
+      await sync(carol);
+      final unmined = await row(carol, txid);
+      expect(unmined.height, isNull);
+      expect(unmined.type, TransactionType.sentToSelf);
+      expect(received(unmined), amount);
+      expect(fee(unmined), zec(zcash.zip318TransferFeeZatoshis));
+
+      await step(place, (step) => step.state == ZcashMigrationStepState.mined);
+      final mined = await row(carol, txid);
+      expect(mined.height, isNotNull);
+      expect(mined.type, TransactionType.sentToSelf);
+      expect(received(mined), amount);
+      expect(fee(mined), zec(zcash.zip318TransferFeeZatoshis));
+      // The planner draws each block on its own, and the next transfer's
+      // can be the first's or the one after it: that transfer then goes
+      // out before the first is mined, or as soon as it is. What is
+      // counted is what the record has out or mined. A broadcast holds the
+      // refresh lock, and the total is counted again under it, once any
+      // broadcast is done.
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await carol.refreshMutex.protect(carol.updateBalance);
+      final status = await carol.orchardMigration();
+      final out = [
+        for (final step in status.record!.transfers)
+          if (step.state == ZcashMigrationStepState.sent ||
+              step.state == ZcashMigrationStepState.mined)
+            step,
+      ];
+      expect(
+        carol.info.cachedBalance.total,
+        zec(
+          funded -
+              preparations.length * zcash.zip318PreparationFeeZatoshis -
+              out.length * zcash.zip318TransferFeeZatoshis,
+        ),
+      );
+      final minedOut = [
+        for (final step in out)
+          if (step.state == ZcashMigrationStepState.mined) step,
+      ];
+      expect(minedOut.map((step) => step.txid), contains(txid));
+      expect(status.transfersMined, minedOut.length);
+      expect(
+        status.movedZatoshis,
+        minedOut.fold(0, (sum, step) => sum + step.denominationZatoshis),
+      );
+
+      // What moved can be spent once it is below the anchor of a send.
+      await chain.mine(zcashAnchorDepth);
+      await sync(carol);
+      final below = await chain.height() - zcashAnchorDepth;
+      final spendable = (await carol.orchardMigration()).record!.transfers
+          .where(
+            (step) =>
+                step.state == ZcashMigrationStepState.mined &&
+                step.minedHeight! <= below,
+          )
+          .fold(0, (sum, step) => sum + step.denominationZatoshis);
+      expect(spendable, greaterThanOrEqualTo(transferred.denominationZatoshis));
+      expect(carol.info.cachedBalance.spendable, zec(spendable));
+      // A wallet restored from Carol's phrase has no record of the
+      // migration, and lists the transfer and the preparation as she does.
+      final restored = await wallet(
+        'carol-restored',
+        mnemonic: await carol.getMnemonic(),
+        restoreHeight: carol.info.restoreHeight,
+      );
+      await sync(restored);
+      final seen = await row(restored, txid);
+      expect(seen.type, TransactionType.sentToSelf);
+      expect(received(seen), amount);
+      expect(fee(seen), zec(zcash.zip318TransferFeeZatoshis));
+      final preparedThere = await row(restored, prepared.txid!);
+      final preparedHere = await row(carol, prepared.txid!);
+      expect(preparedThere.type, TransactionType.sentToSelf);
+      expect(preparedHere.type, TransactionType.sentToSelf);
+      expect(received(preparedThere), received(preparedHere));
+      expect(fee(preparedThere), zec(zcash.zip318PreparationFeeZatoshis));
+      final dave = await wallet('dave');
+      final paid = zec(transferred.denominationZatoshis ~/ 2);
+      final sendTxid = (await carol.confirmSend(
+        txData: await carol.prepareSend(
+          txData: payment(await address(dave), paid),
+        ),
+      )).txid!;
+      await chain.waitForMempool(sendTxid);
+      await chain.mine(1);
+      await sync(dave);
+      expect(dave.info.cachedBalance.total, paid);
+
+      // The rest waits for its blocks. Stopped, nothing more is built or
+      // sent, and the rest stays in Orchard. A transaction that was sent,
+      // as one whose block came during the syncs above, may still be
+      // mined: the record keeps it until a block holds it.
+      await carol.stopOrchardMigration();
+      var stopped = (await carol.orchardMigration()).record;
+      if (stopped != null) {
+        expect(stopped.stopped, isTrue);
+        expect(
+          stopped.steps.map((step) => step.state),
+          everyElement(
+            isIn([ZcashMigrationStepState.sent, ZcashMigrationStepState.mined]),
+          ),
+        );
+        await chain.mine(1);
+        await sync(carol);
+        stopped = (await carol.orchardMigration()).record;
+      }
+      expect(stopped, isNull);
+    });
+  }, timeout: const Timeout(Duration(minutes: 40)));
 }

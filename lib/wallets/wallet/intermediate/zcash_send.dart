@@ -720,15 +720,17 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
   /// Whether moving the funds of every pool in [movable], the worth of each
   /// of their notes or coins, largest first, to Ironwood would let the
   /// wallet pay [askedZatoshis] with [spendableZatoshis] it can spend now:
-  /// what the moves bring after their fees covers the rest of the payment
+  /// what the moves bring after their fees, with [alsoMovedZatoshis] that a
+  /// migration of Orchard funds would bring, covers the rest of the payment
   /// and the smallest fee a send pays.
   static bool movesWouldCover({
     required Map<ZcashMovablePool, List<int>> movable,
+    int alsoMovedZatoshis = 0,
     required int spendableZatoshis,
     required int askedZatoshis,
   }) {
     final moved = movable.entries.fold(
-      0,
+      alsoMovedZatoshis,
       (sum, entry) => sum + movedZatoshis(entry.key, entry.value),
     );
     return moved > 0 &&
@@ -1819,4 +1821,340 @@ final class _StackSpendMaterialSource
   @override
   Future<zcash.ZcashScanResult> scan(zcash.ScanInputEnvelope input) =>
       scanExecutor.scan(input);
+}
+
+/// A migration transaction the wallet cannot build yet, and builds at a
+/// later sync: a note it spends needs more confirmations, or no anchor
+/// boundary of ZIP 318 holds it yet.
+class ZcashMigrationNotYetException implements Exception {
+  const ZcashMigrationNotYetException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// A transaction of a migration of Orchard funds, built and proved.
+typedef ZcashBuiltMigrationStep = ({
+  String txid,
+  String transactionHex,
+  int feeZatoshis,
+  int expiryHeight,
+});
+
+/// What a transaction of a migration of Orchard funds is built from.
+class ZcashMigrationBuildRequest {
+  const ZcashMigrationBuildRequest({
+    required this.network,
+    required this.state,
+    required this.syncClient,
+    required this.scanExecutor,
+    required this.seedHex,
+    required this.chainHeight,
+    required this.broadcastHeight,
+    required this.expiryHeight,
+    this.regtestNu63ActivationHeight,
+    this.onWitnessProgress,
+  });
+
+  final zcash.ZcashNetwork network;
+  final zcash.ZcashWalletSyncState state;
+  final ZcashLightwalletdSyncClient syncClient;
+  final ZcashScanExecutor scanExecutor;
+  final String seedHex;
+
+  /// The tip of the last sync. The transaction is built for the block after
+  /// it.
+  final int chainHeight;
+  final int broadcastHeight;
+  final int expiryHeight;
+  final int? regtestNu63ActivationHeight;
+  final void Function(int scannedBlocks, int totalBlocks)? onWitnessProgress;
+
+  zcash.Zip318Parameters get parameters => zcash.Zip318Parameters.forNetwork(
+    zcash.ZcashConsensusNetwork.fromJson(network.ffiLabel),
+    regtestNu63ActivationHeight: regtestNu63ActivationHeight,
+  );
+}
+
+/// Builds the transactions of a migration of Orchard funds to Ironwood.
+abstract interface class ZcashOrchardMigrationBuilder {
+  /// A note-preparation transaction: it spends [notes] and pays each of
+  /// [outputs] to the wallet's internal Orchard address, in 16 Orchard
+  /// actions. Throws a [ZcashMigrationNotYetException] while a note is too
+  /// new to spend.
+  Future<ZcashBuiltMigrationStep> buildPreparation(
+    ZcashMigrationBuildRequest request, {
+    required List<zcash.ZcashScannedNote> notes,
+    required List<int> outputs,
+  });
+
+  /// A transfer: it spends [note], which holds [denominationZatoshis] and
+  /// the transfer fee exactly, and pays the denomination to the wallet's
+  /// internal Ironwood address. Throws a [ZcashMigrationNotYetException]
+  /// while no anchor boundary holds the note.
+  Future<ZcashBuiltMigrationStep> buildTransfer(
+    ZcashMigrationBuildRequest request, {
+    required zcash.ZcashScannedNote note,
+    required int denominationZatoshis,
+  });
+}
+
+final class ZcashNativeOrchardMigrationBuilder
+    implements ZcashOrchardMigrationBuilder {
+  const ZcashNativeOrchardMigrationBuilder({
+    this.anchorDepth = zcashAnchorDepth,
+    this.witnessChunkBlocks = zcash.defaultSpendMaterialChunkBlocks,
+    this.random,
+    @visibleForTesting this.preparationBuilder,
+    @visibleForTesting this.transferBuilder,
+  });
+
+  /// Builds and proves a preparation in place of the backend, in tests.
+  final zcash.Zip318PreparationBuildResult Function(
+    ({
+      int targetHeight,
+      int expiryHeight,
+      List<zcash.ZcashScannedNote> notes,
+      String anchorHex,
+      List<int> outputs,
+    }),
+  )?
+  preparationBuilder;
+
+  /// Builds and proves a transfer in place of the backend, in tests.
+  final zcash.IronwoodBuildResult Function(zcash.Zip318TransferPlan plan)?
+  transferBuilder;
+
+  /// A preparation spends from the tree this many blocks below the tip,
+  /// as a send does: ZIP 318 anchors it at the wallet's ordinary depth.
+  final int anchorDepth;
+  final int witnessChunkBlocks;
+
+  /// What the anchor of a transfer is drawn with. A secure source when
+  /// null.
+  final Random? random;
+
+  /// The witnesses of [notes] at [anchorHeight]. The wallet keeps witnesses
+  /// for its Ironwood notes only: the backend scans the subtree of each note
+  /// again, finds it again, unspent, and ties the roots it ends on to the
+  /// node's trees at the anchor.
+  Future<zcash.ZcashSpendMaterial> _material(
+    ZcashMigrationBuildRequest request,
+    List<zcash.ZcashScannedNote> notes,
+    int anchorHeight,
+  ) => zcash.acquireNativeSpendMaterial(
+    wallet: request.state,
+    request: zcash.ZcashSpendMaterialRequest.forPool(
+      pool: 'orchard',
+      accountFingerprint: request.state.accountFingerprint,
+      notes: notes,
+      anchorHeight: anchorHeight,
+    ),
+    source: _StackSpendMaterialSource(
+      network: request.network.ffiLabel,
+      client: request.syncClient,
+      scanExecutor: request.scanExecutor,
+    ),
+    chunkBlocks: witnessChunkBlocks,
+    onProgress: request.onWitnessProgress,
+  );
+
+  @override
+  Future<ZcashBuiltMigrationStep> buildPreparation(
+    ZcashMigrationBuildRequest request, {
+    required List<zcash.ZcashScannedNote> notes,
+    required List<int> outputs,
+  }) async {
+    final anchorHeight = request.chainHeight - anchorDepth;
+    if (notes.any((note) => note.height > anchorHeight)) {
+      throw ZcashMigrationNotYetException(
+        'a note of this preparation needs ${anchorDepth + 1} confirmations',
+      );
+    }
+    final material = await _material(request, notes, anchorHeight);
+    final wanted = {for (final note in notes) note.nullifier};
+    final witnessed = [
+      for (final note in material.notes)
+        if (wanted.contains(note.nullifier)) note,
+    ];
+    if (witnessed.length != notes.length) {
+      throw StateError('The notes of a preparation were not all witnessed');
+    }
+    final built = switch (preparationBuilder) {
+      final build? => build((
+        targetHeight: request.chainHeight + 1,
+        expiryHeight: request.expiryHeight,
+        notes: witnessed,
+        anchorHex: material.anchor,
+        outputs: outputs,
+      )),
+      null => await Isolate.run(
+        _PreparationBuild(
+          network: request.network.ffiLabel,
+          targetHeight: request.chainHeight + 1,
+          expiryHeight: request.expiryHeight,
+          notes: witnessed,
+          anchorHex: material.anchor,
+          outputs: outputs,
+          seedHex: request.seedHex,
+          regtestNu63ActivationHeight: request.regtestNu63ActivationHeight,
+        ).built,
+      ),
+    };
+    if (built.feeZatoshis != zcash.zip318PreparationFeeZatoshis ||
+        built.expiryHeight != request.expiryHeight ||
+        built.orchardActions != zcash.zip318PreparationActions) {
+      throw StateError('A preparation was not built to its schedule');
+    }
+    return (
+      txid: built.txid,
+      transactionHex: built.transactionHex,
+      feeZatoshis: built.feeZatoshis,
+      expiryHeight: built.expiryHeight,
+    );
+  }
+
+  /// ZIP 318 anchors a transfer at a boundary every wallet shares, a
+  /// multiple of 144 blocks that is one to four boundaries old, so that the
+  /// anchor does not say when this wallet last synced. The note is
+  /// witnessed at that height.
+  @override
+  Future<ZcashBuiltMigrationStep> buildTransfer(
+    ZcashMigrationBuildRequest request, {
+    required zcash.ZcashScannedNote note,
+    required int denominationZatoshis,
+  }) async {
+    final parameters = request.parameters;
+    final scheduled = zcash.Zip318ScheduledTransfer(
+      denominationZatoshis: denominationZatoshis,
+      feeZatoshis: zcash.zip318TransferFeeZatoshis,
+      broadcastHeight: request.broadcastHeight,
+      expiryHeight: request.expiryHeight,
+    );
+    final zcash.Zip318BoundaryAnchors anchors;
+    try {
+      anchors = await zcash.Zip318BoundaryAnchors.draw(
+        fundingNoteHeight: note.height,
+        observedTipHeight: request.chainHeight,
+        broadcastHeight: request.broadcastHeight,
+        fetch: request.syncClient.getTreeState,
+        rng: random ?? Random.secure(),
+        parameters: parameters,
+      );
+    } on zcash.ZcashModelException catch (e) {
+      throw ZcashMigrationNotYetException(
+        'no anchor boundary holds the note of this transfer yet: ${e.message}',
+      );
+    }
+    final material = await _material(request, [note], anchors.boundaryHeight);
+    final zcash.Zip318TransferPlan plan;
+    try {
+      plan = zcash.Zip318TransferPlan.forTransfer(
+        transfer: scheduled,
+        funding: zcash.Zip318FundingSelection.select(
+          transfer: scheduled,
+          notes: [
+            for (final witnessed in material.notes)
+              if (witnessed.nullifier == note.nullifier) witnessed,
+          ],
+          requireExact: true,
+        ),
+        anchorHeight: anchors.boundaryHeight,
+        orchardAnchorHex: material.anchor,
+        // A tree without notes has no root in the node's tree state.
+        ironwoodAnchorHex:
+            material.scan.ironwoodAnchor ?? zcash.orchardFamilyEmptyTreeRootHex,
+        observedTipHeight: request.chainHeight,
+        parameters: parameters,
+      );
+      plan.checkDueAt(request.chainHeight);
+    } on zcash.Zip318PlanException catch (e) {
+      throw StateError('A transfer could not be planned: ${e.message}');
+    }
+    final built = switch (transferBuilder) {
+      final build? => build(plan),
+      null => await Isolate.run(
+        _TransferBuild(
+          network: request.network.ffiLabel,
+          plan: plan,
+          seedHex: request.seedHex,
+          regtestNu63ActivationHeight: request.regtestNu63ActivationHeight,
+        ).built,
+      ),
+    };
+    if (built.feeZatoshis != zcash.zip318TransferFeeZatoshis ||
+        built.expiryHeight != request.expiryHeight) {
+      throw StateError(
+        'A transfer was not built to its schedule: fee ${built.feeZatoshis}, '
+        'expiry ${built.expiryHeight}',
+      );
+    }
+    return (
+      txid: built.txid,
+      transactionHex: built.transactionHex,
+      feeZatoshis: built.feeZatoshis,
+      expiryHeight: built.expiryHeight,
+    );
+  }
+}
+
+/// What the backend builds and proves a preparation from: values only, as
+/// [_IronwoodBuild].
+final class _PreparationBuild {
+  const _PreparationBuild({
+    required this.network,
+    required this.targetHeight,
+    required this.expiryHeight,
+    required this.notes,
+    required this.anchorHex,
+    required this.outputs,
+    required this.seedHex,
+    required this.regtestNu63ActivationHeight,
+  });
+
+  final String network;
+  final int targetHeight;
+  final int expiryHeight;
+  final List<zcash.ZcashScannedNote> notes;
+  final String anchorHex;
+  final List<int> outputs;
+  final String seedHex;
+  final int? regtestNu63ActivationHeight;
+
+  zcash.Zip318PreparationBuildResult built() =>
+      zcash.buildNativeZip318Preparation(
+        network: network,
+        targetHeight: targetHeight,
+        expiryHeight: expiryHeight,
+        notes: notes,
+        anchorHex: anchorHex,
+        outputZatoshis: outputs,
+        seedHex: seedHex,
+        regtestNu63ActivationHeight: regtestNu63ActivationHeight,
+      );
+}
+
+/// What the backend builds and proves a transfer from Orchard from.
+final class _TransferBuild {
+  const _TransferBuild({
+    required this.network,
+    required this.plan,
+    required this.seedHex,
+    required this.regtestNu63ActivationHeight,
+  });
+
+  final String network;
+  final zcash.Zip318TransferPlan plan;
+  final String seedHex;
+  final int? regtestNu63ActivationHeight;
+
+  zcash.IronwoodBuildResult built() => zcash.buildNativeZip318Transfer(
+    network: network,
+    plan: plan,
+    seedHex: seedHex,
+    regtestNu63ActivationHeight: regtestNu63ActivationHeight,
+    now: DateTime.now().toUtc(),
+  );
 }

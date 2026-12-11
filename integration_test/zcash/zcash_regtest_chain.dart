@@ -12,8 +12,9 @@ import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 /// A private Zcash regtest chain for the end-to-end test: a zebrad that mines
 /// on demand, and a lightwalletd that serves it to wallets.
 ///
-/// NU6.3 is active from [nu63ActivationHeight], so every block a wallet sees
-/// is one where shielded payments use the Ironwood pool.
+/// NU6.3 is active from [nu63ActivationHeight]: from the second block unless
+/// a test asks for a later one, so that every block a wallet sees is one
+/// where shielded payments use the Ironwood pool.
 class ZcashRegtestChain {
   ZcashRegtestChain._(
     this._root,
@@ -22,11 +23,15 @@ class ZcashRegtestChain {
     this._zebra,
     this._lightwalletdClient,
     this.lightwalletdPort,
+    this.nu63ActivationHeight,
   );
 
   /// The first height zebrad accepts for NU6.3 above the earlier upgrades,
   /// which all activate at height 1.
-  static const nu63ActivationHeight = 2;
+  static const earliestNu63ActivationHeight = 2;
+
+  /// The height NU6.3 is active from. Orchard takes new funds below it only.
+  final int nu63ActivationHeight;
 
   /// Blocks before a coinbase output can be spent.
   static const coinbaseMaturity = 100;
@@ -50,6 +55,7 @@ class ZcashRegtestChain {
   static Future<ZcashRegtestChain> start({
     required String zebradPath,
     required String lightwalletdPath,
+    int nu63ActivationHeight = earliestNu63ActivationHeight,
   }) async {
     final root = await Directory.systemTemp.createTemp('stack_zcash_e2e_');
     _Node? zebrad;
@@ -60,7 +66,11 @@ class ZcashRegtestChain {
       final ports = await _freePorts(4);
       final zebradConfig = File(path.join(root.path, 'zebrad.toml'));
       await zebradConfig.writeAsString(
-        _zebradConfig(rpcPort: ports[0], p2pPort: ports[1]),
+        _zebradConfig(
+          rpcPort: ports[0],
+          p2pPort: ports[1],
+          nu63ActivationHeight: nu63ActivationHeight,
+        ),
       );
       zebrad = await _Node.start(
         'zebrad',
@@ -137,6 +147,7 @@ class ZcashRegtestChain {
         zebra,
         lightwalletdClient,
         ports[2],
+        nu63ActivationHeight,
       );
       await chain.mine(coinbaseMaturity + 1);
       return chain;
@@ -225,12 +236,7 @@ class ZcashRegtestChain {
   /// of [unifiedAddress]. The transaction waits in the mempool for [mine].
   Future<({String txid, int zatoshis})> fund(String unifiedAddress) async {
     final tip = await height();
-    final coinbase = (await _zebra.getAddressUtxos([_minerAddress])).firstWhere(
-      (coin) =>
-          coin.height <= tip - coinbaseMaturity &&
-          !_spentCoinbases.contains('${coin.txid}:${coin.outputIndex}'),
-      orElse: () => throw StateError('no matured coinbase is left to spend'),
-    );
+    final coinbase = await _maturedCoinbase(tip);
     final tree = await _zebra.getTreeState('$tip');
     final built = zcash.buildNativeIronwoodTransaction(
       network: zcash.ZcashNetwork.regtest,
@@ -259,6 +265,53 @@ class ZcashRegtestChain {
     await waitForMempool(txid);
     return (txid: txid, zatoshis: coinbase.satoshis - built.feeZatoshis);
   }
+
+  /// Sends one matured coinbase output, less the fee, to the Orchard receiver
+  /// of [unifiedAddress]. NU6.3 closes Orchard to new funds, so the block
+  /// that mines it must be below [nu63ActivationHeight].
+  Future<({String txid, int zatoshis})> fundOrchard(
+    String unifiedAddress,
+  ) async {
+    final tip = await height();
+    if (tip + 1 >= nu63ActivationHeight) {
+      throw StateError('Orchard takes no new funds from NU6.3 on');
+    }
+    final coinbase = await _maturedCoinbase(tip);
+    final tree = await _zebra.getTreeState('$tip');
+    final built = zcash.buildNativeOrchardTransaction(
+      network: zcash.ZcashNetwork.regtest,
+      targetHeight: tip + 1,
+      regtestNu63ActivationHeight: nu63ActivationHeight,
+      anchor: zcash.OrchardAnchorSource.tree(tree.orchard?.finalState ?? ''),
+      inputs: [
+        zcash.TransparentBuildInput(
+          txid: coinbase.txid,
+          vout: coinbase.outputIndex,
+          valueZatoshis: coinbase.satoshis,
+          secretKeyHex: _minerSecretKey,
+        ),
+      ],
+      // No value: the whole input, less the fee.
+      orchardOutput: zcash.OrchardBuildOutput(address: unifiedAddress),
+      allowExperimentalOrchardBuild: true,
+    );
+    // Spent from the moment it is sent, as in [fund].
+    _spentCoinbases.add('${coinbase.txid}:${coinbase.outputIndex}');
+    final txid = await _zebra.sendRawTransaction(built.transactionHex);
+    if (txid != built.txid) {
+      throw StateError('zebrad accepted $txid, not the built ${built.txid}');
+    }
+    await waitForMempool(txid);
+    return (txid: txid, zatoshis: built.orchardOutputZatoshis);
+  }
+
+  Future<zcash.AddressUtxo> _maturedCoinbase(int tip) async =>
+      (await _zebra.getAddressUtxos([_minerAddress])).firstWhere(
+        (coin) =>
+            coin.height <= tip - coinbaseMaturity &&
+            !_spentCoinbases.contains('${coin.txid}:${coin.outputIndex}'),
+        orElse: () => throw StateError('no matured coinbase is left to spend'),
+      );
 
   /// Returns once zebrad would mine [txid] in its next block.
   Future<void> waitForMempool(String txid) => _until(
@@ -336,7 +389,11 @@ class ZcashRegtestChain {
     }
   }
 
-  static String _zebradConfig({required int rpcPort, required int p2pPort}) =>
+  static String _zebradConfig({
+    required int rpcPort,
+    required int p2pPort,
+    required int nu63ActivationHeight,
+  }) =>
       '''
 [network]
 network = "Regtest"

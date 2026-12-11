@@ -18,12 +18,14 @@ import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/services/node_service.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
+import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/models/tx_data.dart';
 import 'package:stackwallet/wallets/wallet/impl/zcash_wallet.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_account_session.dart';
+import 'package:stackwallet/wallets/wallet/intermediate/zcash_orchard_migration.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_pending_send_store.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_send.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_state.dart';
@@ -559,6 +561,12 @@ final class MoveChainClient extends SendClient {
 
   /// Whether the Ironwood tree has notes.
   bool ironwoodNotes = true;
+
+  /// Whether the server reports an Orchard tree.
+  bool orchardTree = false;
+
+  /// The heights whose trees were asked for.
+  final List<int> treeHeights = [];
   int _served = 0;
   int _trees = 0;
   final List<(int, int)> ranges = [];
@@ -593,11 +601,15 @@ final class MoveChainClient extends SendClient {
   @override
   Future<zcash.TreeState> getTreeState(int height) async {
     final version = height == unstableTreeHeight ? '-${_trees++}' : '';
+    treeHeights.add(height);
     return zcash.TreeState(
       hash: zcash.reverseTxidByteOrder(hashOf(height)),
       height: height,
       time: 1,
       sapling: zcash.ShieldedTree(finalState: 'sapling-tree-$height$version'),
+      orchard: orchardTree
+          ? zcash.ShieldedTree(finalState: 'orchard-tree-$height$version')
+          : null,
       ironwood: ironwoodNotes
           ? zcash.ShieldedTree(finalState: 'ironwood-tree-$height')
           : null,
@@ -634,7 +646,11 @@ final class WitnessScanExecutor implements ZcashScanExecutor {
     required this.notes,
     this.spends = const [],
     this.treeSaplingRoot = _saplingRoot,
+    this.pool = 'sapling',
   });
+
+  /// The pool whose notes are witnessed: `sapling` or `orchard`.
+  final String pool;
 
   static const completedWitness = 'c0';
   static const _saplingRoot =
@@ -645,7 +661,7 @@ final class WitnessScanExecutor implements ZcashScanExecutor {
   final List<zcash.ZcashScannedNote> notes;
   final List<zcash.ZcashObservedSpend> spends;
 
-  /// The root of the node's Sapling tree at the anchor.
+  /// The root of the node's tree of [pool] at the anchor.
   final String treeSaplingRoot;
   final List<zcash.ScanInputEnvelope> envelopes = [];
 
@@ -658,19 +674,19 @@ final class WitnessScanExecutor implements ZcashScanExecutor {
         discoveredNotes: 0,
         totalValue: 0,
         notes: const [],
-        saplingAnchor: treeSaplingRoot,
+        saplingAnchor: pool == 'sapling' ? treeSaplingRoot : null,
+        orchardAnchor: pool == 'orchard' ? treeSaplingRoot : null,
         ironwoodAnchor: envelope.priorIronwoodFrontier == null
             ? null
             : _ironwoodRoot,
         advancedWitnesses: envelope.subtreeRoots == null
             ? null
-            : zcash.ZcashTrackedWitnesses(
-                sapling: {
-                  for (final id
-                      in envelope.trackedWitnesses?.sapling.keys ?? <String>[])
-                    id: completedWitness,
-                },
-              ),
+            : zcash.ZcashTrackedWitnesses.forPool(pool, {
+                for (final id
+                    in envelope.trackedWitnesses?.forPoolNamed(pool).keys ??
+                        <String>[])
+                  id: completedWitness,
+              }),
       );
     }
     // Each note is found by the piece that holds its block, and its
@@ -690,14 +706,13 @@ final class WitnessScanExecutor implements ZcashScanExecutor {
           if (range.start <= spend.height && spend.height <= range.end) spend,
       ],
       scannedHeightRange: range,
-      saplingAnchor: _saplingRoot,
-      advancedWitnesses: zcash.ZcashTrackedWitnesses(
-        sapling: {
-          for (final id
-              in envelope.trackedWitnesses?.sapling.keys ?? <String>[])
-            id: 'ad${range.end.toRadixString(16).padLeft(2, '0')}',
-        },
-      ),
+      saplingAnchor: pool == 'sapling' ? _saplingRoot : null,
+      orchardAnchor: pool == 'orchard' ? _saplingRoot : null,
+      advancedWitnesses: zcash.ZcashTrackedWitnesses.forPool(pool, {
+        for (final id
+            in envelope.trackedWitnesses?.forPoolNamed(pool).keys ?? <String>[])
+          id: 'ad${range.end.toRadixString(16).padLeft(2, '0')}',
+      }),
     );
   }
 }
@@ -840,6 +855,37 @@ final class TransparentMoveSendService implements ZcashWalletSendService {
   );
 }
 
+/// A [MoveChainClient] whose Ironwood tree is there and has no notes, as a
+/// server reports it after NU6.3 and before the first Ironwood note.
+final class EmptyIronwoodChainClient extends MoveChainClient {
+  @override
+  Future<zcash.TreeState> getTreeState(int height) async {
+    final state = await super.getTreeState(height);
+    return zcash.TreeState(
+      hash: state.hash,
+      height: state.height,
+      time: state.time,
+      sapling: state.sapling,
+      orchard: state.orchard,
+      ironwood: const zcash.ShieldedTree(finalState: ''),
+    );
+  }
+}
+
+/// A send service whose payments the wallet's Ironwood funds do not cover.
+final class _ShortSendService implements ZcashWalletSendService {
+  @override
+  Future<ZcashPreparedWalletSend> prepare(
+    ZcashSendPreparationRequest request,
+  ) async => throw zcash.IronwoodSelectionException(
+    zcash.IronwoodSelectionRefusal.insufficientFunds,
+    'this wallet has no Ironwood notes that are free to spend',
+  );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 /// A node that refuses every transaction while [refuse] is set, and gives
 /// no answer to one while [lose] is.
 final class RefusingSendClient extends SendClient {
@@ -870,6 +916,104 @@ final class RefusingSendClient extends SendClient {
         ? ZcashSubmissionAcknowledgement(errorCode: -26, errorMessage: refusal)
         : super.submitTransaction(transaction);
   }
+}
+
+/// A [RefusingSendClient] that counts the syncs of the wallet's transparent
+/// coins, which every sync makes, and those after a transaction was handed
+/// to it.
+final class _CountingSendClient extends RefusingSendClient {
+  _CountingSendClient() : super(chainName: 'test');
+
+  int transparentRefreshes = 0;
+  int transparentRefreshesAfterSubmit = 0;
+
+  @override
+  Future<zcash.ZcashTransparentRefresh> getTransparentRefresh(
+    zcash.ZcashTransparentState state, {
+    int maxRangeSize = 1000,
+    int? maxUtxos,
+    Set<String> knownSpentOutpoints = const {},
+  }) {
+    transparentRefreshes++;
+    if (attempts > 0) transparentRefreshesAfterSubmit++;
+    return super.getTransparentRefresh(
+      state,
+      maxRangeSize: maxRangeSize,
+      maxUtxos: maxUtxos,
+      knownSpentOutpoints: knownSpentOutpoints,
+    );
+  }
+}
+
+/// Builds the steps of a migration as transactions of their own, `0e01`,
+/// `0e02` and so on, and tells what it built in [calls].
+final class _MigrationBuilder implements ZcashOrchardMigrationBuilder {
+  final List<String> calls = [];
+  final List<List<int>> outputs = [];
+
+  /// Whether a step cannot be built yet, or fails.
+  bool notYet = false;
+  bool fail = false;
+  int _built = 0;
+
+  /// Called as a step is built, as a build that takes a while.
+  void Function()? onBuild;
+
+  ZcashBuiltMigrationStep _next(ZcashMigrationBuildRequest request) {
+    onBuild?.call();
+    if (notYet) throw const ZcashMigrationNotYetException('not yet');
+    if (fail) throw StateError('the prover failed');
+    final count = (++_built).toRadixString(16).padLeft(2, '0');
+    return (
+      txid: 'e1$count' * 16,
+      transactionHex: '0e$count',
+      feeZatoshis: 0,
+      expiryHeight: request.expiryHeight,
+    );
+  }
+
+  @override
+  Future<ZcashBuiltMigrationStep> buildPreparation(
+    ZcashMigrationBuildRequest request, {
+    required List<zcash.ZcashScannedNote> notes,
+    required List<int> outputs,
+  }) async {
+    final built = _next(request);
+    calls.add(
+      'preparation ${notes.map((note) => note.nullifier).join(' ')} '
+      'at ${request.broadcastHeight}',
+    );
+    this.outputs.add(outputs);
+    return built;
+  }
+
+  @override
+  Future<ZcashBuiltMigrationStep> buildTransfer(
+    ZcashMigrationBuildRequest request, {
+    required zcash.ZcashScannedNote note,
+    required int denominationZatoshis,
+  }) async {
+    final built = _next(request);
+    calls.add(
+      'transfer of $denominationZatoshis from ${note.nullifier} '
+      'at ${request.broadcastHeight}',
+    );
+    return built;
+  }
+}
+
+/// The settings of a session that uses Tor.
+final class _TorPrefs extends SessionPrefs {
+  @override
+  bool get useTor => true;
+}
+
+/// Settings whose Tor the test switches on.
+final class _SwitchedTorPrefs extends SessionPrefs {
+  bool tor = false;
+
+  @override
+  bool get useTor => tor;
 }
 
 /// A node whose answer for the wallet's transparent addresses lists [coins],
@@ -4714,6 +4858,1738 @@ void main() {
       await expectLater(preparing, throwsStateError);
       expect(service.requests, hasLength(1));
     });
+
+    group('a step of a ZIP 318 migration', () {
+      const activation = 40;
+      final zip318 = zcash.Zip318Parameters.forNetwork(
+        zcash.ZcashConsensusNetwork.regtest,
+        regtestNu63ActivationHeight: activation,
+      );
+
+      zcash.IronwoodBuildResult built(
+        zcash.Zip318TransferPlan plan, {
+        int? fee,
+      }) => zcash.IronwoodBuildResult(
+        network: zcash.ZcashAddressNetwork.regtest,
+        transactionHex: '0a0b',
+        txid: 'ab' * 32,
+        version: 'v6',
+        expiryHeight: plan.expiryHeight,
+        feeZatoshis: fee ?? plan.feeZatoshis,
+        feeRule: 'zip317',
+        proofValidity: 'real',
+        ironwoodAnchor: plan.ironwoodAnchorHex,
+        ironwoodAnchorSource: 'anchor',
+        vin: 0,
+        vout: 0,
+        ironwoodActions: 1,
+        totalInputZatoshis: plan.funding.note.value,
+        nonIronwoodOutputZatoshis: 0,
+        ironwoodOutputZatoshis: plan.ironwoodOutputZatoshis,
+        rng: 'os',
+      );
+
+      ZcashMigrationBuildRequest buildRequest({
+        required zcash.ZcashWalletSyncState state,
+        required ZcashLightwalletdSyncClient client,
+        required ZcashScanExecutor scanExecutor,
+        int tip = 500,
+        int broadcast = 450,
+        int? expiry,
+        void Function(int scannedBlocks, int totalBlocks)? onWitnessProgress,
+      }) => ZcashMigrationBuildRequest(
+        network: zcash.ZcashNetwork.regtest,
+        state: state,
+        syncClient: client,
+        scanExecutor: scanExecutor,
+        seedHex: '00' * 64,
+        chainHeight: tip,
+        broadcastHeight: broadcast,
+        expiryHeight:
+            expiry ??
+            zcash.Zip318Schedule.canonicalExpiryHeight(broadcast, zip318),
+        regtestNu63ActivationHeight: activation,
+        onWitnessProgress: onWitnessProgress,
+      );
+
+      test('a transfer is anchored at a shared boundary, witnessed there and '
+          'built to its schedule from one note of exactly its amount and '
+          'fee', () async {
+        // The note of 1 ZEC and its fee, from block 21.
+        final state = _orchardFundedState(secondNote: 100015000);
+        final note = state.orchard.notes[1];
+        final client = MoveChainClient()..orchardTree = true;
+        final scans = WitnessScanExecutor(
+          notes: [_witnessed(note)],
+          pool: 'orchard',
+        );
+        final plans = <zcash.Zip318TransferPlan>[];
+        final read = <(int, int)>[];
+        final step =
+            await ZcashNativeOrchardMigrationBuilder(
+              witnessChunkBlocks: 100,
+              random: Random(7),
+              transferBuilder: (plan) {
+                plans.add(plan);
+                return built(plan);
+              },
+            ).buildTransfer(
+              buildRequest(
+                state: state,
+                client: client,
+                scanExecutor: scans,
+                onWitnessProgress: (scanned, total) =>
+                    read.add((scanned, total)),
+              ),
+              note: note,
+              denominationZatoshis: 100000000,
+            );
+
+        // At block 500 the boundaries are 144, 288 and 432. The newest is
+        // never used, so the anchor is one of the other two.
+        final plan = plans.single;
+        expect(plan.anchorHeight, anyOf(144, 288));
+        final blocks = plan.anchorHeight - 21 + 1;
+        expect(read.first, (100, blocks));
+        expect(read.last, (blocks, blocks));
+        expect(client.treeHeights.first, plan.anchorHeight);
+        // The note is found again from its block, and the scan ends at the
+        // anchor, not at the tip.
+        expect(client.ranges.first.$1, 21);
+        expect(
+          client.ranges.every((range) => range.$2 <= plan.anchorHeight),
+          isTrue,
+        );
+        final envelope = scans.envelopes.first;
+        expect(envelope.includeOrchardWitnesses, isTrue);
+        expect(envelope.includeSaplingWitnesses, isFalse);
+
+        // One note in, all of it to Ironwood but the fee, no change.
+        expect(plan.funding.note.nullifier, note.nullifier);
+        expect(plan.funding.note.witness, isNotNull);
+        expect(plan.orchardAnchorHex, 'aa' * 32);
+        expect(plan.ironwoodAnchorHex, 'bb' * 32);
+        expect(plan.ironwoodOutputZatoshis, 100000000);
+        expect(plan.orchardChangeZatoshis, isNull);
+        // To the wallet's internal Ironwood address, as ZIP 318 asks.
+        expect(plan.recipientAddress, isNull);
+        expect(plan.targetHeight, 501);
+        expect(
+          plan.expiryHeight,
+          zcash.Zip318Schedule.canonicalExpiryHeight(450, zip318),
+        );
+        expect(step.txid, 'ab' * 32);
+        expect(step.transactionHex, '0a0b');
+        expect(step.feeZatoshis, 15000);
+      });
+
+      test('an Ironwood tree without notes anchors the output at the empty '
+          'root', () async {
+        final state = _orchardFundedState(secondNote: 100015000);
+        final plans = <zcash.Zip318TransferPlan>[];
+        await ZcashNativeOrchardMigrationBuilder(
+          random: Random(7),
+          transferBuilder: (plan) {
+            plans.add(plan);
+            return built(plan);
+          },
+        ).buildTransfer(
+          buildRequest(
+            state: state,
+            client: EmptyIronwoodChainClient()..orchardTree = true,
+            scanExecutor: WitnessScanExecutor(
+              notes: [_witnessed(state.orchard.notes[1])],
+              pool: 'orchard',
+            ),
+          ),
+          note: state.orchard.notes[1],
+          denominationZatoshis: 100000000,
+        );
+        expect(
+          plans.single.ironwoodAnchorHex,
+          zcash.orchardFamilyEmptyTreeRootHex,
+        );
+      });
+
+      test('a transfer waits for an anchor boundary, and is refused from a '
+          'note of another amount and when it is not built to its '
+          'schedule', () async {
+        final state = _orchardFundedState(secondNote: 100015000);
+        final exact = state.orchard.notes[1];
+        var builds = 0;
+        Future<ZcashBuiltMigrationStep> build({
+          zcash.ZcashScannedNote? note,
+          int tip = 500,
+          int broadcast = 450,
+          int? fee,
+          bool orchardTree = true,
+        }) {
+          final funding = note ?? exact;
+          return ZcashNativeOrchardMigrationBuilder(
+            random: Random(7),
+            transferBuilder: (plan) {
+              builds++;
+              return built(plan, fee: fee);
+            },
+          ).buildTransfer(
+            buildRequest(
+              state: state,
+              client: MoveChainClient()..orchardTree = orchardTree,
+              scanExecutor: WitnessScanExecutor(
+                notes: [_witnessed(funding)],
+                pool: 'orchard',
+              ),
+              tip: tip,
+              broadcast: broadcast,
+            ),
+            note: funding,
+            denominationZatoshis: 100000000,
+          );
+        }
+
+        // At block 200 the only boundary is the newest one, which is never
+        // used: the transfer waits.
+        await expectLater(
+          build(tip: 200, broadcast: 150),
+          throwsA(isA<ZcashMigrationNotYetException>()),
+        );
+        // A note that holds more than the amount and its fee funds no
+        // transfer: ZIP 318 spends one note of exactly that.
+        await expectLater(
+          build(note: state.orchard.notes.first),
+          throwsStateError,
+        );
+        expect(builds, 0);
+        // A builder that charges another fee.
+        await expectLater(build(fee: 20000), throwsStateError);
+        expect(builds, 1);
+      });
+
+      test('a preparation spends its notes at the usual depth below the tip '
+          'into the amounts of its plan, in 16 actions', () async {
+        final state = _orchardFundedState();
+        final notes = state.orchard.notes.take(2).toList();
+        final client = MoveChainClient()..orchardTree = true;
+        final scans = WitnessScanExecutor(
+          notes: [for (final note in notes) _witnessed(note)],
+          pool: 'orchard',
+        );
+        final asked =
+            <
+              ({
+                int targetHeight,
+                int expiryHeight,
+                List<zcash.ZcashScannedNote> notes,
+                String anchorHex,
+                List<int> outputs,
+              })
+            >[];
+        zcash.Zip318PreparationBuildResult result(
+          ({
+            int targetHeight,
+            int expiryHeight,
+            List<zcash.ZcashScannedNote> notes,
+            String anchorHex,
+            List<int> outputs,
+          })
+          request, {
+          int fee = 80000,
+          int actions = 16,
+        }) {
+          asked.add(request);
+          return zcash.Zip318PreparationBuildResult(
+            transactionHex: '0b0c',
+            txid: 'bc' * 32,
+            expiryHeight: request.expiryHeight,
+            feeZatoshis: fee,
+            orchardActions: actions,
+          );
+        }
+
+        const outputs = [200015000, 100015000, 70450500];
+        final step =
+            await ZcashNativeOrchardMigrationBuilder(preparationBuilder: result)
+                .buildPreparation(
+                  buildRequest(
+                    state: state,
+                    client: client,
+                    scanExecutor: scans,
+                    tip: 100,
+                    broadcast: 100,
+                  ),
+                  notes: notes,
+                  outputs: outputs,
+                );
+        final request = asked.single;
+        // Anchored where a send would be, three blocks below the tip, and
+        // read no further.
+        expect(client.treeHeights.last, 100 - zcashAnchorDepth);
+        expect(
+          client.ranges.every((range) => range.$2 <= 100 - zcashAnchorDepth),
+          isTrue,
+        );
+        expect(request.anchorHex, 'aa' * 32);
+        expect(request.targetHeight, 101);
+        expect(
+          request.expiryHeight,
+          zcash.Zip318Schedule.canonicalExpiryHeight(100, zip318),
+        );
+        expect(request.notes.map((note) => note.nullifier), [
+          for (final note in notes) note.nullifier,
+        ]);
+        expect(request.notes.every((note) => note.witness != null), isTrue);
+        expect(request.outputs, outputs);
+        expect(step.txid, 'bc' * 32);
+        expect(step.feeZatoshis, 80000);
+
+        // A note younger than the anchor waits.
+        await expectLater(
+          ZcashNativeOrchardMigrationBuilder(preparationBuilder: result)
+              .buildPreparation(
+                buildRequest(
+                  state: state,
+                  client: MoveChainClient()..orchardTree = true,
+                  scanExecutor: scans,
+                  tip: 21 + zcashAnchorDepth - 1,
+                  broadcast: 21,
+                ),
+                notes: notes,
+                outputs: outputs,
+              ),
+          throwsA(isA<ZcashMigrationNotYetException>()),
+        );
+        // One that is not built to its plan is refused.
+        for (final wrong in [
+          (fee: 15000, actions: 16),
+          (fee: 80000, actions: 2),
+        ]) {
+          await expectLater(
+            ZcashNativeOrchardMigrationBuilder(
+              preparationBuilder: (request) =>
+                  result(request, fee: wrong.fee, actions: wrong.actions),
+            ).buildPreparation(
+              buildRequest(
+                state: state,
+                client: MoveChainClient()..orchardTree = true,
+                scanExecutor: scans,
+                tip: 100,
+                broadcast: 100,
+              ),
+              notes: notes,
+              outputs: outputs,
+            ),
+            throwsStateError,
+          );
+        }
+      });
+    });
+
+    group('the wallet migrates its Orchard funds', () {
+      /// A plan for the notes of [_orchardFundedState] with a second note of
+      /// 1 ZEC and its fee: one preparation splits the note of 3.7006 ZEC
+      /// at block 40, a transfer of 2 ZEC from it at block 41, one of 1 ZEC
+      /// from the second note as it is at block 41, and one of 0.5 ZEC from
+      /// the preparation at block 45.
+      zcash.Zip318MigrationPlan plan({
+        required String network,
+        required List<int> noteValues,
+        required int tipHeight,
+        int? regtestNu63ActivationHeight,
+      }) => zcash.Zip318MigrationPlan.fromJson({
+        'transfers': [
+          {
+            'denomination_zatoshis': 200000000,
+            'funding_zatoshis': 200015000,
+            'broadcast_height': 41,
+            'expiry_height': 144,
+          },
+          {
+            'denomination_zatoshis': 50000000,
+            'funding_zatoshis': 50015000,
+            'broadcast_height': 45,
+            'expiry_height': 144,
+          },
+          {
+            'denomination_zatoshis': 100000000,
+            'funding_zatoshis': 100015000,
+            'broadcast_height': 41,
+            'expiry_height': 144,
+          },
+        ],
+        'preparation': [
+          [
+            {
+              'broadcast_height': 40,
+              'expiry_height': 144,
+              'inputs': [
+                {'wallet': 0, 'value_zatoshis': 370060500},
+              ],
+              'outputs': [
+                {'kind': 'funding', 'value_zatoshis': 200015000},
+                {'kind': 'funding', 'value_zatoshis': 50015000},
+                {'kind': 'change', 'value_zatoshis': 119950500},
+              ],
+            },
+          ],
+        ],
+        'direct_funding': [
+          {'wallet': 1},
+        ],
+        'residual_zatoshis': 119950500,
+        'transfer_fee_zatoshis': 15000,
+        'preparation_fee_zatoshis': 80000,
+        'migrated_zatoshis': 350000000,
+      });
+
+      /// A wallet of [_orchardFundedState] whose migrations are planned by
+      /// [plan] and built by [builder], whose broadcasts start as soon as a
+      /// sync ends, and whose connections are told in [endpoints]. One
+      /// without a [migration] has synced once since it was opened, unless
+      /// [synced] says otherwise.
+      Future<(ZcashWallet, ZcashEncryptedPendingSendStore)> migrating(
+        String id,
+        SendClient client, {
+        required _MigrationBuilder builder,
+        zcash.ZcashWalletSyncState? state,
+        ZcashMigrationRecord? migration,
+        List<ZcashEndpoint>? endpoints,
+        Prefs? prefs,
+        List<List<int>>? planned,
+        bool? synced,
+        zcash.Zip318MigrationPlan Function()? planner,
+      }) async {
+        final opened = await _orchardWallet(
+          id,
+          RecordingSendService(),
+          client,
+          state: state ?? _orchardFundedState(secondNote: 100015000),
+          migration: migration,
+          endpoints: endpoints,
+          prefs: prefs,
+        );
+        opened.$1
+          ..configureRoute((_) => null)
+          ..configureOrchardMigration(
+            builder: builder,
+            planner:
+                ({
+                  required String network,
+                  required List<int> noteValues,
+                  required int tipHeight,
+                  int? regtestNu63ActivationHeight,
+                }) {
+                  planned?.add([
+                    tipHeight,
+                    regtestNu63ActivationHeight ?? -1,
+                    ...noteValues,
+                  ]);
+                  return planner?.call() ??
+                      plan(
+                        network: network,
+                        noteValues: noteValues,
+                        tipHeight: tipHeight,
+                      );
+                },
+            random: Random(5),
+            timing: (fromSync: 0, toSync: 0, coolDown: 0),
+          );
+        // A plan waits for a sync since the wallet was opened. Without a
+        // migration, that sync follows none.
+        if (synced ?? migration == null) await opened.$1.refresh();
+        return opened;
+      }
+
+      Future<ZcashMigrationRecord?> settled(
+        ZcashEncryptedPendingSendStore store,
+        bool Function(ZcashMigrationRecord? record) done,
+      ) async {
+        for (var i = 0; i < 200; i++) {
+          final record = await store.loadOrchardMigration();
+          if (done(record)) return record;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        fail('the migration did not get there');
+      }
+
+      test('a migration is planned from the last sync, without one, and '
+          'starts once it is confirmed', () async {
+        final client = _CountingSendClient();
+        final planned = <List<int>>[];
+        final (wallet, store) = await migrating(
+          'migration-plan',
+          client,
+          builder: _MigrationBuilder(),
+          planned: planned,
+        );
+        final notes = _orchardFundedState(secondNote: 100015000).orchard.notes;
+        final status = await wallet.orchardMigration();
+        expect(status.orchardZatoshis, 370060500 + 100015000);
+        expect(status.record, isNull);
+        expect(status.chainHeight, 42);
+
+        final tips = client.tipHeightCalls;
+        final syncs = client.transparentRefreshes;
+        final proposal = await wallet.proposeOrchardMigration();
+        expect(client.tipHeightCalls, tips);
+        expect(client.transparentRefreshes, syncs);
+        // From the largest note down, at the tip of the last sync.
+        expect(planned.single, [42, 30, 370060500, 100015000, 0]);
+        expect(proposal.orchardZatoshis, 470075500);
+        expect(proposal.migratedZatoshis, 350000000);
+        expect(proposal.feeZatoshis, 125000);
+        expect(proposal.remainingZatoshis, 470075500 - 350000000 - 125000);
+        final steps = proposal.record.steps;
+        expect(steps.map((step) => step.kind), [
+          ZcashMigrationStepKind.preparation,
+          ZcashMigrationStepKind.transfer,
+          ZcashMigrationStepKind.transfer,
+          ZcashMigrationStepKind.transfer,
+        ]);
+        expect(steps.first.inputs.single.nullifier, notes.first.nullifier);
+        expect(steps.first.outputs, [200015000, 50015000, 119950500]);
+        expect(steps.map((step) => step.broadcastHeight), [40, 41, 41, 45]);
+        // Nothing is kept until the user agrees.
+        expect(await store.loadOrchardMigration(), isNull);
+
+        await wallet.startOrchardMigration(proposal);
+        final started = (await store.loadOrchardMigration())!;
+        // What became due while the user read it moves later with the rest.
+        expect(started.steps.map((step) => step.broadcastHeight), [
+          42,
+          43,
+          43,
+          47,
+        ]);
+        expect(started.shiftedBlocks, isNull);
+        expect(
+          started.steps.every(
+            (step) => step.state == ZcashMigrationStepState.planned,
+          ),
+          isTrue,
+        );
+        expect(client.submitted, isEmpty);
+        await expectLater(
+          wallet.proposeOrchardMigration(),
+          throwsA(
+            isA<ZcashMoveException>().having(
+              (e) => e.message,
+              'message',
+              'A migration is under way.',
+            ),
+          ),
+        );
+        await wallet.exit();
+      });
+
+      test('Plan waits for a sync since the wallet was opened, and for a '
+          'sync under way, as after a restore', () async {
+        final client = _CountingSendClient();
+        final planned = <List<int>>[];
+        final (wallet, _) = await migrating(
+          'migration-plan-unsynced',
+          client,
+          builder: _MigrationBuilder(),
+          planned: planned,
+          synced: false,
+        );
+        Matcher refused(String message) => throwsA(
+          isA<ZcashMoveException>().having(
+            (e) => e.message,
+            'message',
+            message,
+          ),
+        );
+        await expectLater(
+          wallet.proposeOrchardMigration(),
+          refused(
+            'The wallet has not synced since it was opened. Try again once it '
+            'has.',
+          ),
+        );
+        expect(planned, isEmpty);
+        await wallet.refresh();
+        await wallet.refreshMutex.acquire();
+        await expectLater(
+          wallet.proposeOrchardMigration(),
+          refused(
+            'The wallet is syncing or sending. Try again once it is done.',
+          ),
+        );
+        wallet.refreshMutex.release();
+        await wallet.proposeOrchardMigration();
+        expect(planned, hasLength(1));
+        await wallet.exit();
+      });
+
+      test('Plan says so when the Orchard notes are too many and too small '
+          'to gather into a transfer', () async {
+        final (wallet, _) = await migrating(
+          'migration-unfundable',
+          _CountingSendClient(),
+          builder: _MigrationBuilder(),
+          planner: () => throw StateError(
+            'unfundable_split: the Orchard notes cannot fund any transfer of '
+            'the balance',
+          ),
+        );
+        await expectLater(
+          wallet.proposeOrchardMigration(),
+          throwsA(
+            isA<ZcashMoveException>().having(
+              (e) => e.message,
+              'message',
+              startsWith(
+                'The Orchard funds are spread over too many small notes',
+              ),
+            ),
+          ),
+        );
+        await wallet.exit();
+      });
+
+      test('a sync builds the step that is due and hands nothing to the '
+          'node, and a broadcast after it sends it over a connection of its '
+          'own', () async {
+        final client = _CountingSendClient();
+        final builder = _MigrationBuilder();
+        final endpoints = <ZcashEndpoint>[];
+        final (wallet, store) = await migrating(
+          'migration-build',
+          client,
+          builder: builder,
+          endpoints: endpoints,
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        final notes = _orchardFundedState(secondNote: 100015000).orchard.notes;
+
+        // Holding the refresh lock keeps the broadcast from starting.
+        await wallet.refresh();
+        final built = (await store.loadOrchardMigration())!;
+        expect(builder.calls, ['preparation ${notes.first.nullifier} at 42']);
+        expect(builder.outputs.single, [200015000, 50015000, 119950500]);
+        final preparation = built.steps.first;
+        expect(preparation.state, ZcashMigrationStepState.built);
+        expect(preparation.txid, 'e101' * 16);
+        expect(preparation.spends, [notes.first.nullifier]);
+        expect(
+          built.steps
+              .skip(1)
+              .every((step) => step.state == ZcashMigrationStepState.planned),
+          isTrue,
+        );
+        // The broadcast comes after the sync, alone.
+        final sent = await settled(
+          store,
+          (record) => record!.steps.first.answered,
+        );
+        expect(sent!.steps.first.state, ZcashMigrationStepState.sent);
+        expect(client.submitted, hasLength(1));
+        expect(client.submitted.single, [0x0e, 0x01]);
+        final moves = await store.loadMoves();
+        expect(moves.keys, [preparation.txid]);
+        expect(moves.values.single.pool, 'orchard');
+        expect(moves.values.single.movedZatoshis, 0);
+        expect(moves.values.single.feeZatoshis, 80000);
+        // Over a connection of its own, which no other connection shares a
+        // circuit with when it goes through Tor.
+        final broadcast = endpoints.last;
+        expect(broadcast.isolation, matches(RegExp(r'^[0-9a-f]{32}$')));
+        expect(
+          endpoints.where((endpoint) => endpoint.isolation != null),
+          hasLength(1),
+        );
+        // It reads the node's tip to check it is on the right chain, and
+        // nothing of the wallet's.
+        expect(client.transparentRefreshesAfterSubmit, 0);
+        await wallet.exit();
+      });
+
+      test('a broadcast that finds a sync under way waits for it', () async {
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-wait',
+          client,
+          builder: _MigrationBuilder(),
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        // A sync, or another broadcast, holds the lock.
+        await wallet.refreshMutex.acquire();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(client.submitted, isEmpty);
+        expect(
+          (await store.loadOrchardMigration())!.steps.first.state,
+          ZcashMigrationStepState.built,
+        );
+        wallet.refreshMutex.release();
+        await settled(store, (record) => record!.steps.first.answered);
+        expect(client.submitted, hasLength(1));
+        await wallet.exit();
+      });
+
+      test('with Tor on, a broadcast waits for Tor', () async {
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-tor',
+          client,
+          builder: _MigrationBuilder(),
+          prefs: _TorPrefs(),
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(client.submitted, isEmpty);
+        // Send now says why it sent nothing.
+        await expectLater(
+          wallet.sendOrchardMigrationNow(),
+          throwsA(
+            isA<ZcashMoveException>().having(
+              (e) => e.message,
+              'message',
+              'Tor is not connected. The transaction is sent through Tor once '
+                  'it is.',
+            ),
+          ),
+        );
+        expect(client.submitted, isEmpty);
+        expect(
+          (await store.loadOrchardMigration())!.steps.first.state,
+          ZcashMigrationStepState.built,
+        );
+        await wallet.exit();
+      });
+
+      test('a step the node refuses at once was not sent, and is planned '
+          'again for a new time', () async {
+        final client = _CountingSendClient()
+          ..refuse = true
+          ..refusal = 'bad-txns-orchard-anchor';
+        final (wallet, store) = await migrating(
+          'migration-refused',
+          client,
+          builder: _MigrationBuilder(),
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        final refused = (await settled(
+          store,
+          (record) =>
+              record!.steps.first.state == ZcashMigrationStepState.refused,
+        ))!;
+        expect(refused.steps.first.failure, 'bad-txns-orchard-anchor');
+        expect(await store.loadMoves(), isEmpty);
+        expect((await wallet.orchardMigration()).stepsToRetry, 1);
+
+        await wallet.retryOrchardMigration();
+        final again = (await store.loadOrchardMigration())!.steps.first;
+        expect(again.state, ZcashMigrationStepState.planned);
+        expect(again.txid, isNull);
+        expect(again.broadcastHeight, greaterThanOrEqualTo(42));
+        expect(
+          again.expiryHeight,
+          zcash.Zip318Schedule.canonicalExpiryHeight(
+            again.broadcastHeight,
+            zcash.Zip318Parameters.forNetwork(
+              zcash.ZcashConsensusNetwork.regtest,
+              regtestNu63ActivationHeight: 30,
+            ),
+          ),
+        );
+        await wallet.exit();
+      });
+
+      test(
+        'a step sent without an answer is not handed over by a sync, and '
+        'is sent again by a broadcast until the node says it has it',
+        () async {
+          final client = _CountingSendClient()..lose = true;
+          final (wallet, store) = await migrating(
+            'migration-unanswered',
+            client,
+            builder: _MigrationBuilder(),
+          );
+          await wallet.startOrchardMigration(
+            await wallet.proposeOrchardMigration(),
+          );
+          await wallet.refresh();
+          await settled(store, (_) => client.attempts == 1);
+          final unanswered = (await store.loadOrchardMigration())!.steps.first;
+          expect(unanswered.state, ZcashMigrationStepState.sent);
+          expect(unanswered.answered, isFalse);
+          expect((await wallet.orchardMigration()).unanswered, isNotNull);
+          // It is listed until a block holds it or it expires.
+          expect((await store.loadMoves()).keys, [unanswered.txid]);
+
+          // A sync does not hand it to the node.
+          client.lose = false;
+          await wallet.refreshMutex.protect(() async {
+            await wallet.updateChainHeight();
+            await wallet.updateTransactions();
+          });
+          expect(client.attempts, 1);
+
+          // A copy the node refuses for another reason stays sent, and the
+          // record and Send now say what the node said.
+          client
+            ..refuse = true
+            ..refusal = 'bad-txns-orchard-anchor';
+          await expectLater(
+            wallet.sendOrchardMigrationNow(),
+            throwsA(
+              isA<ZcashMoveException>().having(
+                (e) => e.message,
+                'message',
+                'The node refused a copy of the transaction: '
+                    'bad-txns-orchard-anchor. A node may have the one sent '
+                    'before: the wallet sends it again a while after its next '
+                    'sync.',
+              ),
+            ),
+          );
+          expect(client.attempts, 2);
+          final copy = (await store.loadOrchardMigration())!.steps.first;
+          expect(copy.state, ZcashMigrationStepState.sent);
+          expect(copy.answered, isFalse);
+          expect(copy.failure, 'bad-txns-orchard-anchor');
+
+          // The node got it the first time, and says so.
+          client.refusal = 'transaction already exists in mempool';
+          await wallet.sendOrchardMigrationNow();
+          expect(client.attempts, 3);
+          final answered = (await store.loadOrchardMigration())!.steps.first;
+          expect(answered.state, ZcashMigrationStepState.sent);
+          expect(answered.answered, isTrue);
+          expect(answered.failure, isNull);
+          await wallet.exit();
+        },
+      );
+
+      test('a step a node took that no block holds is handed to a node '
+          'again ten blocks after, by a broadcast, also once the migration '
+          'is stopped', () async {
+        final notes = _orchardFundedState(secondNote: 100015000).orchard.notes;
+        ZcashMigrationRecord taken({required bool stopped}) =>
+            ZcashMigrationRecord(
+              steps: [
+                ZcashMigrationStep(
+                  kind: ZcashMigrationStepKind.preparation,
+                  broadcastHeight: 30,
+                  expiryHeight: 144,
+                  inputs: [
+                    ZcashMigrationInput.note(
+                      nullifier: notes.first.nullifier!,
+                      valueZatoshis: 370060500,
+                    ),
+                  ],
+                  outputs: const [200015000],
+                  state: ZcashMigrationStepState.sent,
+                  txid: 'e1ff' * 16,
+                  transactionHex: '0eff',
+                  spends: [notes.first.nullifier!],
+                  answered: true,
+                  handedHeight: 32,
+                ),
+              ],
+              plannedAtHeight: 20,
+              residualZatoshis: 0,
+              stopped: stopped,
+            );
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-hand-again',
+          client,
+          builder: _MigrationBuilder(),
+          migration: taken(stopped: false),
+        );
+        // Handed over at block 32, and the tip is 42.
+        await wallet.refresh();
+        final again = (await settled(
+          store,
+          (record) => record!.steps.single.handedHeight == 42,
+        ))!.steps.single;
+        expect(client.submitted.single, [0x0e, 0xff]);
+        expect(again.state, ZcashMigrationStepState.sent);
+        expect(again.answered, isTrue);
+        // Not again until ten blocks after that.
+        await wallet.refresh();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(client.attempts, 1);
+
+        // A node that refuses the copy, as one does that holds another
+        // transaction of the same notes, leaves it as it was.
+        client
+          ..refuse = true
+          ..refusal = 'bad-txns-orchard-duplicate-nullifier';
+        await store.saveOrchardMigration(taken(stopped: true));
+        await wallet.refresh();
+        final stopped = (await settled(
+          store,
+          (record) => record!.steps.single.handedHeight == 42,
+        ))!;
+        expect(client.attempts, 2);
+        expect(stopped.stopped, isTrue);
+        expect(stopped.steps.single.state, ZcashMigrationStepState.sent);
+        expect(stopped.steps.single.answered, isTrue);
+        await wallet.exit();
+      });
+
+      test('Send now waits for the first sync since the wallet was opened, '
+          'which moves what was due while it was closed', () async {
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-send-now-open',
+          client,
+          builder: _MigrationBuilder(),
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        await settled(store, (record) => record!.steps.first.answered);
+        await wallet.exit();
+
+        await wallet.init();
+        await expectLater(
+          wallet.sendOrchardMigrationNow(),
+          throwsA(
+            isA<ZcashMoveException>().having(
+              (e) => e.message,
+              'message',
+              'The wallet has not synced lately. Try again once it has.',
+            ),
+          ),
+        );
+        expect(client.attempts, 1);
+        await wallet.exit();
+      });
+
+      test('a broadcast long after its sync, as when the app slept, hands the '
+          'node nothing, and Send now asks for a sync first', () async {
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-slept',
+          client,
+          builder: _MigrationBuilder(),
+        );
+        var now = DateTime(2026, 12, 10, 12);
+        wallet.configureOrchardMigration(clock: () => now);
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        // The sync builds the step, and its broadcast waits while the
+        // refresh lock is held, until the app wakes six minutes later.
+        await wallet.refresh();
+        await wallet.refreshMutex.acquire();
+        now = now.add(const Duration(minutes: 6));
+        wallet.refreshMutex.release();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(client.attempts, 0);
+        expect(
+          (await store.loadOrchardMigration())!.steps.first.state,
+          ZcashMigrationStepState.built,
+        );
+        await expectLater(
+          wallet.sendOrchardMigrationNow(),
+          throwsA(
+            isA<ZcashMoveException>().having(
+              (e) => e.message,
+              'message',
+              'The wallet has not synced lately. Try again once it has.',
+            ),
+          ),
+        );
+        expect(client.attempts, 0);
+        // The next sync hands it over.
+        await wallet.refresh();
+        await settled(store, (record) => record!.steps.first.answered);
+        expect(client.attempts, 1);
+        await wallet.exit();
+      });
+
+      test('a step that expired is planned again by the next sync, and one a '
+          'node refused waits for the user', () async {
+        final notes = _orchardFundedState(secondNote: 100015000).orchard.notes;
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-expired',
+          client,
+          builder: _MigrationBuilder()..notYet = true,
+          migration: ZcashMigrationRecord(
+            steps: [
+              ZcashMigrationStep(
+                kind: ZcashMigrationStepKind.preparation,
+                broadcastHeight: 30,
+                expiryHeight: 40,
+                inputs: [
+                  ZcashMigrationInput.note(
+                    nullifier: notes.first.nullifier!,
+                    valueZatoshis: 370060500,
+                  ),
+                ],
+                outputs: const [200015000],
+                state: ZcashMigrationStepState.sent,
+                txid: 'e1ff' * 16,
+                transactionHex: '0eff',
+                spends: [notes.first.nullifier!],
+                answered: true,
+                handedHeight: 30,
+              ),
+              const ZcashMigrationStep(
+                kind: ZcashMigrationStepKind.transfer,
+                broadcastHeight: 31,
+                expiryHeight: 144,
+                denominationZatoshis: 100000000,
+                fundingZatoshis: 100015000,
+                state: ZcashMigrationStepState.refused,
+                failure: 'bad-txns-orchard-anchor',
+              ),
+            ],
+            plannedAtHeight: 20,
+            residualZatoshis: 0,
+          ),
+        );
+        // The tip is 42: the preparation expired at 40 without a block.
+        await wallet.refresh();
+        final record = (await store.loadOrchardMigration())!;
+        final again = record.steps.first;
+        expect(again.state, ZcashMigrationStepState.planned);
+        expect(again.txid, isNull);
+        expect(again.broadcastHeight, greaterThanOrEqualTo(42));
+        expect(record.steps.last.state, ZcashMigrationStepState.refused);
+        expect((await wallet.orchardMigration()).stepsToRetry, 1);
+        expect(client.attempts, 0);
+        await wallet.exit();
+      });
+
+      test('a step whose build takes minutes is sent by the broadcast after '
+          'it', () async {
+        final client = _CountingSendClient();
+        final builder = _MigrationBuilder();
+        final (wallet, store) = await migrating(
+          'migration-slow-build',
+          client,
+          builder: builder,
+        );
+        var now = DateTime(2026, 12, 10, 12);
+        var awake = Duration.zero;
+        wallet.configureOrchardMigration(clock: () => now, awake: () => awake);
+        builder.onBuild = () {
+          now = now.add(const Duration(minutes: 6));
+          awake += const Duration(minutes: 6);
+        };
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        await settled(store, (record) => record!.steps.first.answered);
+        expect(client.attempts, 1);
+        await wallet.exit();
+      });
+
+      test('a step whose build the device slept through is not sent until a '
+          'sync after it', () async {
+        final client = _CountingSendClient();
+        final builder = _MigrationBuilder();
+        final (wallet, store) = await migrating(
+          'migration-slept-build',
+          client,
+          builder: builder,
+        );
+        var now = DateTime(2026, 12, 10, 12);
+        var awake = Duration.zero;
+        wallet.configureOrchardMigration(clock: () => now, awake: () => awake);
+        // Two minutes of proving, and three hours asleep.
+        builder.onBuild = () {
+          now = now.add(const Duration(hours: 3, minutes: 2));
+          awake += const Duration(minutes: 2);
+        };
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(
+          (await store.loadOrchardMigration())!.steps.first.state,
+          ZcashMigrationStepState.built,
+        );
+        expect(client.attempts, 0);
+        await expectLater(
+          wallet.sendOrchardMigrationNow(),
+          throwsA(
+            isA<ZcashMoveException>().having(
+              (e) => e.message,
+              'message',
+              'The wallet has not synced lately. Try again once it has.',
+            ),
+          ),
+        );
+        // A sync after it, which keeps what was built, and then it is sent.
+        builder.onBuild = null;
+        await wallet.refresh();
+        final sent = await settled(
+          store,
+          (record) => record!.steps.first.answered,
+        );
+        expect(client.attempts, 1);
+        expect(builder.calls, hasLength(1));
+        expect(sent!.steps.first.txid, 'e101' * 16);
+        await wallet.exit();
+      });
+
+      test('Send now says why the node cannot be reached when Tor is on and '
+          'the route is refused for another reason', () async {
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-clearnet-node',
+          client,
+          builder: _MigrationBuilder(),
+          prefs: _TorPrefs(),
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        await wallet.refreshMutex.acquire();
+        wallet.configureRoute(
+          (_) => throw const ZcashNodeSettingsException(
+            'This node is set to be reached only without Tor, and Tor is on.',
+          ),
+        );
+        wallet.refreshMutex.release();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await expectLater(
+          wallet.sendOrchardMigrationNow(),
+          throwsA(
+            isA<ZcashMoveException>().having(
+              (e) => e.message,
+              'message',
+              'The node cannot be reached the way the settings allow: This '
+                  'node is set to be reached only without Tor, and Tor is on.',
+            ),
+          ),
+        );
+        expect(client.attempts, 0);
+        await wallet.exit();
+      });
+
+      test('Send now hands a step over no sooner after the sync than a '
+          'broadcast of its own time', () async {
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-send-now-gap',
+          client,
+          builder: _MigrationBuilder(),
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        // A broadcast of its own time waits a second after a sync, and the
+        // refresh lock held after the sync keeps it from starting.
+        wallet.configureOrchardMigration(
+          timing: (fromSync: 1, toSync: 1, coolDown: 0),
+        );
+        await wallet.refreshMutex.protect(() async {
+          await wallet.updateChainHeight();
+          await wallet.updateTransactions();
+          await wallet.updateBalance();
+        });
+        final watch = Stopwatch()..start();
+        final sent = wallet.sendOrchardMigrationNow();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(client.attempts, 0);
+        await sent;
+        expect(watch.elapsed, greaterThan(const Duration(milliseconds: 800)));
+        expect(client.attempts, 1);
+        expect(
+          (await store.loadOrchardMigration())!.steps.first.answered,
+          isTrue,
+        );
+        await wallet.exit();
+      });
+
+      test('a broadcast of its own time waits its time after a refresh that '
+          'failed, as after a sync', () async {
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-failed-refresh',
+          client,
+          builder: _MigrationBuilder(),
+        );
+        var now = DateTime.now();
+        wallet.configureOrchardMigration(
+          clock: () => now,
+          timing: (fromSync: 1, toSync: 1, coolDown: 0),
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        final watch = Stopwatch()..start();
+        await wallet.refresh();
+        // Its broadcast is due a second after the sync. Before then, a
+        // refresh reaches the node and fails.
+        now = now.add(const Duration(minutes: 1));
+        client.failTip = true;
+        await wallet.refresh();
+        client.failTip = false;
+        await Future<void>.delayed(
+          const Duration(milliseconds: 1500) - watch.elapsed,
+        );
+        expect(client.attempts, 0);
+        await settled(store, (record) => record!.steps.first.answered);
+        expect(client.attempts, 1);
+        await wallet.exit();
+      });
+
+      test('Send now waits its time after a refresh that failed, as after a '
+          'sync: the node saw it', () async {
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-send-now-failed-refresh',
+          client,
+          builder: _MigrationBuilder(),
+        );
+        var now = DateTime.now();
+        // No broadcast of its own time comes during the test.
+        wallet.configureOrchardMigration(
+          clock: () => now,
+          timing: (fromSync: 100, toSync: 100, coolDown: 0),
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        expect(
+          (await store.loadOrchardMigration())!.steps.first.state,
+          ZcashMigrationStepState.built,
+        );
+        // A minute on, a refresh reaches the node and fails.
+        now = now.add(const Duration(minutes: 1));
+        client.failTip = true;
+        await wallet.refresh();
+        client.failTip = false;
+        wallet.configureOrchardMigration(
+          timing: (fromSync: 1, toSync: 1, coolDown: 0),
+        );
+        final watch = Stopwatch()..start();
+        final sent = wallet.sendOrchardMigrationNow();
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(client.attempts, 0);
+        await sent;
+        expect(watch.elapsed, greaterThan(const Duration(milliseconds: 800)));
+        expect(client.attempts, 1);
+        await wallet.exit();
+      });
+
+      test('Send now says why the node refused a step', () async {
+        final client = _CountingSendClient()
+          ..refuse = true
+          ..refusal = 'bad-txns-orchard-anchor';
+        final (wallet, store) = await migrating(
+          'migration-send-now-refused',
+          client,
+          builder: _MigrationBuilder(),
+        );
+        var now = DateTime.now();
+        wallet.configureOrchardMigration(
+          clock: () => now,
+          timing: (fromSync: 30, toSync: 30, coolDown: 0),
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        now = now.add(const Duration(seconds: 31));
+        await expectLater(
+          wallet.sendOrchardMigrationNow(),
+          throwsA(
+            isA<ZcashMoveException>().having(
+              (e) => e.message,
+              'message',
+              'The node refused the transaction: bad-txns-orchard-anchor. It '
+                  'can be planned again for a new time.',
+            ),
+          ),
+        );
+        final step = (await store.loadOrchardMigration())!.steps.first;
+        expect(step.state, ZcashMigrationStepState.refused);
+        expect(step.failure, 'bad-txns-orchard-anchor');
+        await wallet.exit();
+      });
+
+      test('Send now says so when the node cannot be reached', () async {
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-unreachable',
+          client,
+          builder: _MigrationBuilder(),
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        await wallet.refreshMutex.acquire();
+        client.failTip = true;
+        wallet.refreshMutex.release();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await expectLater(
+          wallet.sendOrchardMigrationNow(),
+          throwsA(
+            isA<ZcashMoveException>().having(
+              (e) => e.message,
+              'message',
+              'The node could not be reached. The wallet tries again a while '
+                  'after its next sync.',
+            ),
+          ),
+        );
+        expect(client.attempts, 0);
+        expect(
+          (await store.loadOrchardMigration())!.steps.first.state,
+          ZcashMigrationStepState.built,
+        );
+        await wallet.exit();
+      });
+
+      test('a step is not handed to a node the old way when Tor is switched on '
+          'while its connection is made', () async {
+        final client = _CountingSendClient();
+        final prefs = _SwitchedTorPrefs();
+        final (wallet, store) = await migrating(
+          'migration-route-change',
+          client,
+          builder: _MigrationBuilder(),
+          prefs: prefs,
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        await wallet.refreshMutex.acquire();
+        final reached = Completer<void>();
+        final release = Completer<void>();
+        client
+          ..nextTipHeightEntered = reached
+          ..nextTipHeightGate = release.future;
+        wallet.refreshMutex.release();
+        await reached.future;
+        // Tor is turned on: the route the broadcast chose goes around it.
+        prefs.tor = true;
+        release.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(client.attempts, 0);
+        expect(
+          (await store.loadOrchardMigration())!.steps.first.state,
+          ZcashMigrationStepState.built,
+        );
+        expect(await store.loadMoves(), isEmpty);
+        await wallet.exit();
+      });
+
+      test('the notice that the schedule moved later is cleared once the '
+          'first step after the move is sent', () async {
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-shift-notice',
+          client,
+          builder: _MigrationBuilder(),
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await store.saveOrchardMigration(
+          (await store.loadOrchardMigration())!.copyWith(
+            shiftedBlocks: () => 300,
+          ),
+        );
+        await wallet.refresh();
+        final sent = (await settled(
+          store,
+          (record) => record!.steps.first.answered,
+        ))!;
+        expect(sent.shiftedBlocks, isNull);
+        await wallet.exit();
+      });
+
+      test('a wallet closed while a broadcast reaches the node hands it '
+          'nothing, and writes nothing once it is closed', () async {
+        final client = _CountingSendClient();
+        final (wallet, store) = await migrating(
+          'migration-exit',
+          client,
+          builder: _MigrationBuilder(),
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        // The sync builds the step, and the broadcast after it waits while
+        // the refresh lock is held.
+        await wallet.refresh();
+        await wallet.refreshMutex.acquire();
+        expect(
+          (await store.loadOrchardMigration())!.steps.first.state,
+          ZcashMigrationStepState.built,
+        );
+        // The broadcast's connection reads the node's tip, and stays there.
+        final reached = Completer<void>();
+        final release = Completer<void>();
+        client
+          ..nextTipHeightEntered = reached
+          ..nextTipHeightGate = release.future;
+        wallet.refreshMutex.release();
+        await reached.future;
+
+        final exited = wallet.exit();
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        release.complete();
+        await exited;
+        expect(client.attempts, 0);
+        expect(
+          (await store.loadOrchardMigration())!.steps.first.state,
+          ZcashMigrationStepState.built,
+        );
+        expect(await store.loadMoves(), isEmpty);
+      });
+
+      test('a step that cannot be built yet waits, and one that fails says '
+          'why and is tried again at the next sync', () async {
+        final builder = _MigrationBuilder()..notYet = true;
+        final (wallet, store) = await migrating(
+          'migration-not-yet',
+          _CountingSendClient(),
+          builder: builder,
+        );
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        var first = (await store.loadOrchardMigration())!.steps.first;
+        expect(first.state, ZcashMigrationStepState.planned);
+        expect(first.failure, isNull);
+
+        builder
+          ..notYet = false
+          ..fail = true;
+        await wallet.refresh();
+        first = (await store.loadOrchardMigration())!.steps.first;
+        expect(first.state, ZcashMigrationStepState.planned);
+        expect(first.failure, 'The prover failed');
+        expect(
+          (await wallet.orchardMigration()).next?.failure,
+          'The prover failed',
+        );
+
+        builder.fail = false;
+        await wallet.refresh();
+        first = (await store.loadOrchardMigration())!.steps.first;
+        expect(first.state, isNot(ZcashMigrationStepState.planned));
+        await wallet.exit();
+      });
+
+      test('a preparation spends the note an earlier one made, found by its '
+          'transaction, and a transfer is funded by a note of exactly its '
+          'amount and fee', () async {
+        // The preparation of the note of 3.7006 ZEC is mined, in the
+        // transaction of block 38, and made a note of 2.00015 ZEC. A second
+        // preparation, still to come, spends that note: the transfer of 2
+        // ZEC, due as early, waits until it is mined. The builder gives a
+        // step's txid in the byte order nodes show, the reverse of the order
+        // the scan gives the note's.
+        final state = _orchardFundedState(firstSpent: true, change: 200015000);
+        final notes = state.orchard.notes;
+        final builder = _MigrationBuilder();
+        final expiry = zcash.Zip318Schedule.canonicalExpiryHeight(
+          42,
+          zcash.Zip318Parameters.forNetwork(
+            zcash.ZcashConsensusNetwork.regtest,
+            regtestNu63ActivationHeight: 30,
+          ),
+        );
+        ZcashMigrationRecord record({required bool secondPreparation}) =>
+            ZcashMigrationRecord(
+              steps: [
+                ZcashMigrationStep(
+                  kind: ZcashMigrationStepKind.preparation,
+                  broadcastHeight: 30,
+                  expiryHeight: 144,
+                  inputs: [
+                    ZcashMigrationInput.note(
+                      nullifier: notes.first.nullifier!,
+                      valueZatoshis: 370060500,
+                    ),
+                  ],
+                  outputs: const [200015000],
+                  state: ZcashMigrationStepState.mined,
+                  txid: zcash.reverseTxidByteOrder(_changeTx),
+                  spends: [notes.first.nullifier!],
+                  answered: true,
+                  minedHeight: 38,
+                ),
+                if (secondPreparation)
+                  ZcashMigrationStep(
+                    kind: ZcashMigrationStepKind.preparation,
+                    broadcastHeight: 41,
+                    expiryHeight: expiry,
+                    inputs: const [
+                      ZcashMigrationInput.prior(
+                        step: 0,
+                        valueZatoshis: 200015000,
+                      ),
+                    ],
+                    outputs: const [100015000, 100015000],
+                  ),
+                ZcashMigrationStep(
+                  kind: ZcashMigrationStepKind.transfer,
+                  broadcastHeight: 41,
+                  expiryHeight: expiry,
+                  denominationZatoshis: 200000000,
+                  fundingZatoshis: 200015000,
+                ),
+              ],
+              plannedAtHeight: 20,
+              residualZatoshis: 0,
+            );
+
+        var (wallet, store) = await migrating(
+          'migration-funding-left',
+          _CountingSendClient(),
+          builder: builder,
+          state: state,
+          migration: record(secondPreparation: true),
+        );
+        await wallet.refresh();
+        // The preparation goes first, with the note it spends from the
+        // transaction of the one before it.
+        expect(builder.calls, ['preparation ${notes.last.nullifier} at 42']);
+        await wallet.exit();
+
+        (wallet, store) = await migrating(
+          'migration-funding',
+          _CountingSendClient(),
+          builder: builder..calls.clear(),
+          state: _orchardFundedState(firstSpent: true, change: 200015000),
+          migration: record(secondPreparation: false),
+        );
+        await wallet.refresh();
+        expect(builder.calls, [
+          'transfer of 200000000 from ${notes.last.nullifier} at 42',
+        ]);
+        final transfer = (await store.loadOrchardMigration())!.steps.last;
+        expect(transfer.state, isNot(ZcashMigrationStepState.planned));
+        // It was due at block 41, and is sent at 42 with the expiry every
+        // wallet gives a transaction sent then.
+        expect(transfer.broadcastHeight, 42);
+        expect(transfer.expiryHeight, expiry);
+        await wallet.exit();
+      });
+
+      test('a spend outside the migration stops it, and a new plan is made '
+          'from what is left, without a sync', () async {
+        // The note of 3.7006 ZEC, which the preparation spends, was spent
+        // by another wallet of the same seed.
+        final planned = <List<int>>[];
+        final client = _CountingSendClient();
+        final builder = _MigrationBuilder();
+        final full = _orchardFundedState(secondNote: 100015000).orchard.notes;
+        final (wallet, store) = await migrating(
+          'migration-outside',
+          client,
+          builder: builder,
+          state: _orchardFundedState(
+            firstSpent: true,
+            change: 900000,
+            secondNote: 100015000,
+          ),
+          migration: ZcashMigrationRecord(
+            steps: [
+              ZcashMigrationStep(
+                kind: ZcashMigrationStepKind.preparation,
+                broadcastHeight: 50,
+                expiryHeight: 144,
+                inputs: [
+                  ZcashMigrationInput.note(
+                    nullifier: full.first.nullifier!,
+                    valueZatoshis: 370060500,
+                  ),
+                ],
+                outputs: const [200015000],
+              ),
+            ],
+            plannedAtHeight: 20,
+            residualZatoshis: 0,
+          ),
+          planned: planned,
+        );
+        await wallet.refresh();
+        final stopped = (await store.loadOrchardMigration())!;
+        expect(stopped.outsideSpend, isTrue);
+        expect(stopped.steps.single.state, ZcashMigrationStepState.invalid);
+        expect(builder.calls, isEmpty);
+
+        final syncs = client.transparentRefreshes;
+        final proposal = await wallet.proposeOrchardMigration();
+        expect(client.transparentRefreshes, syncs);
+        expect(planned.single.skip(2), [100015000, 900000, 0]);
+        await wallet.startOrchardMigration(proposal);
+        expect((await store.loadOrchardMigration())!.outsideSpend, isFalse);
+        await wallet.exit();
+      });
+
+      test('a stop drops what was not sent, and keeps a step that was until '
+          'it is mined or expires', () async {
+        final (wallet, store) = await migrating(
+          'migration-stop',
+          _CountingSendClient(),
+          builder: _MigrationBuilder(),
+        );
+        final proposal = await wallet.proposeOrchardMigration();
+        await wallet.startOrchardMigration(proposal);
+        await wallet.stopOrchardMigration();
+        expect(await store.loadOrchardMigration(), isNull);
+
+        await wallet.startOrchardMigration(
+          await wallet.proposeOrchardMigration(),
+        );
+        await wallet.refresh();
+        await settled(store, (record) => record!.steps.first.answered);
+        await wallet.stopOrchardMigration();
+        final kept = (await store.loadOrchardMigration())!;
+        expect(kept.stopped, isTrue);
+        expect(kept.steps.single.state, ZcashMigrationStepState.sent);
+        await expectLater(
+          wallet.proposeOrchardMigration(),
+          throwsA(
+            isA<ZcashMoveException>().having(
+              (e) => e.message,
+              'message',
+              contains('may still be mined, until block'),
+            ),
+          ),
+        );
+        // Nothing more is built or sent.
+        await wallet.refresh();
+        expect(
+          (await store.loadOrchardMigration())!.steps.single.state,
+          ZcashMigrationStepState.sent,
+        );
+        await wallet.exit();
+      });
+
+      test('a migration whose steps are all mined is done', () async {
+        final notes = _orchardFundedState(secondNote: 100015000).orchard.notes;
+        final (wallet, store) = await migrating(
+          'migration-done',
+          _CountingSendClient(),
+          builder: _MigrationBuilder(),
+          migration: ZcashMigrationRecord(
+            steps: [
+              ZcashMigrationStep(
+                kind: ZcashMigrationStepKind.transfer,
+                broadcastHeight: 30,
+                expiryHeight: 144,
+                denominationZatoshis: 100000000,
+                fundingZatoshis: 100015000,
+                state: ZcashMigrationStepState.mined,
+                txid: 'e1' * 32,
+                spends: [notes[1].nullifier!],
+                answered: true,
+                minedHeight: 35,
+              ),
+            ],
+            plannedAtHeight: 20,
+            residualZatoshis: 0,
+          ),
+        );
+        await wallet.refresh();
+        expect(await store.loadOrchardMigration(), isNull);
+        await wallet.exit();
+      });
+
+      test('a payment that the Ironwood funds do not cover and the Orchard '
+          'funds would is refused with what the other pools hold', () async {
+        final (wallet, _) = await _orchardWallet(
+          'orchard-outside',
+          _ShortSendService(),
+          RefusingSendClient(chainName: 'test'),
+          state: _orchardFundedState(),
+        );
+        final own = (await wallet.getCurrentReceivingAddress())!.value;
+        TxData payment(int zatoshis) => TxData(
+          recipients: [
+            TxRecipient(
+              address: own,
+              amount: Amount(
+                rawValue: BigInt.from(zatoshis),
+                fractionDigits: 8,
+              ),
+              isChange: false,
+              addressType: AddressType.zcashUnified,
+            ),
+          ],
+        );
+        // 3.7056 ZEC is in Orchard, and none of it is Ironwood's: the user
+        // is told to move it, and not to wait for confirmations.
+        await expectLater(
+          wallet.prepareSend(txData: payment(100000000)),
+          throwsA(
+            isA<ZcashFundsOutsideIronwoodException>().having(
+              (error) => error.outsideZatoshis,
+              'outside',
+              370560500,
+            ),
+          ),
+        );
+        // More than they hold is short, and so is what they hold less than
+        // the fees of their migration and of the send.
+        for (final zatoshis in [400000000, 370500000]) {
+          await expectLater(
+            wallet.prepareSend(txData: payment(zatoshis)),
+            throwsA(isA<zcash.IronwoodSelectionException>()),
+          );
+        }
+        await wallet.exit();
+      });
+
+      test('a transfer whose note another transaction spent leaves the '
+          'balance', () async {
+        // The note of 3.7006 ZEC was spent in block 38, by another wallet of
+        // the same seed, and 2.70045 ZEC of change is in the wallet.
+        final (wallet, store) = await _orchardWallet(
+          'orchard-spent-elsewhere',
+          RecordingSendService(),
+          RefusingSendClient(chainName: 'test'),
+          state: _orchardFundedState(firstSpent: true, change: 270045500),
+        );
+        final notes = _orchardFundedState().orchard.notes;
+        ZcashMoveRecord transfer(String note, int moved) =>
+            ZcashMoveRecord.fromJson({
+              'fee': 15000,
+              'expiry': 69120,
+              'moved': moved,
+              'pool': 'orchard',
+              'note': note,
+            });
+        await store.updateMoves((moves) {
+          // A transfer of the spent note, which is never mined,
+          moves['dd' * 32] = transfer(notes[0].nullifier!, 100000000);
+          // and one of the note of 0.005 ZEC, which still may be.
+          moves['dc' * 32] = transfer(notes[1].nullifier!, 200000);
+        });
+
+        await wallet.updateBalance();
+        final balance = wallet.info.cachedBalance;
+        expect(balance.total.raw, BigInt.from(500000 + 270045500 - 15000));
+        expect(balance.pendingSpendable.raw, BigInt.from(200000));
+        await wallet.exit();
+      });
+    });
   });
 }
 
@@ -4768,6 +6644,8 @@ zcash.ZcashScannedNote _witnessed(zcash.ZcashScannedNote note, {int? value}) =>
       commitmentPosition: note.commitmentPosition,
       recipient: note.recipient,
       rseed: note.rseed,
+      rho: note.rho,
+      noteVersion: note.noteVersion,
       witness: '33' * 40,
     );
 
@@ -5088,6 +6966,205 @@ Future<ZcashWallet> _wallet(
     );
   }
   return wallet;
+}
+
+/// Unspent Orchard notes as a sync stores them, without witnesses: one of
+/// 3.7006 ZEC from block 20, and one of 0.005 ZEC and one of nothing from
+/// block 21. With [firstSpent], the first was spent in block 38, where a
+/// note of [change] took its place when one is given, in the transaction
+/// [_changeTx].
+zcash.ZcashWalletSyncState _orchardFundedState({
+  bool firstSpent = false,
+  int? change,
+  int secondNote = 500000,
+}) {
+  const fingerprint = 'fixture-account';
+  final state = zcash.ZcashWalletSyncState.atBirthday(
+    cursor: zcash.ZcashLightwalletdSyncCursor.origin(height: 1),
+    network: zcash.ZcashAddressNetwork.regtest,
+    accountFingerprint: fingerprint,
+  );
+  zcash.ZcashScannedNote note(
+    int height,
+    String tx,
+    int value,
+    int position, {
+    String? txid,
+  }) => zcash.ZcashScannedNote(
+    height: height,
+    tx: txid ?? tx * 32,
+    output: 0,
+    value: value,
+    pool: 'orchard',
+    nullifier: '${tx}00' * 16,
+    commitmentPosition: position,
+    recipient: 'uregtest1-wallet-orchard-note',
+    rseed: '11' * 32,
+    rho: '22' * 32,
+    noteVersion: 'v2',
+  );
+  state.orchard.apply(
+    zcash.ZcashScanResult(
+      scannedBlocks: 2,
+      discoveredNotes: 3,
+      totalValue: 370060500 + secondNote,
+      notes: [
+        note(20, 'b1', 370060500, 0),
+        note(21, 'b2', secondNote, 1),
+        note(21, 'b3', 0, 2),
+      ],
+      scannedHeightRange: const zcash.CompactBlockScanRange(start: 20, end: 21),
+      orchardAnchor: 'cc' * 32,
+    ),
+    accountFingerprint: fingerprint,
+  );
+  if (firstSpent) {
+    state.orchard.apply(
+      zcash.ZcashScanResult(
+        scannedBlocks: 17,
+        discoveredNotes: change == null ? 0 : 1,
+        totalValue: change ?? 0,
+        notes: [if (change != null) note(38, 'b4', change, 3, txid: _changeTx)],
+        spends: [
+          zcash.ZcashObservedSpend(
+            height: 38,
+            tx: 'b5' * 32,
+            pool: 'orchard',
+            nullifier: 'b100' * 16,
+            index: 0,
+          ),
+        ],
+        scannedHeightRange: const zcash.CompactBlockScanRange(
+          start: 22,
+          end: 38,
+        ),
+        orchardAnchor: 'cd' * 32,
+      ),
+      accountFingerprint: fingerprint,
+    );
+  }
+  return state;
+}
+
+/// The transaction of block 38 in [_orchardFundedState], in the byte order
+/// a scan reads it in. Unlike a txid of one repeated byte, it does not read
+/// the same in the order nodes show.
+const _changeTx =
+    '0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20';
+
+/// A regtest wallet whose stored state is [state], synced to block 42, the
+/// tip of its node, and whose stored migration of Orchard funds is
+/// [migration]. With the store its moves are kept in. Each connection it
+/// makes is told in [endpoints].
+Future<(ZcashWallet, ZcashEncryptedPendingSendStore)> _orchardWallet(
+  String id,
+  ZcashWalletSendService service,
+  SendClient client, {
+  required zcash.ZcashWalletSyncState state,
+  ZcashMigrationRecord? migration,
+  List<ZcashEndpoint>? endpoints,
+  Prefs? prefs,
+}) async {
+  final secrets = MemorySecrets();
+  final original = await _wallet(
+    SendClient(chainName: 'test'),
+    RecordingSendService(),
+    id,
+    coin: Zcash.regtest(),
+    secureStorage: secrets,
+    restoreHeight: 1,
+  );
+  final walletId = original.walletId;
+  await original.exit();
+
+  final metadata = zcash.deriveNativeAccountMetadata(
+    seedHex: zcash
+        .nativeMnemonicToSeed(
+          'abandon abandon abandon abandon abandon abandon abandon abandon '
+          'abandon abandon abandon about',
+        )
+        .seedHex,
+    network: zcash.ZcashNetwork.regtest,
+  );
+  // Every pool is scanned from the block of the first note through the tip.
+  const covered = zcash.ZcashScanResult(
+    scannedBlocks: 23,
+    discoveredNotes: 0,
+    totalValue: 0,
+    notes: [],
+    scannedHeightRange: zcash.CompactBlockScanRange(start: 20, end: 42),
+  );
+  final orchardEnd = state.orchard.coveredThrough ?? 0;
+  state.sapling.apply(covered, accountFingerprint: state.accountFingerprint);
+  state.ironwood.apply(covered, accountFingerprint: state.accountFingerprint);
+  state.orchard.apply(
+    zcash.ZcashScanResult(
+      scannedBlocks: 42 - orchardEnd,
+      discoveredNotes: 0,
+      totalValue: 0,
+      notes: const [],
+      scannedHeightRange: zcash.CompactBlockScanRange(
+        start: orchardEnd + 1,
+        end: 42,
+      ),
+    ),
+    accountFingerprint: state.accountFingerprint,
+  );
+  final root = await StackFileSystem.applicationRootDirectory();
+  await ZcashEncryptedWalletStateStore(
+    path: path.join(root.path, 'zcash', '$walletId.state'),
+    walletId: walletId,
+    network: zcash.ZcashAddressNetwork.regtest.name,
+    accountFingerprint: metadata.fingerprint,
+    secureStorage: secrets,
+  ).save(
+    ZcashPersistedWalletState(
+      syncState: _withAccountFingerprint(
+        zcash.ZcashWalletSyncState(
+          cursor: zcash.ZcashLightwalletdSyncCursor.origin(height: 43),
+          network: state.network,
+          accountFingerprint: state.accountFingerprint,
+          sapling: state.sapling,
+          orchard: state.orchard,
+          ironwood: state.ironwood,
+          transparent: state.transparent,
+        ),
+        metadata.fingerprint,
+      ),
+      observedChainHeight: 42,
+    ),
+  );
+  final store = ZcashEncryptedPendingSendStore(
+    path: path.join(root.path, 'zcash', '$walletId.pending'),
+    walletId: walletId,
+    network: zcash.ZcashAddressNetwork.regtest.name,
+    accountFingerprint: metadata.fingerprint,
+    secureStorage: secrets,
+  );
+  if (migration != null) await store.saveOrchardMigration(migration);
+
+  final wallet = await Wallet.load(
+    walletId: walletId,
+    mainDB: MainDB.instance,
+    secureStorageInterface: secrets,
+    nodeService: SendNodes(),
+    prefs: prefs ?? SessionPrefs(),
+  ) as ZcashWallet;
+  wallet.configureAccountSessionFactory(
+    (network) => ZcashAccountSession(
+      network: network,
+      clientFactory: (endpoint) {
+        endpoints?.add(endpoint);
+        return client;
+      },
+    ),
+  );
+  // The Orchard notes are from before NU6.3, and the spend is after it.
+  wallet.configureRegtestConsensus(nu63ActivationHeight: 30);
+  wallet.configureSendService(service);
+  // The stored state is read without the node.
+  await wallet.init();
+  return (wallet, store);
 }
 
 /// Runs [onPendingKeyRead] when the key of a pending-send file is read.

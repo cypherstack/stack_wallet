@@ -349,12 +349,14 @@ class ZcashEndpoint {
     required this.useTls,
     required this.network,
     this.proxy,
+    this.isolation,
   });
 
   factory ZcashEndpoint.fromNode(
     NodeModel node,
     zcash.ZcashNetwork network, {
     ZcashProxy? proxy,
+    String? isolation,
   }) {
     final value = node.host.trim();
     if (value.isEmpty) {
@@ -406,6 +408,7 @@ class ZcashEndpoint {
       useTls: node.useSSL,
       network: network,
       proxy: proxy,
+      isolation: isolation,
     );
   }
 
@@ -417,6 +420,11 @@ class ZcashEndpoint {
   /// The proxy the connection goes through, which also resolves [host].
   /// Null for a direct connection.
   final ZcashProxy? proxy;
+
+  /// Given to [proxy] as the username and password of the connection. Tor
+  /// gives each pair circuits of their own, so a connection with a fresh
+  /// one shares no circuit with any other.
+  final String? isolation;
 
   @override
   bool operator ==(Object other) =>
@@ -545,16 +553,19 @@ class ZcashAccountSession {
 
   /// Connects to [node], through [proxy] when one is given, and makes that
   /// the session's connection once the node has answered.
+  /// With [isolation] the connection goes through [proxy] on circuits of
+  /// its own: see [ZcashEndpoint.isolation].
   Future<ZcashSessionReadiness> replaceNode(
     NodeModel node, {
     ZcashProxy? proxy,
+    String? isolation,
   }) async {
     if (_closed) {
       throw StateError('The Zcash account session is closed');
     }
     final replacementRequest = ++_replacementRequest;
     final replacement = _clientFactory(
-      ZcashEndpoint.fromNode(node, network, proxy: proxy),
+      ZcashEndpoint.fromNode(node, network, proxy: proxy, isolation: isolation),
     );
     late final ZcashSessionReadiness readiness;
     final ready = _readiness(replacement, proxied: proxy != null);
@@ -715,6 +726,8 @@ class ZcashAccountSession {
             final proxy? => zcash.Socks5Proxy(
               host: proxy.host,
               port: proxy.port,
+              username: endpoint.isolation,
+              password: endpoint.isolation,
             ),
             null => null,
           },

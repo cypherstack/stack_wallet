@@ -82,7 +82,7 @@ Future<bool> _ensure(
       final stays = settings.length == 1
           ? 'The setting stays as it is.'
           : 'The settings stay as they are.';
-      if (!await _confirm(
+      if (!await confirmZcashChoice(
         context,
         title: 'Download the Sapling parameters?',
         message:
@@ -111,7 +111,7 @@ Future<bool> _ensure(
     // screen of an app that locked while it waited: the flow ends, and the
     // user starts it again.
     if (!(ModalRoute.of(context)?.isCurrent ?? true)) return false;
-    final again = await _confirm(
+    final again = await confirmZcashChoice(
       context,
       title: 'Download failed',
       message:
@@ -260,12 +260,14 @@ class _DownloadScreen extends StatelessWidget {
   }
 }
 
-/// Asks the user, and says whether they pressed [confirm].
-Future<bool> _confirm(
+/// Asks the user, and says whether they pressed [confirm], the button
+/// [confirmKey] finds.
+Future<bool> confirmZcashChoice(
   BuildContext context, {
   required String title,
   required String message,
   required String confirm,
+  Key confirmKey = const Key('zcash_sapling_confirm'),
 }) async {
   final isDesktop = Util.isDesktop;
   final agreed = await showDialog<bool>(
@@ -330,7 +332,7 @@ Future<bool> _confirm(
                             const SizedBox(width: 16),
                             Expanded(
                               child: PrimaryButton(
-                                key: const Key('zcash_sapling_confirm'),
+                                key: confirmKey,
                                 label: confirm,
                                 buttonHeight: ButtonHeight.l,
                                 onPressed: () => Navigator.of(
@@ -363,7 +365,7 @@ Future<bool> _confirm(
               ),
             ),
             rightButton: TextButton(
-              key: const Key('zcash_sapling_confirm'),
+              key: confirmKey,
               onPressed: () => Navigator.of(context).pop(true),
               style: Theme.of(context)
                   .extension<StackColors>()!

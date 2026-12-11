@@ -1,20 +1,27 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
 import '../../pages_desktop_specific/desktop_home_view.dart';
 import '../../providers/providers.dart';
 import '../../route_generator.dart';
 import '../../services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import '../../services/event_bus/global_event_bus.dart';
+import '../../services/tor_service.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_formatter.dart';
+import '../../utilities/logger.dart';
+import '../../utilities/stack_file_system.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
+import '../../utilities/zcash_sapling_parameters_gate.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/zcash_wallet.dart';
+import '../../wallets/wallet/intermediate/zcash_orchard_migration.dart';
 import '../../wallets/wallet/intermediate/zcash_send.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
@@ -31,7 +38,8 @@ import '../../widgets/stack_dialog.dart';
 import '../send_view/confirm_transaction_view.dart';
 
 /// Moves what a Zcash wallet holds in the Sapling pool, and its transparent
-/// coins, to Ironwood, the pool a send spends from.
+/// coins, to Ironwood, the pool a send spends from, and plans and follows
+/// the migration of its Orchard funds.
 class ZcashMigrationView extends ConsumerStatefulWidget {
   const ZcashMigrationView({super.key, required this.walletId});
 
@@ -44,18 +52,32 @@ class ZcashMigrationView extends ConsumerStatefulWidget {
 }
 
 class _ZcashMigrationViewState extends ConsumerState<ZcashMigrationView> {
-  late Future<Map<ZcashMovablePool, Amount>> _funds;
+  late Future<_Funds> _funds;
   bool _preparing = false;
+
+  /// Whether an action on the Orchard migration is under way, which a
+  /// second press waits for.
+  bool _orchardBusy = false;
 
   ZcashWallet get _wallet =>
       ref.read(pWallets).getWallet(widget.walletId) as ZcashWallet;
 
+  Future<_Funds> _load() async => (
+    movable: await _wallet.movableFunds(),
+    orchard: await _wallet.orchardMigration(),
+  );
+
   StreamSubscription<WalletSyncStatusChangedEvent>? _synced;
+
+  /// Changes when the migration does, which a broadcast does without a
+  /// sync.
+  late final ValueListenable<int> _orchardChanges;
 
   @override
   void initState() {
     super.initState();
-    _funds = _wallet.movableFunds();
+    _funds = _load();
+    _orchardChanges = _wallet.orchardMigrationChanges..addListener(_reload);
     // What can be moved changes as the wallet syncs.
     _synced = GlobalEventBus.instance.on<WalletSyncStatusChangedEvent>().listen(
       (event) {
@@ -70,15 +92,103 @@ class _ZcashMigrationViewState extends ConsumerState<ZcashMigrationView> {
   @override
   void dispose() {
     unawaited(_synced?.cancel());
+    _orchardChanges.removeListener(_reload);
     super.dispose();
   }
 
   void _reload() {
     if (!mounted) return;
     setState(() {
-      _funds = _wallet.movableFunds();
+      _funds = _load();
     });
   }
+
+  Future<void> _tell(String title, String message) => showDialog<void>(
+    context: context,
+    builder: (_) => StackOkDialog(
+      title: title,
+      message: message,
+      desktopPopRootNavigator: Util.isDesktop,
+    ),
+  );
+
+  /// Runs [action] on the Orchard migration, one at a time, and tells the
+  /// user why it failed when it did.
+  Future<void> _onOrchard(String failed, Future<void> Function() action) async {
+    if (_preparing || _orchardBusy) return;
+    setState(() => _orchardBusy = true);
+    try {
+      await action();
+    } on ZcashMoveException catch (e) {
+      if (mounted) await _tell(failed, e.message);
+    } catch (e) {
+      if (mounted) await _tell(failed, zcashErrorText(e, _format));
+    } finally {
+      if (mounted) setState(() => _orchardBusy = false);
+      _reload();
+    }
+  }
+
+  String _format(int zatoshis) => ref
+      .read(pAmountFormatter(_wallet.cryptoCurrency))
+      .format(
+        Amount(
+          rawValue: BigInt.from(zatoshis),
+          fractionDigits: _wallet.cryptoCurrency.fractionDigits,
+        ),
+      );
+
+  /// Plans the migration of the Orchard funds from what the last sync
+  /// found, shows the user its whole schedule and what the nodes it is sent
+  /// to can learn, and starts it once the user agrees. Nothing syncs.
+  Future<void> _planOrchard() =>
+      _onOrchard('The migration was not planned', () async {
+        final proposal = await _wallet.proposeOrchardMigration();
+        if (!mounted) return;
+        final agreed = Util.isDesktop
+            ? await showDialog<bool>(
+                context: context,
+                builder: (_) => DesktopDialog(
+                  maxWidth: 720,
+                  // As high as the screen allows: the schedule scrolls.
+                  maxHeight: null,
+                  child: ZcashOrchardMigrationReview(
+                    proposal: proposal,
+                    format: _format,
+                  ),
+                ),
+              )
+            : await Navigator.of(context).push<bool>(
+                RouteGenerator.getRoute<bool>(
+                  shouldUseMaterialRoute: RouteGenerator.useMaterialPageRoute,
+                  builder: (_) => ZcashOrchardMigrationReview(
+                    proposal: proposal,
+                    format: _format,
+                  ),
+                  settings: const RouteSettings(
+                    name: ZcashOrchardMigrationReview.routeName,
+                  ),
+                ),
+              );
+        if (agreed == true) await _wallet.startOrchardMigration(proposal);
+      });
+
+  Future<void> _stopOrchard() =>
+      _onOrchard('The migration was not stopped', () async {
+        if (!await confirmZcashChoice(
+          context,
+          title: 'Stop the migration?',
+          message:
+              'Nothing more of it is sent. A transaction that was sent may '
+              'still be mined. What is left in Orchard can be moved later in a '
+              'new migration.',
+          confirm: 'Stop',
+          confirmKey: const Key('zcash_stop_orchard_confirm'),
+        )) {
+          return;
+        }
+        await _wallet.stopOrchardMigration();
+      });
 
   Future<void> _move(ZcashMovablePool pool) async {
     if (_preparing) return;
@@ -298,7 +408,7 @@ class _ZcashMigrationViewState extends ConsumerState<ZcashMigrationView> {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 640),
-              child: FutureBuilder<Map<ZcashMovablePool, Amount>>(
+              child: FutureBuilder<_Funds>(
                 future: _funds,
                 builder: (context, snapshot) {
                   if (snapshot.hasError) {
@@ -313,9 +423,25 @@ class _ZcashMigrationViewState extends ConsumerState<ZcashMigrationView> {
                   final funds = snapshot.data;
                   if (funds == null) return const LoadingIndicator();
                   return ZcashMigrationPanel(
-                    funds: funds,
+                    funds: funds.movable,
+                    orchard: funds.orchard,
                     format: formatter.format,
                     onMove: (pool) => unawaited(_move(pool)),
+                    onPlanOrchard: () => unawaited(_planOrchard()),
+                    onRetryOrchard: () => unawaited(
+                      _onOrchard(
+                        'The migration was not planned again',
+                        _wallet.retryOrchardMigration,
+                      ),
+                    ),
+                    onSendOrchardNow: () => unawaited(
+                      _onOrchard(
+                        'The transaction was not sent',
+                        _wallet.sendOrchardMigrationNow,
+                      ),
+                    ),
+                    onStopOrchard: () => unawaited(_stopOrchard()),
+                    orchardBusy: _orchardBusy,
                   );
                 },
               ),
@@ -327,18 +453,49 @@ class _ZcashMigrationViewState extends ConsumerState<ZcashMigrationView> {
   }
 }
 
-/// The pools of [funds], each with what it holds and a button that moves it.
+typedef _Funds = ({
+  Map<ZcashMovablePool, Amount> movable,
+  ZcashOrchardMigration orchard,
+});
+
+/// "about 3 hours", "about 40 minutes", "about 2 days".
+String zcashAbout(Duration wait) {
+  if (wait.inMinutes < 90) {
+    final minutes = wait.inMinutes < 1 ? 1 : wait.inMinutes;
+    return 'about $minutes ${minutes == 1 ? 'minute' : 'minutes'}';
+  }
+  if (wait.inHours < 48) return 'about ${(wait.inMinutes / 60).round()} hours';
+  return 'about ${(wait.inHours / 24).round()} days';
+}
+
+/// The pools of [funds], each with what it holds and a button that moves it,
+/// and the Orchard funds, which move in a migration: see [orchard].
 class ZcashMigrationPanel extends StatelessWidget {
   const ZcashMigrationPanel({
     super.key,
     required this.funds,
+    required this.orchard,
     required this.format,
     required this.onMove,
+    required this.onPlanOrchard,
+    required this.onRetryOrchard,
+    required this.onSendOrchardNow,
+    required this.onStopOrchard,
+    this.orchardBusy = false,
   });
 
   final Map<ZcashMovablePool, Amount> funds;
+  final ZcashOrchardMigration orchard;
   final String Function(Amount amount) format;
   final ValueChanged<ZcashMovablePool> onMove;
+  final VoidCallback onPlanOrchard;
+  final VoidCallback onRetryOrchard;
+  final VoidCallback onSendOrchardNow;
+  final VoidCallback onStopOrchard;
+
+  /// Whether an action on the Orchard migration is under way: its buttons
+  /// wait for it.
+  final bool orchardBusy;
 
   static String _title(ZcashMovablePool pool) => switch (pool) {
     ZcashMovablePool.sapling => 'Sapling funds',
@@ -357,6 +514,261 @@ class ZcashMigrationPanel extends StatelessWidget {
           'not counted here and is not moved.',
   };
 
+  String _zatoshis(int zatoshis) =>
+      format(Amount(rawValue: BigInt.from(zatoshis), fractionDigits: 8));
+
+  /// What the Orchard migration is doing, a line each.
+  List<String> _orchardStatus() {
+    final record = orchard.record;
+    if (orchard.unreadable) {
+      return [
+        'The migration on file could not be read. Stop it to plan a new one. '
+            'A transaction it sent may still be mined.',
+      ];
+    }
+    final transferMinimum = _zatoshis(
+      zcash.Zip318Parameters.provisional.maxResidualValueZatoshis,
+    );
+    final tooLittle =
+        'Too little to move: a transfer moves $transferMinimum '
+        'at least and pays a fee of '
+        '${_zatoshis(zcash.zip318TransferFeeZatoshis)}, and the transaction '
+        'that makes a note of that value pays '
+        '${_zatoshis(zcash.zip318PreparationFeeZatoshis)}.';
+    if (record == null) {
+      return [
+        if (orchard.orchardZatoshis == 0)
+          'Nothing to move.'
+        else if (!orchard.canMove)
+          tooLittle
+        else
+          'No migration is planned.',
+      ];
+    }
+    final lines = <String>[];
+    if (orchard.building) {
+      lines.add(
+        'The next transaction is being built. This can take a few minutes.',
+      );
+    }
+    if (record.outsideSpend) {
+      lines.add(
+        'Orchard funds of this wallet were spent outside the migration, so '
+        'its schedule no longer fits what is left.',
+      );
+      if (orchard.orchardZatoshis > 0 && !orchard.canMove) lines.add(tooLittle);
+    }
+    if (record.stopped) {
+      lines.add(
+        'The migration was stopped. A transaction that was sent may still be '
+        'mined.',
+      );
+    }
+    if (record.stopped || record.outsideSpend) {
+      if (orchard.sentUntil case final until?) {
+        lines.add(
+          'A new migration can be planned once the transaction that was sent '
+          'is mined, or block $until is past.',
+        );
+      }
+    }
+    final total = orchard.transferCount;
+    if (total > 0) {
+      lines.add(
+        '${orchard.transfersMined} of $total transfers mined, '
+        '${_zatoshis(orchard.movedZatoshis)} moved.',
+      );
+    }
+    if (orchard.preparationsWaiting > 0) {
+      final count = orchard.preparationsWaiting;
+      lines.add(
+        count == 1
+            ? 'A preparation transaction was sent and waits to be mined.'
+            : '$count preparation transactions were sent and wait to be '
+                  'mined.',
+      );
+    }
+    if (record.shiftedBlocks case final shifted?) {
+      lines.add(
+        'Transactions could not be sent at their time: the wallet was '
+        'closed or could not reach the node, or they waited for a '
+        'preparation. The first is sent now, and the rest of the schedule '
+        'moved '
+        '${zcashAbout(Duration(seconds: shifted * orchard.secondsPerBlock))} '
+        'later.',
+      );
+    }
+    if (orchard.stepsToRetry > 0) {
+      final count = orchard.stepsToRetry;
+      // A migration under way plans a transaction that expired again by
+      // itself: what waits for the user is one a node refused.
+      lines.add(
+        record.stopped || record.outsideSpend
+            ? count == 1
+                  ? 'A transaction expired before it was mined, or a node '
+                        'refused it.'
+                  : '$count transactions expired before they were mined, or '
+                        'a node refused them.'
+            : count == 1
+            ? 'A node refused a transaction. It can be planned again for a '
+                  'new time.'
+            : 'A node refused $count transactions. They can be planned again '
+                  'for new times.',
+      );
+      // What the node said, once for each reason it gave.
+      final reasons = {
+        for (final step in record.steps)
+          if (step.state == ZcashMigrationStepState.refused)
+            if (step.failure?.trim() case final reason? when reason.isNotEmpty)
+              reason,
+      };
+      if (reasons.isNotEmpty) {
+        lines.add('The node said: ${reasons.join('; ')}.');
+      }
+    }
+    final failure = orchard.next?.failure;
+    if (failure != null) {
+      lines.add('The next transaction could not be built: $failure');
+    }
+    // A stopped migration, or one whose notes were spent another way,
+    // builds and sends nothing more.
+    if (record.stopped || record.outsideSpend) return lines;
+    if (orchard.finishing) {
+      final at = orchard.finalAt;
+      final when = at == null
+          ? ''
+          : ', at block $at, in ${zcashAbout(orchard.until(at))}';
+      lines.add(
+        'Every transaction of the migration is mined. The migration is kept '
+        'until the last of them is too deep to leave the chain$when, so that '
+        'it is sent again if a reorganisation takes its block out.',
+      );
+      return lines;
+    }
+    // What a broadcast, or Send now, hands to the node next: a built step
+    // goes before one with no answer that was the last handed over.
+    if (orchard.toSend?.state == ZcashMigrationStepState.built) {
+      lines.add(
+        orchard.unanswered == null
+            ? 'The next transaction is built and is sent shortly.'
+            : 'The next transaction is built and is sent shortly, or now. A '
+                  'transaction the node did not answer is sent again after it.',
+      );
+    } else if (orchard.unanswered case final step?) {
+      lines.add(switch (step.failure?.trim()) {
+        final reason? when reason.isNotEmpty =>
+          'The node refused a copy of a transaction that was sent before: '
+              '$reason. A node may have the one sent before. The wallet sends '
+              'it again a while after its next sync, or now.',
+        _ =>
+          'A transaction was sent and the node did not answer. The wallet '
+              'sends it again a while after its next sync, or now.',
+      });
+    } else if (orchard.ready != null) {
+      lines.add('The next transaction is built and is sent shortly.');
+    } else if (orchard.next case final next?) {
+      final what = next.isPreparation
+          ? 'a preparation transaction'
+          : 'a transfer of ${_zatoshis(next.denominationZatoshis)}';
+      final wait = orchard.until(next.broadcastHeight);
+      lines.add(
+        orchard.nextWaits
+            ? 'Next, $what, once the preparation it spends from is mined.'
+            : wait == Duration.zero
+            ? 'Next, $what, due now: it is built at the next sync.'
+            : 'Next, $what, at block ${next.broadcastHeight}, in '
+                  '${zcashAbout(wait)}.',
+      );
+    }
+    return lines;
+  }
+
+  Widget _orchardCard(BuildContext context) {
+    final record = orchard.record;
+    // Not while a transaction that was sent may still be mined: a new plan
+    // would spend its notes again.
+    final canPlan =
+        orchard.canMove &&
+        !orchard.unreadable &&
+        (record == null ||
+            ((record.outsideSpend || record.stopped) &&
+                orchard.sentUntil == null));
+    return RoundedWhiteContainer(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Orchard funds', style: STextStyles.w600_14(context)),
+          const SizedBox(height: 4),
+          Text(
+            'Funds this wallet received before the Ironwood upgrade. They are '
+            'at risk until they move to Ironwood. Their move is public: '
+            'everyone sees what leaves Orchard. The migration moves them in '
+            'round amounts that many wallets use, one transaction each, at '
+            'random times hours apart, after a few transactions inside '
+            'Orchard that split them into notes of those amounts. You see '
+            'the whole schedule, and its fees, before anything is sent.',
+            style: STextStyles.smallMed12(context),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            _zatoshis(orchard.orchardZatoshis),
+            key: const Key('zcash_movable_orchard'),
+            style: STextStyles.w500_14(context),
+          ),
+          for (final line in _orchardStatus()) ...[
+            const SizedBox(height: 4),
+            Text(line, style: STextStyles.smallMed12(context)),
+          ],
+          const SizedBox(height: 12),
+          if (canPlan)
+            PrimaryButton(
+              key: const Key('zcash_plan_orchard'),
+              buttonHeight: ButtonHeight.l,
+              label: record == null ? 'Plan the move' : 'Plan again',
+              enabled: !orchardBusy,
+              onPressed: onPlanOrchard,
+            ),
+          if (canPlan && record != null && !record.stopped)
+            const SizedBox(height: 8),
+          if (record != null && !record.stopped && !record.outsideSpend) ...[
+            if (orchard.stepsToRetry > 0) ...[
+              PrimaryButton(
+                key: const Key('zcash_retry_orchard'),
+                buttonHeight: ButtonHeight.l,
+                label: 'Plan again for new times',
+                enabled: !orchardBusy,
+                onPressed: onRetryOrchard,
+              ),
+              const SizedBox(height: 8),
+            ],
+            if (orchard.unanswered != null || orchard.ready != null) ...[
+              PrimaryButton(
+                key: const Key('zcash_send_orchard_now'),
+                buttonHeight: ButtonHeight.l,
+                label: 'Send now',
+                enabled: !orchardBusy,
+                onPressed: onSendOrchardNow,
+              ),
+              const SizedBox(height: 8),
+            ],
+          ],
+          // A migration whose notes were spent outside it is stopped to
+          // clear it, when nothing is left to plan again. One whose every
+          // transaction is mined clears itself.
+          if ((record != null && !record.stopped && !orchard.finishing) ||
+              orchard.unreadable)
+            SecondaryButton(
+              key: const Key('zcash_stop_orchard'),
+              buttonHeight: ButtonHeight.l,
+              label: 'Stop the migration',
+              enabled: !orchardBusy,
+              onPressed: onStopOrchard,
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListView(
     padding: Util.isDesktop ? const EdgeInsets.all(24) : EdgeInsets.zero,
@@ -364,9 +776,9 @@ class ZcashMigrationPanel extends StatelessWidget {
       Text(
         'A Zcash send spends the funds of the Ironwood pool. Funds this '
         'wallet holds in another pool count towards its balance and can be '
-        'moved to Ironwood here, in a transaction to the wallet itself that '
-        'you confirm like a send. A transaction moves up to 50 notes or '
-        'coins.',
+        'moved to Ironwood here. Sapling and transparent funds move in a '
+        'transaction to the wallet itself that you confirm like a send, up '
+        'to 50 notes or coins each.',
         style: STextStyles.smallMed14(context),
       ),
       const SizedBox(height: 16),
@@ -398,6 +810,263 @@ class ZcashMigrationPanel extends StatelessWidget {
             ),
           ),
         ),
+      if (orchard.orchardZatoshis > 0 || orchard.record != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: _orchardCard(context),
+        ),
     ],
   );
+}
+
+/// The schedule of a migration of Orchard funds, which the user reads and
+/// agrees to before anything of it is sent, with what the nodes it is sent
+/// to can learn. It pops true when the user starts it.
+class ZcashOrchardMigrationReview extends ConsumerStatefulWidget {
+  const ZcashOrchardMigrationReview({
+    super.key,
+    required this.proposal,
+    required this.format,
+  });
+
+  static const routeName = '/zcashOrchardMigrationReview';
+
+  final ZcashOrchardMigrationProposal proposal;
+  final String Function(int zatoshis) format;
+
+  @override
+  ConsumerState<ZcashOrchardMigrationReview> createState() =>
+      _ZcashOrchardMigrationReviewState();
+}
+
+class _ZcashOrchardMigrationReviewState
+    extends ConsumerState<ZcashOrchardMigrationReview> {
+  ZcashOrchardMigrationProposal get proposal => widget.proposal;
+  String Function(int zatoshis) get format => widget.format;
+
+  /// Whether Tor is starting, which takes a while: the migration starts once
+  /// it is connected.
+  bool _torStarting = false;
+
+  /// Starts Tor and turns it on in the settings once it is connected, as the
+  /// Tor settings do, whether or not this review is still open then.
+  Future<void> _turnOnTor() async {
+    if (_torStarting) return;
+    setState(() => _torStarting = true);
+    // Read now: a review that was closed meanwhile can read nothing.
+    final tor = ref.read(pTorService);
+    final prefs = ref.read(prefsChangeNotifierProvider);
+    try {
+      final torDir = await StackFileSystem.applicationTorDirectory();
+      tor.init(torDataDirPath: torDir.path);
+      await tor.start();
+      prefs.useTor = true;
+    } catch (e, s) {
+      Logging.instance.e('Tor could not be started', error: e, stackTrace: s);
+      if (mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (_) => StackOkDialog(
+            title: 'Tor could not be started',
+            message:
+                'Tor is off. Each transaction is sent to the node '
+                'straight from this device.',
+            desktopPopRootNavigator: Util.isDesktop,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _torStarting = false);
+    }
+  }
+
+  String _when(int height) {
+    final wait = proposal.until(height);
+    return wait == Duration.zero
+        ? 'block $height, now'
+        : 'block $height, in ${zcashAbout(wait)}';
+  }
+
+  Widget _privacy(BuildContext context) {
+    final useTor = ref.watch(
+      prefsChangeNotifierProvider.select((p) => p.useTor),
+    );
+    return RoundedWhiteContainer(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Network privacy', style: STextStyles.w600_14(context)),
+          const SizedBox(height: 4),
+          Text(
+            useTor
+                ? 'Tor is on. Each transaction of the migration is sent '
+                      'through Tor on a circuit of its own, and waits while '
+                      'Tor is not connected. The sync before it reads what '
+                      'it needs from the chain the way every sync of the '
+                      'wallet does, about a minute before it is sent.'
+                : 'Tor is off. Each transaction is sent to the node straight '
+                      'from this device.',
+            key: const Key('zcash_orchard_tor_status'),
+            style: STextStyles.smallMed12(context),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'The node a transaction is sent to sees the IP address it comes '
+            'from, and the amount each transfer moves out of Orchard is '
+            'public. A node, or someone who watches the network, that sees '
+            'several of them come from one IP address can link them, and '
+            'learn about how much this wallet moved. Tor hides the IP '
+            'address. A VPN you trust also helps. The wallet\'s node also '
+            'sees what each sync asks for: the state of the chain a transfer '
+            'is built on is read by the sync before it, so that node can tie '
+            'a transfer to this wallet by that and its timing.',
+            style: STextStyles.smallMed12(context),
+          ),
+          if (!useTor) ...[
+            const SizedBox(height: 12),
+            SecondaryButton(
+              key: const Key('zcash_orchard_use_tor'),
+              buttonHeight: ButtonHeight.l,
+              label: _torStarting ? 'Connecting to Tor…' : 'Turn on Tor',
+              enabled: !_torStarting,
+              onPressed: () => unawaited(_turnOnTor()),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDesktop = Util.isDesktop;
+    final record = proposal.record;
+    final preparations = record.preparations.toList();
+    final transfers = record.transfers.toList();
+    final remaining = proposal.remainingZatoshis;
+    final splits = preparations.length == 1
+        ? 'transaction splits'
+        : 'transactions split';
+    final body = ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(
+          'This wallet holds ${format(proposal.orchardZatoshis)} in Orchard. '
+          'The migration moves ${format(proposal.migratedZatoshis)} to '
+          'Ironwood in ${transfers.length} '
+          '${transfers.length == 1 ? 'transfer' : 'transfers'}, for '
+          '${format(proposal.feeZatoshis)} in fees.'
+          '${remaining > 0 ? ' ${format(remaining)} stays in Orchard for '
+                    'now: what is too little for a transfer and its fee, '
+                    'what was received too recently, and what is more than '
+                    'one migration moves, which a later one can.' : ''}',
+          key: const Key('zcash_orchard_summary'),
+          style: STextStyles.smallMed14(context),
+        ),
+        const SizedBox(height: 16),
+        if (preparations.isNotEmpty) ...[
+          Text('First, inside Orchard', style: STextStyles.w600_14(context)),
+          const SizedBox(height: 4),
+          Text(
+            '${preparations.length} $splits '
+            'the funds into notes of the amounts below. Each pays a fee of '
+            '${format(zcash.zip318PreparationFeeZatoshis)}.',
+            style: STextStyles.smallMed12(context),
+          ),
+          const SizedBox(height: 4),
+          for (final step in preparations)
+            Text(
+              'Preparation at ${_when(step.broadcastHeight)}',
+              style: STextStyles.smallMed12(context),
+            ),
+          const SizedBox(height: 16),
+        ],
+        Text('Then, to Ironwood', style: STextStyles.w600_14(context)),
+        const SizedBox(height: 4),
+        Text(
+          'Each transfer pays a fee of '
+          '${format(transfers.isEmpty ? 0 : transfers.first.feeZatoshis)}. '
+          'A transfer whose notes come from a preparation waits until that '
+          'preparation is mined.',
+          style: STextStyles.smallMed12(context),
+        ),
+        const SizedBox(height: 4),
+        for (final step in transfers)
+          Text(
+            '${format(step.denominationZatoshis)} at '
+            '${_when(step.broadcastHeight)}',
+            style: STextStyles.smallMed12(context),
+          ),
+        const SizedBox(height: 16),
+        _privacy(context),
+        const SizedBox(height: 16),
+        Text(
+          'The times are estimates, and the migration is not guaranteed to '
+          'finish. The wallet builds and sends each transaction only while '
+          'it is open, a while after a sync. A transaction whose time passed '
+          'while the wallet was closed is sent after it is opened again, '
+          'and the rest of the schedule moves later by as much, as it does '
+          'when a transaction is held up for a while another way. You can '
+          'stop '
+          'the migration at any time. If Orchard funds of this wallet are '
+          'spent another way meanwhile, it stops, and can be planned again.',
+          style: STextStyles.smallMed12(context),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: SecondaryButton(
+                buttonHeight: ButtonHeight.l,
+                label: 'Cancel',
+                onPressed: () => Navigator.of(context).pop(false),
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: PrimaryButton(
+                key: const Key('zcash_start_orchard'),
+                buttonHeight: ButtonHeight.l,
+                label: 'Start the migration',
+                enabled: !_torStarting,
+                onPressed: () => Navigator.of(context).pop(true),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+    if (isDesktop) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(32, 32, 32, 0),
+            child: Text(
+              'Migrate Orchard funds',
+              style: STextStyles.desktopH3(context),
+            ),
+          ),
+          Flexible(child: body),
+        ],
+      );
+    }
+    return Background(
+      child: Scaffold(
+        backgroundColor: Theme.of(context).extension<StackColors>()!.background,
+        appBar: AppBar(
+          leading: AppBarBackButton(
+            onPressed: () => Navigator.of(context).pop(false),
+          ),
+          titleSpacing: 0,
+          title: Text(
+            'Migrate Orchard funds',
+            style: STextStyles.navBarTitle(context),
+          ),
+        ),
+        body: SafeArea(child: body),
+      ),
+    );
+  }
 }
