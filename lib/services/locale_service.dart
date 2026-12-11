@@ -24,9 +24,34 @@ class LocaleService extends ChangeNotifier {
 
   String _locale = "en_US"; // use default
 
-  /// The device's number format, as the key [Util.getSymbolsFor] takes. See
-  /// [Util.deviceNumberFormat].
+  /// The device's own number format, before [useDecimalSeparator].
+  String _deviceLocale = "en_US";
+
+  LocaleSettings _settings = const LocaleSettings();
+
+  /// The decimal separator chosen in the app's settings, if any.
+  String? _decimalSeparator;
+
+  /// The number format the app uses, as the key [Util.getSymbolsFor] takes:
+  /// the device's, with the decimal separator chosen in the app's settings.
+  /// See [Util.deviceNumberFormat].
   String get locale => _locale;
+
+  /// The decimal separator of the device's own number format.
+  String get deviceDecimalSeparator =>
+      Util.getSymbolsFor(locale: _deviceLocale)?.DECIMAL_SEP ?? ".";
+
+  /// Writes numbers with [decimalSeparator] in place of the device's, or with
+  /// the device's again for null. See [Prefs.decimalSeparator].
+  ///
+  /// Where it is the device's grouping separator, numbers are written
+  /// ungrouped.
+  void useDecimalSeparator(String? decimalSeparator, {bool notify = true}) {
+    if (_decimalSeparator != decimalSeparator) {
+      _decimalSeparator = decimalSeparator;
+      _update(notify: notify);
+    }
+  }
 
   Future<void> loadLocale({bool notify = true}) async {
     final LocaleSettings settings;
@@ -57,15 +82,25 @@ class LocaleService extends ChangeNotifier {
   }
 
   void _apply(LocaleSettings settings, {required bool notify}) {
-    final locale = Util.deviceNumberFormat(
-      locale: settings.locale?.toString(),
-      decimalSeparator: settings.decimalSeparator,
-      groupingSeparator: settings.groupingSeparator,
+    _settings = settings;
+    _update(notify: notify);
+  }
+
+  void _update({required bool notify}) {
+    String numberFormat(String? decimalSeparator) => Util.deviceNumberFormat(
+      locale: _settings.locale?.toString(),
+      decimalSeparator: decimalSeparator,
+      groupingSeparator: _settings.groupingSeparator,
     );
-    if (locale == _locale) {
+    final deviceLocale = numberFormat(_settings.decimalSeparator);
+    final locale = _decimalSeparator == null
+        ? deviceLocale
+        : numberFormat(_decimalSeparator);
+    if (locale == _locale && deviceLocale == _deviceLocale) {
       return;
     }
     _locale = locale;
+    _deviceLocale = deviceLocale;
     if (notify) {
       notifyListeners();
     }

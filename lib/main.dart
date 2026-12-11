@@ -530,12 +530,19 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
     }
 
     loadingCompleter = Completer();
+    // Added before MaterialApp builds, so that didPopRoute below is asked
+    // before the Navigator: the system's back closes the amount keypad
+    // before the screen's own back handling runs.
     WidgetsBinding.instance.addObserver(this);
     // load locale and prefs
-    ref
-        .read(localeServiceChangeNotifierProvider.notifier)
-        .loadLocale(notify: false);
-    ref.read(localeServiceChangeNotifierProvider.notifier).follow();
+    final localeService = ref.read(localeServiceChangeNotifierProvider.notifier)
+      ..useDecimalSeparator(
+        ref.read(prefsChangeNotifierProvider).decimalSeparator,
+        notify: false,
+      );
+    // Screens built before the device's format is read rebuild once it is.
+    localeService.loadLocale();
+    localeService.follow();
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       //Add themes path to provider
@@ -759,6 +766,13 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
         (_, next) => _mobileAppPrivacy?.setFlagSecure(next),
       );
     }
+
+    ref.listen<String?>(
+      prefsChangeNotifierProvider.select((value) => value.decimalSeparator),
+      (_, decimalSeparator) => ref
+          .read(localeServiceChangeNotifierProvider.notifier)
+          .useDecimalSeparator(decimalSeparator),
+    );
 
     final colorScheme = ref.watch(colorProvider.state).state;
 

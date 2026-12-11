@@ -14,7 +14,7 @@ import '../../utilities/text_styles.dart';
 /// separator and backspace, on a sheet at the bottom of the screen.
 ///
 /// Every key types exactly the character it shows.
-class AmountKeypad extends StatelessWidget {
+class AmountKeypad extends StatefulWidget {
   const AmountKeypad({
     super.key,
     required this.decimalSeparator,
@@ -49,26 +49,59 @@ class AmountKeypad extends StatelessWidget {
   static const backspaceKey = Key("amountKeypadBackspaceKey");
 
   @override
+  State<AmountKeypad> createState() => _AmountKeypadState();
+}
+
+/// The touches on the pad that wait to press their key, in the order they
+/// began. A touch waits when it starts where the system takes swipes.
+class _WaitingTouches {
+  final _touches = <({int pointer, VoidCallback press})>[];
+
+  void add(int pointer, VoidCallback press) =>
+      _touches.add((pointer: pointer, press: press));
+
+  /// Forgets the touch of [pointer], and returns whether it was waiting.
+  bool remove(int pointer) {
+    final count = _touches.length;
+    _touches.removeWhere((touch) => touch.pointer == pointer);
+    return _touches.length != count;
+  }
+
+  /// Presses the key of every waiting touch, in the order they began.
+  void pressAll() {
+    final touches = List.of(_touches);
+    _touches.clear();
+    for (final touch in touches) {
+      touch.press();
+    }
+  }
+}
+
+class _AmountKeypadState extends State<AmountKeypad> {
+  final _waitingTouches = _WaitingTouches();
+
+  @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).extension<StackColors>()!;
     final style = STextStyles.w500_16(context).copyWith(fontSize: 20);
 
     Widget digit(String d) => _AmountKeypadKey(
-      key: keyFor(d),
-      onPressed: () => onCharacter(d),
+      key: AmountKeypad.keyFor(d),
+      waitingTouches: _waitingTouches,
+      onPressed: () => widget.onCharacter(d),
       child: Text(d, style: style),
     );
 
     Widget row(List<Widget> keys) => Row(
       children: [
         for (final (index, key) in keys.indexed) ...[
-          if (index > 0) const SizedBox(width: _gap),
+          if (index > 0) const SizedBox(width: AmountKeypad._gap),
           Expanded(child: key),
         ],
       ],
     );
 
-    final separator = decimalSeparator;
+    final separator = widget.decimalSeparator;
 
     return Material(
       type: MaterialType.transparency,
@@ -99,28 +132,29 @@ class AmountKeypad extends StatelessWidget {
                 ],
               ),
               padding: EdgeInsets.fromLTRB(
-                _sidePadding,
-                _topPadding,
-                _sidePadding,
-                _bottomPadding + bottomSafeArea,
+                AmountKeypad._sidePadding,
+                AmountKeypad._topPadding,
+                AmountKeypad._sidePadding,
+                AmountKeypad._bottomPadding + widget.bottomSafeArea,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   row([digit("1"), digit("2"), digit("3")]),
-                  const SizedBox(height: _gap),
+                  const SizedBox(height: AmountKeypad._gap),
                   row([digit("4"), digit("5"), digit("6")]),
-                  const SizedBox(height: _gap),
+                  const SizedBox(height: AmountKeypad._gap),
                   row([digit("7"), digit("8"), digit("9")]),
-                  const SizedBox(height: _gap),
+                  const SizedBox(height: AmountKeypad._gap),
                   row([
                     if (separator == null)
-                      const SizedBox(height: _keyHeight)
+                      const SizedBox(height: AmountKeypad._keyHeight)
                     else
                       _AmountKeypadKey(
-                        key: separatorKey,
+                        key: AmountKeypad.separatorKey,
+                        waitingTouches: _waitingTouches,
                         semanticsLabel: "Decimal separator",
-                        onPressed: () => onCharacter(separator),
+                        onPressed: () => widget.onCharacter(separator),
                         child: Text(
                           separator,
                           style: style.copyWith(fontWeight: FontWeight.w700),
@@ -128,10 +162,11 @@ class AmountKeypad extends StatelessWidget {
                       ),
                     digit("0"),
                     _AmountKeypadKey(
-                      key: backspaceKey,
+                      key: AmountKeypad.backspaceKey,
+                      waitingTouches: _waitingTouches,
                       semanticsLabel: "Backspace",
                       repeats: true,
-                      onPressed: onBackspace,
+                      onPressed: widget.onBackspace,
                       child: SvgPicture.asset(
                         Assets.svg.delete,
                         width: 24,
@@ -156,12 +191,14 @@ class AmountKeypad extends StatelessWidget {
 class _AmountKeypadKey extends StatefulWidget {
   const _AmountKeypadKey({
     super.key,
+    required this.waitingTouches,
     required this.onPressed,
     required this.child,
     this.semanticsLabel,
     this.repeats = false,
   });
 
+  final _WaitingTouches waitingTouches;
   final VoidCallback onPressed;
   final Widget child;
   final String? semanticsLabel;
@@ -185,22 +222,47 @@ class _AmountKeypadKeyState extends State<_AmountKeypadKey> {
   }
 
   void _press() {
+    if (!mounted) {
+      return;
+    }
     HapticFeedback.lightImpact();
     widget.onPressed();
+  }
+
+  /// Whether [position] is where the system takes swipes, like Android's back
+  /// gesture at the sides of the screen and its home gesture at the bottom.
+  bool _inSystemGestureArea(Offset position) {
+    final insets = MediaQuery.systemGestureInsetsOf(context);
+    final size = MediaQuery.sizeOf(context);
+    return position.dx < insets.left ||
+        position.dx > size.width - insets.right ||
+        position.dy > size.height - insets.bottom;
   }
 
   // A key acts when it is touched, not when it is let go, so keys pressed
   // one after the other are typed in that order even if the first is let go
   // last. Each touch presses it, also a second finger on a key already held.
+  //
+  // A touch that starts where the system takes swipes waits: it presses the
+  // key when it is let go, when another key is touched, or, on backspace,
+  // when it is held. A swipe the system takes over, which the app sees as a
+  // cancelled touch, types nothing.
   void _onPointerDown(PointerDownEvent event) {
     if (event.buttons != kPrimaryButton) {
       return;
     }
+    // A key touched now shows the touches still waiting were taps.
+    widget.waitingTouches.pressAll();
     setState(() => _pointers.add(event.pointer));
-    _press();
+    if (_inSystemGestureArea(event.position)) {
+      widget.waitingTouches.add(event.pointer, _press);
+    } else {
+      _press();
+    }
     if (widget.repeats) {
       _repeatTimer?.cancel();
       _repeatTimer = Timer(kLongPressTimeout, () {
+        widget.waitingTouches.pressAll();
         _repeatTimer = Timer.periodic(
           const Duration(milliseconds: 80),
           (_) => widget.onPressed(),
@@ -221,10 +283,21 @@ class _AmountKeypadKeyState extends State<_AmountKeypadKey> {
             .contains(event.localPosition)) {
       return;
     }
+    widget.waitingTouches.remove(event.pointer);
     _release(event.pointer);
   }
 
-  void _onPointerGone(PointerEvent event) => _release(event.pointer);
+  void _onPointerUp(PointerUpEvent event) {
+    if (widget.waitingTouches.remove(event.pointer)) {
+      _press();
+    }
+    _release(event.pointer);
+  }
+
+  void _onPointerCancel(PointerCancelEvent event) {
+    widget.waitingTouches.remove(event.pointer);
+    _release(event.pointer);
+  }
 
   void _release(int pointer) {
     if (!_pointers.contains(pointer)) {
@@ -256,8 +329,8 @@ class _AmountKeypadKeyState extends State<_AmountKeypadKey> {
         behavior: HitTestBehavior.opaque,
         onPointerDown: _onPointerDown,
         onPointerMove: _onPointerMove,
-        onPointerUp: _onPointerGone,
-        onPointerCancel: _onPointerGone,
+        onPointerUp: _onPointerUp,
+        onPointerCancel: _onPointerCancel,
         child: Container(
           height: AmountKeypad._keyHeight,
           alignment: Alignment.center,

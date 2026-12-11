@@ -454,6 +454,169 @@ void main() {
     expect(find.byKey(_amountField), findsNothing);
   });
 
+  testWidgets("the system back closes the pad before a screen's own back "
+      "handling", (tester) async {
+    // As on the home screen, whose Swap and Buy tabs have amount fields.
+    var onWillPop = 0;
+    await tester.pumpWidget(
+      _App(
+        // ignore: deprecated_member_use
+        home: WillPopScope(
+          onWillPop: () async {
+            onWillPop++;
+            return false;
+          },
+          child: _Screen(controller: testController()),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(_amountField));
+    await tester.pumpAndSettle();
+    expect(find.byType(AmountKeypad), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(AmountKeypad), findsNothing);
+    expect(onWillPop, 0);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(onWillPop, 1);
+  });
+
+  testWidgets(
+    "a swipe from the edge of the screen over the pad types nothing",
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 800);
+      // Where Android takes its back swipes.
+      tester.view.systemGestureInsets = const FakeViewPadding(
+        left: 30,
+        right: 30,
+      );
+      addTearDown(tester.view.reset);
+
+      final controller = testController("0.5");
+      await tester.pumpWidget(_App(home: _Screen(controller: controller)));
+      await tester.tap(find.byKey(_amountField));
+      await tester.pumpAndSettle();
+      controller.selection = const TextSelection.collapsed(offset: 3);
+
+      final four = tester.getRect(find.byKey(AmountKeypad.keyFor("4")));
+      final atLeftEdge = Offset(four.left + 4, four.center.dy);
+      expect(atLeftEdge.dx, lessThan(30));
+
+      // The system takes the swipe, and the app sees the touch cancelled.
+      final swipe = await tester.startGesture(atLeftEdge);
+      await tester.pump(const Duration(milliseconds: 50));
+      await swipe.cancel();
+      await tester.pump();
+      expect(controller.text, "0.5");
+
+      // A tap there types the key once it is let go.
+      final tap = await tester.startGesture(atLeftEdge);
+      await tester.pump();
+      expect(controller.text, "0.5");
+      await tap.up();
+      await tester.pump();
+      expect(controller.text, "0.54");
+
+      // Away from the edge a key still types as soon as it is touched.
+      final middle = await tester.startGesture(
+        tester.getCenter(find.byKey(AmountKeypad.keyFor("5"))),
+      );
+      await tester.pump();
+      expect(controller.text, "0.545");
+      await middle.up();
+      await tester.pump();
+      expect(controller.text, "0.545");
+
+      final backspace = tester.getRect(find.byKey(AmountKeypad.backspaceKey));
+      final atRightEdge = Offset(backspace.right - 4, backspace.center.dy);
+      expect(atRightEdge.dx, greaterThan(400 - 30));
+
+      final swipeBack = await tester.startGesture(atRightEdge);
+      await tester.pump(const Duration(milliseconds: 50));
+      await swipeBack.cancel();
+      await tester.pump();
+      expect(controller.text, "0.545");
+
+      // Held there, backspace deletes once the hold is long enough, and goes
+      // on deleting.
+      final hold = await tester.startGesture(atRightEdge);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(controller.text, "0.545");
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(controller.text, "0.54");
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(controller.text.length, lessThan(4));
+      final whileHeld = controller.text;
+      await hold.up();
+      await tester.pump();
+      expect(controller.text, whileHeld);
+    },
+  );
+
+  testWidgets("keys touched at the edge and elsewhere are typed in the order "
+      "they were touched", (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.systemGestureInsets = const FakeViewPadding(
+      left: 30,
+      right: 30,
+    );
+    addTearDown(tester.view.reset);
+
+    final controller = testController("12");
+    await tester.pumpWidget(_App(home: _Screen(controller: controller)));
+    await tester.tap(find.byKey(_amountField));
+    await tester.pumpAndSettle();
+    controller.selection = const TextSelection.collapsed(offset: 2);
+
+    Offset leftEdgeOf(Key key) {
+      final rect = tester.getRect(find.byKey(key));
+      return Offset(rect.left + 4, rect.center.dy);
+    }
+
+    Offset rightEdgeOf(Key key) {
+      final rect = tester.getRect(find.byKey(key));
+      return Offset(rect.right - 4, rect.center.dy);
+    }
+
+    // "4" at the edge, then "5" before the first finger is lifted.
+    final first = await tester.startGesture(
+      leftEdgeOf(AmountKeypad.keyFor("4")),
+      pointer: 1,
+    );
+    await tester.pump(const Duration(milliseconds: 40));
+    final second = await tester.startGesture(
+      tester.getCenter(find.byKey(AmountKeypad.keyFor("5"))),
+      pointer: 2,
+    );
+    await tester.pump(const Duration(milliseconds: 40));
+    await second.up();
+    await tester.pump(const Duration(milliseconds: 40));
+    await first.up();
+    await tester.pump();
+    expect(controller.text, "1245");
+
+    // Backspace at the edge, then "3": the backspace goes first.
+    final back = await tester.startGesture(
+      rightEdgeOf(AmountKeypad.backspaceKey),
+      pointer: 3,
+    );
+    await tester.pump(const Duration(milliseconds: 40));
+    final three = await tester.startGesture(
+      tester.getCenter(find.byKey(AmountKeypad.keyFor("3"))),
+      pointer: 4,
+    );
+    await tester.pump(const Duration(milliseconds: 40));
+    await back.up();
+    await three.up();
+    await tester.pump();
+    expect(controller.text, "1243");
+  });
+
   testWidgets("Android's back swipe closes the pad before the screen", (
     tester,
   ) async {
