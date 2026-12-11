@@ -806,7 +806,7 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     });
 
-    testWidgets('a finalized transaction reports a rejected broadcast', (
+    testWidgets('a finalized transaction reports an unacknowledged broadcast', (
       tester,
     ) async {
       final wallet = _InspectOnlyWallet(
@@ -824,10 +824,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400));
 
-      expect(find.text('Finalized, not broadcast'), findsOneWidget);
+      expect(find.text('Broadcast not acknowledged'), findsOneWidget);
       expect(wallet.refreshCalls, 0);
-      expect(find.textContaining('node did not accept it'), findsOneWidget);
+      // The node may have taken it and the answer was lost.
+      expect(find.textContaining('may still have it'), findsOneWidget);
       expect(find.textContaining('transaction details'), findsNothing);
+      // Epic Cash offers Cancel at once.
+      expect(find.textContaining('blocks'), findsNothing);
       await closeDialog(tester);
     });
 
@@ -854,7 +857,7 @@ void main() {
         expect(find.text('Transaction finalized'), findsOneWidget);
         expect(find.text('OK'), findsNothing);
         expect(find.textContaining('broadcast'), findsNothing);
-        expect(find.textContaining('node did not accept'), findsNothing);
+        expect(find.textContaining('did not acknowledge'), findsNothing);
 
         // Let the floating flushbar timer finish and remove its overlay entry.
         await tester.pump(const Duration(seconds: 4));
@@ -989,7 +992,7 @@ void main() {
           find.text("Transaction finalized and broadcast"),
           findsOneWidget,
         );
-        expect(find.text("Finalized, not broadcast"), findsNothing);
+        expect(find.text("Broadcast not acknowledged"), findsNothing);
         expect(find.text("Transaction finalized"), findsNothing);
 
         // Let the floating flushbar timer finish and remove its overlay entry.
