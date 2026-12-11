@@ -135,8 +135,9 @@ class Address extends CryptoCurrencyAddress {
     final json = jsonDecode(jsonString);
     final derivationPathString = json["derivationPath"] as String?;
 
-    final DerivationPath? derivationPath =
-        derivationPathString == null ? null : DerivationPath();
+    final DerivationPath? derivationPath = derivationPathString == null
+        ? null
+        : DerivationPath();
     if (derivationPath != null) {
       derivationPath.value = derivationPathString!;
     }
@@ -176,7 +177,9 @@ enum AddressType {
   cardanoShelley,
   xelis,
   fact0rn,
-  mweb;
+  mweb,
+  zcashUnified,
+  zcashSapling;
 
   String get readableName {
     switch (this) {
@@ -220,6 +223,10 @@ enum AddressType {
         return "FACT0RN";
       case AddressType.mweb:
         return "MWEB";
+      case AddressType.zcashUnified:
+        return "Zcash Unified";
+      case AddressType.zcashSapling:
+        return "Zcash Sapling";
     }
   }
 }
