@@ -17,6 +17,7 @@ const _american = LocaleSettings(
 class _Device extends CsLocale {
   LocaleSettings now = _american;
   Object? failure;
+  Completer<LocaleSettings>? pending;
   final _changes = StreamController<LocaleSettings>.broadcast();
 
   void change(LocaleSettings settings) {
@@ -29,7 +30,7 @@ class _Device extends CsLocale {
     if (failure != null) {
       throw failure!;
     }
-    return now;
+    return pending?.future ?? Future.value(now);
   }
 
   @override
@@ -87,6 +88,27 @@ void main() {
 
     expect(service.locale, "en_US");
     expect(notified, 0);
+  });
+
+  test("an older direct read cannot overwrite the device stream", () async {
+    device.pending = Completer<LocaleSettings>();
+    final read = service.loadLocale();
+    service.follow();
+    device.change(const LocaleSettings(decimalSeparator: ","));
+    await pumpEventQueue();
+    device.pending!.complete(_american);
+    await read;
+    expect(service.deviceDecimalSeparator, ",");
+  });
+
+  test("a pending direct read can finish after disposal", () async {
+    final temporaryService = LocaleService(csLocale: device);
+    device.pending = Completer<LocaleSettings>();
+    final read = temporaryService.loadLocale();
+    temporaryService.dispose();
+    device.pending!.complete(const LocaleSettings(decimalSeparator: ","));
+    await read;
+    expect(temporaryService.deviceDecimalSeparator, ".");
   });
 
   test("follows separators changed apart from the language", () async {

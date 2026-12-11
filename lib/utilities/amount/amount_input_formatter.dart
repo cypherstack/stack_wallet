@@ -26,8 +26,7 @@ class AmountInputFormatter extends TextInputFormatter {
       ? max(decimals, 0)
       : max(decimals - unit!.shift, 0);
 
-  /// The one character this field accepts between the whole and the fraction
-  /// digits.
+  /// The separator between the whole and fractional digits.
   String get decimalSeparator => _decimalSeparator;
 
   /// Whether this field takes fraction digits at all.
@@ -38,14 +37,24 @@ class AmountInputFormatter extends TextInputFormatter {
   // instead of per instance.
   static final Map<(String, int), RegExp> _patternCache = {};
 
-  late final RegExp _validPattern = _patternCache.putIfAbsent(
+  late final RegExp _editablePrefix = _patternCache.putIfAbsent(
     (_decimalSeparator, _maximumFractionDigits),
-    () => _maximumFractionDigits == 0
-        ? RegExp(r'^\d*$')
-        : RegExp(
-            '^\\d*(?:${RegExp.escape(_decimalSeparator)}\\d{0,$_maximumFractionDigits})?\$',
-          ),
+    () {
+      if (!allowsFraction) return RegExp(r'^\d*');
+      // A hardware keyboard can enter a multi-character separator in steps.
+      final prefixes = <String>[];
+      var prefix = "";
+      for (final rune in _decimalSeparator.runes) {
+        prefix += String.fromCharCode(rune);
+        prefixes.add(RegExp.escape(prefix));
+      }
+      final separators = prefixes.reversed.join("|");
+      return RegExp('^\\d*(?:(?:$separators)\\d{0,$_maximumFractionDigits})?');
+    },
   );
+
+  bool _isEditable(String text) =>
+      _editablePrefix.matchAsPrefix(text)!.end == text.length;
 
   static final Expando<_AmountInputRecovery> _recoveryCache = Expando();
 
@@ -98,7 +107,7 @@ class AmountInputFormatter extends TextInputFormatter {
     TextEditingValue newValue,
   ) {
     if (!newValue.composing.isCollapsed) {
-      if (_validPattern.hasMatch(oldValue.text)) {
+      if (_isEditable(oldValue.text)) {
         _rememberComposition(oldValue, newValue.text);
       } else {
         final recovery = _activeRecovery;
@@ -116,7 +125,7 @@ class AmountInputFormatter extends TextInputFormatter {
       return newValue;
     }
 
-    if (_validPattern.hasMatch(newValue.text)) {
+    if (_isEditable(newValue.text)) {
       _clearRecovery();
       return newValue;
     }
@@ -127,7 +136,7 @@ class AmountInputFormatter extends TextInputFormatter {
       return recovery.value;
     }
 
-    final oldTextIsValid = _validPattern.hasMatch(oldValue.text);
+    final oldTextIsValid = _isEditable(oldValue.text);
     final isDeletingFromInvalidText =
         !oldTextIsValid &&
         newValue.text.length < oldValue.text.length &&
@@ -152,27 +161,7 @@ class AmountInputFormatter extends TextInputFormatter {
   }
 
   TextEditingValue _validPrefix(TextEditingValue value) {
-    const asciiZeroCodeUnit = 0x30;
-    const asciiNineCodeUnit = 0x39;
-    bool separatorSeen = false;
-    int fractionDigits = 0;
-    int end = 0;
-    for (; end < value.text.length; end++) {
-      final char = value.text[end];
-      final codeUnit = char.codeUnitAt(0);
-      if (codeUnit >= asciiZeroCodeUnit && codeUnit <= asciiNineCodeUnit) {
-        if (separatorSeen) {
-          if (fractionDigits >= _maximumFractionDigits) break;
-          fractionDigits++;
-        }
-      } else if (!separatorSeen &&
-          _maximumFractionDigits > 0 &&
-          char == _decimalSeparator) {
-        separatorSeen = true;
-      } else {
-        break;
-      }
-    }
+    final end = _editablePrefix.matchAsPrefix(value.text)!.end;
     final text = value.text.substring(0, end);
     return TextEditingValue(
       text: text,

@@ -429,6 +429,12 @@ class MockPrefs extends _i1.Mock implements _i12.Prefs {
   );
 
   @override
+  set decimalSeparator(String? decimalSeparator) => super.noSuchMethod(
+    Invocation.setter(#decimalSeparator, decimalSeparator),
+    returnValueForMissingStub: null,
+  );
+
+  @override
   set currency(String? newCurrency) => super.noSuchMethod(
     Invocation.setter(#currency, newCurrency),
     returnValueForMissingStub: null,

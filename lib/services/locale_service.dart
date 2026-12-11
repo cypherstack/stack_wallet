@@ -22,6 +22,8 @@ class LocaleService extends ChangeNotifier {
   final CsLocale _csLocale;
   StreamSubscription<LocaleSettings>? _subscription;
 
+  bool _disposed = false;
+
   String _locale = "en_US"; // use default
 
   /// The device's own number format, before [useDecimalSeparator].
@@ -65,7 +67,10 @@ class LocaleService extends ChangeNotifier {
       );
       return;
     }
-    _apply(settings, notify: notify);
+    // Once following, only the stream may publish device settings.
+    if (!_disposed && _subscription == null) {
+      _apply(settings, notify: notify);
+    }
   }
 
   /// Follows the device's locale settings from now on, including a number
@@ -108,6 +113,7 @@ class LocaleService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _subscription?.cancel();
     super.dispose();
   }

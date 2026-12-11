@@ -13,7 +13,7 @@ import '../../utilities/text_styles.dart';
 /// The in-app number pad for amount fields: the ten digits, one decimal
 /// separator and backspace, on a sheet at the bottom of the screen.
 ///
-/// Every key types exactly the character it shows.
+/// Each number and separator key types its label.
 class AmountKeypad extends StatefulWidget {
   const AmountKeypad({
     super.key,
@@ -23,7 +23,7 @@ class AmountKeypad extends StatefulWidget {
     required this.onBackspace,
   });
 
-  /// The character the separator key shows and types. Null leaves that key
+  /// The separator the key shows and types. Null leaves that key
   /// out, for a field that takes whole numbers only.
   final String? decimalSeparator;
 
@@ -34,15 +34,15 @@ class AmountKeypad extends StatefulWidget {
   final ValueChanged<String> onCharacter;
   final VoidCallback onBackspace;
 
-  static const _keyHeight = 50.0;
-  static const _gap = 8.0;
-  static const _topPadding = 16.0;
-  static const _bottomPadding = 8.0;
+  static const _keyHeight = 50;
+  static const _gap = 8;
+  static const _topPadding = 16;
+  static const _bottomPadding = 8;
   static const _sidePadding = 16.0;
 
-  /// The height of the pad, not counting [bottomSafeArea].
+  /// The preferred height of the keys and spacing above [bottomSafeArea].
   static const double height =
-      _topPadding + 4 * _keyHeight + 3 * _gap + _bottomPadding;
+      _topPadding + 4.0 * _keyHeight + 3 * _gap + _bottomPadding;
 
   static Key keyFor(String character) => Key("amountKeypadKey_$character");
   static const separatorKey = Key("amountKeypadSeparatorKey");
@@ -92,23 +92,27 @@ class _AmountKeypadState extends State<AmountKeypad> {
       child: Text(d, style: style),
     );
 
-    Widget row(List<Widget> keys) => Row(
-      children: [
-        for (final (index, key) in keys.indexed) ...[
-          if (index > 0) const SizedBox(width: AmountKeypad._gap),
-          Expanded(child: key),
+    Widget row(List<Widget> keys) => Expanded(
+      flex: AmountKeypad._keyHeight,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (index, key) in keys.indexed) ...[
+            if (index > 0) SizedBox(width: AmountKeypad._gap.toDouble()),
+            Expanded(child: key),
+          ],
         ],
-      ],
+      ),
     );
 
     final separator = widget.decimalSeparator;
 
+    final safe = MediaQuery.viewPaddingOf(context);
     return Material(
       type: MaterialType.transparency,
       // A number pad reads left to right in every language.
       child: Directionality(
         textDirection: TextDirection.ltr,
-        // The keys have a fixed height.
         child: MediaQuery.withClampedTextScaling(
           maxScaleFactor: 1.5,
           // A tap that misses a key is still a tap on the pad: without this
@@ -132,28 +136,33 @@ class _AmountKeypadState extends State<AmountKeypad> {
                 ],
               ),
               padding: EdgeInsets.fromLTRB(
-                AmountKeypad._sidePadding,
-                AmountKeypad._topPadding,
-                AmountKeypad._sidePadding,
-                AmountKeypad._bottomPadding + widget.bottomSafeArea,
+                safe.left + AmountKeypad._sidePadding,
+                0,
+                safe.right + AmountKeypad._sidePadding,
+                widget.bottomSafeArea,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  const Spacer(flex: AmountKeypad._topPadding),
                   row([digit("1"), digit("2"), digit("3")]),
-                  const SizedBox(height: AmountKeypad._gap),
+                  const Spacer(flex: AmountKeypad._gap),
                   row([digit("4"), digit("5"), digit("6")]),
-                  const SizedBox(height: AmountKeypad._gap),
+                  const Spacer(flex: AmountKeypad._gap),
                   row([digit("7"), digit("8"), digit("9")]),
-                  const SizedBox(height: AmountKeypad._gap),
+                  const Spacer(flex: AmountKeypad._gap),
                   row([
                     if (separator == null)
-                      const SizedBox(height: AmountKeypad._keyHeight)
+                      const SizedBox.shrink()
                     else
                       _AmountKeypadKey(
                         key: AmountKeypad.separatorKey,
                         waitingTouches: _waitingTouches,
-                        semanticsLabel: "Decimal separator",
+                        semanticsLabel: switch (separator) {
+                          "." => "Decimal separator, period",
+                          "," => "Decimal separator, comma",
+                          _ => "Decimal separator, $separator",
+                        },
                         onPressed: () => widget.onCharacter(separator),
                         child: Text(
                           separator,
@@ -178,6 +187,7 @@ class _AmountKeypadState extends State<AmountKeypad> {
                       ),
                     ),
                   ]),
+                  const Spacer(flex: AmountKeypad._bottomPadding),
                 ],
               ),
             ),
@@ -332,7 +342,6 @@ class _AmountKeypadKeyState extends State<_AmountKeypadKey> {
         onPointerUp: _onPointerUp,
         onPointerCancel: _onPointerCancel,
         child: Container(
-          height: AmountKeypad._keyHeight,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: _pointers.isNotEmpty
@@ -348,7 +357,7 @@ class _AmountKeypadKeyState extends State<_AmountKeypadKey> {
           // A key with a label of its own is read by that, not by its symbol.
           child: ExcludeSemantics(
             excluding: widget.semanticsLabel != null,
-            child: widget.child,
+            child: FittedBox(fit: BoxFit.scaleDown, child: widget.child),
           ),
         ),
       ),

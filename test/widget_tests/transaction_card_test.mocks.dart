@@ -199,9 +199,29 @@ class MockLocaleService extends _i1.Mock implements _i14.LocaleService {
   ) as String);
 
   @override
+  String get deviceDecimalSeparator => (super.noSuchMethod(
+    Invocation.getter(#deviceDecimalSeparator),
+    returnValue: _i15.dummyValue<String>(
+      this,
+      Invocation.getter(#deviceDecimalSeparator),
+    ),
+  ) as String);
+
+  @override
   bool get hasListeners =>
       (super.noSuchMethod(Invocation.getter(#hasListeners), returnValue: false)
           as bool);
+
+  @override
+  void useDecimalSeparator(String? decimalSeparator, {bool? notify = true}) =>
+      super.noSuchMethod(
+        Invocation.method(
+          #useDecimalSeparator,
+          [decimalSeparator],
+          {#notify: notify},
+        ),
+        returnValueForMissingStub: null,
+      );
 
   @override
   _i10.Future<void> loadLocale({bool? notify = true}) => (super.noSuchMethod(
@@ -209,6 +229,18 @@ class MockLocaleService extends _i1.Mock implements _i14.LocaleService {
     returnValue: _i10.Future<void>.value(),
     returnValueForMissingStub: _i10.Future<void>.value(),
   ) as _i10.Future<void>);
+
+  @override
+  void follow() => super.noSuchMethod(
+    Invocation.method(#follow, []),
+    returnValueForMissingStub: null,
+  );
+
+  @override
+  void dispose() => super.noSuchMethod(
+    Invocation.method(#dispose, []),
+    returnValueForMissingStub: null,
+  );
 
   @override
   void addListener(_i16.VoidCallback? listener) => super.noSuchMethod(
@@ -219,12 +251,6 @@ class MockLocaleService extends _i1.Mock implements _i14.LocaleService {
   @override
   void removeListener(_i16.VoidCallback? listener) => super.noSuchMethod(
     Invocation.method(#removeListener, [listener]),
-    returnValueForMissingStub: null,
-  );
-
-  @override
-  void dispose() => super.noSuchMethod(
-    Invocation.method(#dispose, []),
     returnValueForMissingStub: null,
   );
 
@@ -492,6 +518,12 @@ class MockPrefs extends _i1.Mock implements _i13.Prefs {
   @override
   set language(String? newLanguage) => super.noSuchMethod(
     Invocation.setter(#language, newLanguage),
+    returnValueForMissingStub: null,
+  );
+
+  @override
+  set decimalSeparator(String? decimalSeparator) => super.noSuchMethod(
+    Invocation.setter(#decimalSeparator, decimalSeparator),
     returnValueForMissingStub: null,
   );
 

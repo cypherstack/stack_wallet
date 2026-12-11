@@ -535,14 +535,12 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
     // before the screen's own back handling runs.
     WidgetsBinding.instance.addObserver(this);
     // load locale and prefs
-    final localeService = ref.read(localeServiceChangeNotifierProvider.notifier)
+    ref.read(localeServiceChangeNotifierProvider.notifier)
       ..useDecimalSeparator(
         ref.read(prefsChangeNotifierProvider).decimalSeparator,
         notify: false,
-      );
-    // Screens built before the device's format is read rebuild once it is.
-    localeService.loadLocale();
-    localeService.follow();
+      )
+      ..follow();
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       //Add themes path to provider
@@ -606,12 +604,6 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
 
   @override
   Future<bool> didPopRoute() async => AmountKeypadHost.dismiss();
-
-  @override
-  void didChangeLocales(List<Locale>? locales) {
-    ref.read(localeServiceChangeNotifierProvider).loadLocale();
-    super.didChangeLocales(locales);
-  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) async {
@@ -782,7 +774,8 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
       title: AppConfig.appName,
       onGenerateRoute: RouteGenerator.generateRoute,
       theme: stackThemeData(colorScheme),
-      builder: (context, child) => AmountKeypadHost(child: child!),
+      builder: (context, child) =>
+          Util.isDesktop ? child! : AmountKeypadHost(child: child!),
       home: CryptoNotifications(
         child: Util.isDesktop
             ? FutureBuilder(

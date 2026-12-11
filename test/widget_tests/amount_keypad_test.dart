@@ -1,3 +1,5 @@
+import 'dart:ui' show SemanticsAction;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -400,7 +402,7 @@ void main() {
     expect(
       tester.getSemantics(find.byKey(AmountKeypad.separatorKey)),
       isSemantics(
-        label: "Decimal separator",
+        label: "Decimal separator, period",
         isButton: true,
         hasTapAction: true,
       ),
@@ -416,6 +418,12 @@ void main() {
     tester.semantics.tap(find.semantics.byLabel("Backspace"));
     await tester.pump();
     expect(controller.text, "12");
+    tester.semantics.performAction(
+      find.semantics.byLabel("Amount keypad"),
+      SemanticsAction.dismiss,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AmountKeypad), findsNothing);
     semantics.dispose();
   });
 
@@ -988,6 +996,42 @@ void main() {
     );
     await press(tester, "2");
     expect(controller.text, "42");
+  });
+
+  testWidgets("short windows keep the keys inside the safe area", (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(640, 200);
+    tester.view.viewPadding = const FakeViewPadding(
+      left: 42,
+      right: 36,
+      bottom: 12,
+    );
+    addTearDown(tester.view.reset);
+    final controller = testController();
+    final locale = Util.deviceNumberFormat(
+      locale: "en_US",
+      decimalSeparator: "::",
+    );
+    await tester.pumpWidget(
+      _App(
+        home: _Screen(controller: controller, locale: locale),
+      ),
+    );
+    await tester.tap(find.byKey(_amountField));
+    await tester.pumpAndSettle();
+
+    final first = tester.getRect(find.byKey(AmountKeypad.keyFor("1")));
+    final last = tester.getRect(find.byKey(AmountKeypad.backspaceKey));
+    expect(first.left, greaterThanOrEqualTo(42));
+    expect(first.top, greaterThan(0));
+    expect(last.right, lessThanOrEqualTo(640 - 36));
+    expect(last.bottom, lessThanOrEqualTo(200 - 12));
+    await press(tester, "1:5");
+    expect(controller.text, "1::5");
+    await press(tester, "<<");
+    expect(controller.text, "1");
   });
 
   testWidgets("the pad extends under the system area below it", (tester) async {

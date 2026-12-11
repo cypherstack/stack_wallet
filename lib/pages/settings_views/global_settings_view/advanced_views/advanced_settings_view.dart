@@ -386,26 +386,24 @@ class AdvancedSettingsView extends StatelessWidget {
                             horizontal: 12,
                             vertical: 20,
                           ),
-                          child: Row(
-                            children: [
-                              RichText(
-                                textAlign: TextAlign.left,
-                                text: TextSpan(
-                                  children: [
-                                    TextSpan(
-                                      text: "Decimal separator",
-                                      style: STextStyles.titleBold12(context),
-                                    ),
-                                    TextSpan(
-                                      text:
-                                          "\n${chosenDecimalSeparatorName(ref)}",
-                                      style: STextStyles.label(context)
-                                          .copyWith(fontSize: 15.0),
-                                    ),
-                                  ],
-                                ),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text.rich(
+                              TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: "Decimal separator",
+                                    style: STextStyles.titleBold12(context),
+                                  ),
+                                  TextSpan(
+                                    text:
+                                        "\n${chosenDecimalSeparatorName(ref)}",
+                                    style: STextStyles.label(context)
+                                        .copyWith(fontSize: 15.0),
+                                  ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
                         ),
                       );

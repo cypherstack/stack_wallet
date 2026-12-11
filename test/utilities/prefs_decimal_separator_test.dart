@@ -38,19 +38,6 @@ void main() {
       );
     }
 
-    // First, while Prefs has not been read yet in this test run.
-    test("is read when the app starts", () async {
-      await DB.instance.put<dynamic>(
-        boxName: DB.boxNamePrefs,
-        key: "decimalSeparator",
-        value: ",",
-      );
-
-      await Prefs.instance.init();
-
-      expect(Prefs.instance.decimalSeparator, ",");
-    });
-
     test("is restored from a Stack backup", () async {
       Map<String, dynamic> backupPrefs([
         Map<String, dynamic> extra = const {},

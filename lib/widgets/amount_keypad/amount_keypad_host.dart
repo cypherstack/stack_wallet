@@ -95,7 +95,7 @@ class _AmountKeypadHostState extends State<AmountKeypadHost>
       _controller.value = previous._controller.value;
     }
     _current = this;
-    FocusManager.instance.addListener(_sync);
+    FocusManager.instance.addListener(_onFocusChanged);
     _syncAfterNextFrame();
     _controller.addStatusListener((status) {
       if (status == AnimationStatus.completed) {
@@ -114,7 +114,7 @@ class _AmountKeypadHostState extends State<AmountKeypadHost>
     if (_current == this) {
       _current = null;
     }
-    FocusManager.instance.removeListener(_sync);
+    FocusManager.instance.removeListener(_onFocusChanged);
     _keepRoute(null);
     _padIsUp.canPopNotifier.dispose();
     _slide.dispose();
@@ -128,31 +128,40 @@ class _AmountKeypadHostState extends State<AmountKeypadHost>
       ?.whereType<AmountInputFormatter>()
       .firstOrNull;
 
-  static bool _takesPad(EditableTextState field) =>
-      field.widget.keyboardType == TextInputType.none &&
-      !field.widget.readOnly &&
-      _formatterOf(field) != null;
+  void _onFocusChanged() {
+    _syncAfterNextFrame();
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
-  /// Shows the pad for the amount field that has focus, or takes it away.
+  /// Resolves focus after layout, once fields have moved or unmounted.
   void _sync() {
-    if (!mounted) {
-      return;
+    if (!mounted) return;
+    final context = FocusManager.instance.primaryFocus?.context;
+    final focused = context != null && context.mounted
+        ? context.findAncestorStateOfType<EditableTextState>()
+        : null;
+    EditableTextState? field;
+    var separator = _decimalSeparator;
+    if (focused != null &&
+        focused.mounted &&
+        focused.widget.keyboardType == TextInputType.none) {
+      final formatter = _formatterOf(focused);
+      if (formatter != null) {
+        // A focused amount field can turn read-only and back again.
+        _syncAfterNextFrame();
+        if (!focused.widget.readOnly) {
+          field = focused;
+          separator = formatter.allowsFraction
+              ? formatter.decimalSeparator
+              : null;
+        }
+      }
     }
-    final focused = FocusManager.instance.primaryFocus?.context
-        ?.findAncestorStateOfType<EditableTextState>();
-    if (focused != null) {
-      // A field can start or stop taking the pad while it keeps focus, when
-      // it turns read-only for example, and nothing reports that.
-      _syncAfterNextFrame();
-    }
-
-    final field = focused != null && _takesPad(focused) ? focused : null;
-    _keepRoute(field == null ? null : ModalRoute.of(field.context));
-    String? separator = _decimalSeparator;
-    if (field != null) {
-      final formatter = _formatterOf(field)!;
-      separator = formatter.allowsFraction ? formatter.decimalSeparator : null;
-    }
+    _keepRoute(
+      field != null && defaultTargetPlatform == TargetPlatform.android
+          ? ModalRoute.of(field.context)
+          : null,
+    );
     final isOtherField = field != _field;
     if (!isOtherField && separator == _decimalSeparator) {
       return;
@@ -189,10 +198,6 @@ class _AmountKeypadHostState extends State<AmountKeypadHost>
   /// pad is up on [route] that swipe is turned off, so it arrives as the
   /// system's back does and closes the pad.
   void _keepRoute(ModalRoute<Object?>? route) {
-    if (defaultTargetPlatform != TargetPlatform.android) {
-      // Elsewhere this would only turn off the swipe back to the last screen.
-      route = null;
-    }
     if (route == _route) {
       return;
     }
@@ -206,7 +211,7 @@ class _AmountKeypadHostState extends State<AmountKeypadHost>
   void _showFieldAfterLayout() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final field = _field;
-      if (field == null || !field.mounted) {
+      if (!mounted || field == null || !field.mounted) {
         return;
       }
       // The whole text field, not only the line of text inside it.
@@ -236,7 +241,11 @@ class _AmountKeypadHostState extends State<AmountKeypadHost>
     // A key acts only on the field the pad was shown for, and only while the
     // pad is still up for it: a key held down as focus moves on does nothing
     // in the next field.
-    if (field == null || field != _field || !field.mounted) {
+    if (field == null ||
+        field != _field ||
+        !field.mounted ||
+        !field.widget.focusNode.hasPrimaryFocus ||
+        field.widget.readOnly) {
       return;
     }
     final value = field.textEditingValue;
@@ -264,16 +273,22 @@ class _AmountKeypadHostState extends State<AmountKeypadHost>
   );
 
   void _backspace(EditableTextState? field) => _edit(field, (value, selection) {
-    final int start;
-    if (!selection.isCollapsed) {
-      start = selection.start;
-    } else if (selection.start > 0) {
-      start = selection.start - 1;
-    } else {
-      return null;
+    var start = selection.start;
+    var end = selection.end;
+    if (selection.isCollapsed) {
+      if (start == 0) return null;
+      start--;
+    }
+    final separator = _decimalSeparator;
+    if (separator != null && separator.length > 1) {
+      final index = value.text.indexOf(separator);
+      if (index >= 0 && start < index + separator.length && end > index) {
+        start = min(start, index);
+        end = max(end, index + separator.length);
+      }
     }
     return TextEditingValue(
-      text: value.text.replaceRange(start, selection.end, ""),
+      text: value.text.replaceRange(start, end, ""),
       selection: TextSelection.collapsed(offset: start),
     );
   });
@@ -282,7 +297,13 @@ class _AmountKeypadHostState extends State<AmountKeypadHost>
   Widget build(BuildContext context) {
     final mediaQuery = MediaQuery.of(context);
     final bottomSafeArea = mediaQuery.viewPadding.bottom;
-    final padHeight = AmountKeypad.height + bottomSafeArea;
+    // Keep room for the focused field in landscape and split-screen.
+    final usableHeight = max(
+      0.0,
+      mediaQuery.size.height - mediaQuery.viewPadding.vertical,
+    );
+    final padHeight =
+        min(AmountKeypad.height, usableHeight * 2 / 3) + bottomSafeArea;
 
     return AnimatedBuilder(
       animation: _slide,
@@ -311,14 +332,20 @@ class _AmountKeypadHostState extends State<AmountKeypadHost>
                 height: padHeight,
                 // A tap on a key is not a tap outside the field.
                 child: TextFieldTapRegion(
-                  child: AmountKeypad(
-                    // New keys for each field, so a key held down for one
-                    // field stops repeating when the next one takes the pad.
-                    key: ObjectKey(field),
-                    decimalSeparator: _decimalSeparator,
-                    bottomSafeArea: bottomSafeArea,
-                    onCharacter: (character) => _type(field, character),
-                    onBackspace: () => _backspace(field),
+                  child: Semantics(
+                    container: true,
+                    explicitChildNodes: true,
+                    label: "Amount keypad",
+                    onDismiss: AmountKeypadHost.dismiss,
+                    child: AmountKeypad(
+                      // New keys for each field, so a key held down for one
+                      // field stops repeating when the next one takes the pad.
+                      key: ObjectKey(field),
+                      decimalSeparator: _decimalSeparator,
+                      bottomSafeArea: bottomSafeArea,
+                      onCharacter: (character) => _type(field, character),
+                      onBackspace: () => _backspace(field),
+                    ),
                   ),
                 ),
               ),

@@ -11,44 +11,50 @@ class DecimalSeparatorDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DesktopDialog(
-      maxHeight: double.infinity,
-      maxWidth: 480,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return LayoutBuilder(
+      builder: (context, constraints) => DesktopDialog(
+        maxHeight: constraints.maxHeight,
+        maxWidth: 480,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Text(
+                        "Decimal separator",
+                        style: STextStyles.desktopH3(context),
+                      ),
+                    ),
+                  ),
+                  const DesktopDialogCloseButton(),
+                ],
+              ),
               Padding(
-                padding: const EdgeInsets.all(32),
-                child: Text(
-                  "Decimal separator",
-                  style: STextStyles.desktopH3(context),
+                padding: const EdgeInsets.fromLTRB(32, 0, 32, 32),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      "The character between the whole number and the decimals "
+                      "of every amount.",
+                      style: STextStyles.desktopTextExtraExtraSmall(context),
+                    ),
+                    const SizedBox(height: 16),
+                    DecimalSeparatorOptions(
+                      onChosen: () => Navigator.of(context).pop(),
+                    ),
+                  ],
                 ),
               ),
-              const DesktopDialogCloseButton(),
             ],
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(32, 0, 32, 32),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  "The character between the whole number and the decimals "
-                  "of every amount.",
-                  style: STextStyles.desktopTextExtraExtraSmall(context),
-                ),
-                const SizedBox(height: 16),
-                DecimalSeparatorOptions(
-                  onChosen: () => Navigator.of(context).pop(),
-                ),
-              ],
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

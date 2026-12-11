@@ -72,12 +72,7 @@ class DecimalSeparatorOptions extends ConsumerWidget {
               builder: (context) {
                 final name = decimalSeparatorName(decimalSeparator, device);
                 // One item for a screen reader, read by its name.
-                return Semantics(
-                  excludeSemantics: true,
-                  inMutuallyExclusiveGroup: true,
-                  checked: decimalSeparator == chosen,
-                  label: name,
-                  onTap: () => chooseAndClose(decimalSeparator),
+                return MergeSemantics(
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => chooseAndClose(decimalSeparator),

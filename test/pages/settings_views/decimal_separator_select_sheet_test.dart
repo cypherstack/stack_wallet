@@ -1,3 +1,5 @@
+import 'dart:ui' show Tristate;
+
 import 'package:cs_locale/cs_locale.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -235,6 +237,10 @@ void main() {
         await tester.pumpAndSettle();
       }
       expect(onAnOption(), isTrue);
+      expect(
+        tester.getSemantics(row(_system)).flagsCollection.isFocused,
+        Tristate.isTrue,
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pumpAndSettle();
       expect(prefs.decimalSeparator, ".");
@@ -246,6 +252,19 @@ void main() {
       expect(find.byType(DecimalSeparatorDialog), findsNothing);
     },
   );
+
+  testWidgets("the desktop options scroll in a short window", (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(480, 100);
+    addTearDown(tester.view.reset);
+    await pumpApp(tester, opener(const DecimalSeparatorDialog(), dialog: true));
+    await open(tester);
+    await tester.ensureVisible(find.text(_comma));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(_comma));
+    await tester.pumpAndSettle();
+    expect(prefs.decimalSeparator, ",");
+  });
 
   testWidgets("the mobile Advanced settings show the choice and open the "
       "sheet, also on a small phone", (tester) async {
@@ -270,6 +289,14 @@ void main() {
     await tester.tap(find.text(_comma));
     await tester.pumpAndSettle();
     expect(find.textContaining(_comma, findRichText: true), findsOneWidget);
+  });
+
+  testWidgets("the settings row uses the device text scale", (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpApp(tester, const AdvancedSettingsView());
+    final row = find.textContaining("Decimal separator", findRichText: true);
+    expect(tester.widget<RichText>(row).textScaler.scale(15), 30);
   });
 
   testWidgets("the desktop Advanced settings show the choice and open the "
