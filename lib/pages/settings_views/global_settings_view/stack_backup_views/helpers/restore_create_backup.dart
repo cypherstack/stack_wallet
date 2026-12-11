@@ -42,6 +42,7 @@ import '../../../../../services/trade_notes_service.dart';
 import '../../../../../services/trade_sent_from_stack_service.dart';
 import '../../../../../services/trade_service.dart';
 import '../../../../../services/wallets.dart';
+import '../../../../../services/zcash_sapling_parameters.dart';
 import '../../../../../utilities/enums/backup_frequency_type.dart';
 import '../../../../../utilities/enums/stack_restoring_status.dart';
 import '../../../../../utilities/enums/sync_type_enum.dart';
@@ -390,6 +391,31 @@ abstract class SWB {
     return backupJson;
   }
 
+  /// Writes the transaction notes in [walletbackup] for [walletId].
+  static Future<void> _restoreNotes(
+    dynamic walletbackup,
+    String walletId,
+  ) async {
+    final notesMap = Map<String, String>.from(
+      walletbackup["notes"] as Map? ?? {},
+    );
+    final List<TransactionNote> notes = [];
+
+    for (final key in notesMap.keys) {
+      if (notesMap[key] != null && notesMap[key]!.isNotEmpty) {
+        notes.add(
+          TransactionNote(walletId: walletId, txid: key, value: notesMap[key]!),
+        );
+      }
+    }
+
+    if (notes.isNotEmpty) {
+      await MainDB.instance.isar.writeTxn(() async {
+        await MainDB.instance.isar.transactionNotes.putAll(notes);
+      });
+    }
+  }
+
   static Future<bool> _asyncRestore(
     Tuple2<dynamic, WalletInfo> tuple,
     Prefs prefs,
@@ -500,6 +526,31 @@ abstract class SWB {
           break;
 
         case ZcashWallet():
+          // No Zcash wallet is restored without the Sapling parameters. The
+          // restore view asks for them first, and restores nothing without
+          // them. Should they be gone since, as when the files were deleted,
+          // the wallet's card retries. The wallet is kept, as one whose
+          // restore fails later is: if it is not tried again, it syncs from
+          // its birthday when it is opened.
+          if (!await ZcashSaplingParameters.instance.isInstalled()) {
+            // The card's retry restores the wallet and not its notes, which
+            // are kept now.
+            await _restoreNotes(walletbackup, info.walletId);
+            try {
+              await wallet.info.setMnemonicVerified(isar: MainDB.instance.isar);
+            } catch (_) {
+              // Set already.
+            }
+            uiState?.update(
+              walletId: info.walletId,
+              restoringStatus: StackRestoringStatus.restoring,
+              wallet: wallet,
+            );
+            throw StateError(
+              'A Zcash wallet is restored once the Sapling parameters are on '
+              'this device',
+            );
+          }
           await wallet.init(isRestore: true);
           break;
 
@@ -539,29 +590,7 @@ abstract class SWB {
         return false;
       }
 
-      // restore notes
-      final notesMap = Map<String, String>.from(
-        walletbackup["notes"] as Map? ?? {},
-      );
-      final List<TransactionNote> notes = [];
-
-      for (final key in notesMap.keys) {
-        if (notesMap[key] != null && notesMap[key]!.isNotEmpty) {
-          notes.add(
-            TransactionNote(
-              walletId: info.walletId,
-              txid: key,
-              value: notesMap[key]!,
-            ),
-          );
-        }
-      }
-
-      if (notes.isNotEmpty) {
-        await MainDB.instance.isar.writeTxn(() async {
-          await MainDB.instance.isar.transactionNotes.putAll(notes);
-        });
-      }
+      await _restoreNotes(walletbackup, info.walletId);
 
       if (_shouldCancelRestore) {
         return false;

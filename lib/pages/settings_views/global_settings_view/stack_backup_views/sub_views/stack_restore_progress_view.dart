@@ -9,6 +9,7 @@
  */
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +29,8 @@ import '../../../../../utilities/enums/stack_restoring_status.dart';
 import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/text_styles.dart';
 import '../../../../../utilities/util.dart';
+import '../../../../../utilities/zcash_sapling_parameters_gate.dart';
+import '../../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../../widgets/conditional_parent.dart';
 import '../../../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../../../widgets/desktop/primary_button.dart';
@@ -84,9 +87,9 @@ class _StackRestoreProgressViewState
                   child: Text(
                     "Cancelling restore. Please wait.",
                     style: STextStyles.pageTitleH2(context).copyWith(
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.textWhite,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .textWhite,
                     ),
                   ),
                 ),
@@ -153,7 +156,40 @@ class _StackRestoreProgressViewState
     return false;
   }
 
+  /// Whether the backup holds a Zcash wallet.
+  bool get _holdsZcash {
+    try {
+      final wallets = (jsonDecode(widget.jsonString) as Map)['wallets'] as List;
+      return wallets.any(
+        (wallet) => AppConfig.getCryptoCurrencyFor(
+          (wallet as Map)['coinName'] as String,
+        ) is Zcash,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _restore() async {
+    if (_holdsZcash) {
+      // A Zcash wallet is restored only once the Sapling parameters are on
+      // this device, so they are asked for before the restore starts. When
+      // the user declines the download or stops waiting for it, nothing of
+      // the backup is restored: the view closes, back to the backup, which
+      // can be restored again. It takes away its own route, so that a page
+      // put over it meanwhile, as the lock screen, stays.
+      final ready = await ensureZcashSaplingParameters(context: context);
+      if (!mounted) return;
+      if (!ready) {
+        final route = ModalRoute.of(context);
+        if (route != null && !route.isCurrent) {
+          Navigator.of(context).removeRoute(route);
+        } else {
+          Navigator.of(context).pop();
+        }
+        return;
+      }
+    }
     ref.refresh(stackRestoringUIStateProvider);
     final uiState = ref.read(stackRestoringUIStateProvider);
 
@@ -199,9 +235,9 @@ class _StackRestoreProgressViewState
       case StackRestoringStatus.waiting:
         return SvgPicture.asset(
           Assets.svg.loader,
-          color: Theme.of(
-            context,
-          ).extension<StackColors>()!.buttonBackSecondary,
+          color: Theme.of(context)
+              .extension<StackColors>()!
+              .buttonBackSecondary,
         );
       case StackRestoringStatus.restoring:
         return SvgPicture.asset(
@@ -249,9 +285,9 @@ class _StackRestoreProgressViewState
         return WillPopScope(
           onWillPop: _onWillPop,
           child: Scaffold(
-            backgroundColor: Theme.of(
-              context,
-            ).extension<StackColors>()!.background,
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .background,
             appBar: AppBar(
               leading: AppBarBackButton(
                 onPressed: () async {
@@ -309,17 +345,17 @@ class _StackRestoreProgressViewState
                             height: 32,
                             child: RoundedContainer(
                               padding: const EdgeInsets.all(0),
-                              color: Theme.of(
-                                context,
-                              ).extension<StackColors>()!.buttonBackSecondary,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .buttonBackSecondary,
                               child: Center(
                                 child: SvgPicture.asset(
                                   Assets.svg.gear,
                                   width: 16,
                                   height: 16,
-                                  color: Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.accentColorDark,
+                                  color: Theme.of(context)
+                                      .extension<StackColors>()!
+                                      .accentColorDark,
                                 ),
                               ),
                             ),
@@ -339,29 +375,29 @@ class _StackRestoreProgressViewState
                         )
                       : RoundedContainer(
                           padding: EdgeInsets.zero,
-                          color: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.popupBG,
-                          borderColor: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.background,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .popupBG,
+                          borderColor: Theme.of(context)
+                              .extension<StackColors>()!
+                              .background,
                           child: RestoringItemCard(
                             left: SizedBox(
                               width: 32,
                               height: 32,
                               child: RoundedContainer(
                                 padding: const EdgeInsets.all(0),
-                                color: Theme.of(
-                                  context,
-                                ).extension<StackColors>()!.buttonBackSecondary,
+                                color: Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .buttonBackSecondary,
                                 child: Center(
                                   child: SvgPicture.asset(
                                     Assets.svg.gear,
                                     width: 16,
                                     height: 16,
-                                    color: Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.accentColorDark,
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .accentColorDark,
                                   ),
                                 ),
                               ),
@@ -397,16 +433,16 @@ class _StackRestoreProgressViewState
                             height: 32,
                             child: RoundedContainer(
                               padding: const EdgeInsets.all(0),
-                              color: Theme.of(
-                                context,
-                              ).extension<StackColors>()!.buttonBackSecondary,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .buttonBackSecondary,
                               child: Center(
                                 child: AddressBookIcon(
                                   width: 16,
                                   height: 16,
-                                  color: Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.accentColorDark,
+                                  color: Theme.of(context)
+                                      .extension<StackColors>()!
+                                      .accentColorDark,
                                 ),
                               ),
                             ),
@@ -426,28 +462,28 @@ class _StackRestoreProgressViewState
                         )
                       : RoundedContainer(
                           padding: EdgeInsets.zero,
-                          color: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.popupBG,
-                          borderColor: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.background,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .popupBG,
+                          borderColor: Theme.of(context)
+                              .extension<StackColors>()!
+                              .background,
                           child: RestoringItemCard(
                             left: SizedBox(
                               width: 32,
                               height: 32,
                               child: RoundedContainer(
                                 padding: const EdgeInsets.all(0),
-                                color: Theme.of(
-                                  context,
-                                ).extension<StackColors>()!.buttonBackSecondary,
+                                color: Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .buttonBackSecondary,
                                 child: Center(
                                   child: AddressBookIcon(
                                     width: 16,
                                     height: 16,
-                                    color: Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.accentColorDark,
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .accentColorDark,
                                   ),
                                 ),
                               ),
@@ -483,17 +519,17 @@ class _StackRestoreProgressViewState
                             height: 32,
                             child: RoundedContainer(
                               padding: const EdgeInsets.all(0),
-                              color: Theme.of(
-                                context,
-                              ).extension<StackColors>()!.buttonBackSecondary,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .buttonBackSecondary,
                               child: Center(
                                 child: SvgPicture.asset(
                                   Assets.svg.node,
                                   width: 16,
                                   height: 16,
-                                  color: Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.accentColorDark,
+                                  color: Theme.of(context)
+                                      .extension<StackColors>()!
+                                      .accentColorDark,
                                 ),
                               ),
                             ),
@@ -513,29 +549,29 @@ class _StackRestoreProgressViewState
                         )
                       : RoundedContainer(
                           padding: EdgeInsets.zero,
-                          color: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.popupBG,
-                          borderColor: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.background,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .popupBG,
+                          borderColor: Theme.of(context)
+                              .extension<StackColors>()!
+                              .background,
                           child: RestoringItemCard(
                             left: SizedBox(
                               width: 32,
                               height: 32,
                               child: RoundedContainer(
                                 padding: const EdgeInsets.all(0),
-                                color: Theme.of(
-                                  context,
-                                ).extension<StackColors>()!.buttonBackSecondary,
+                                color: Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .buttonBackSecondary,
                                 child: Center(
                                   child: SvgPicture.asset(
                                     Assets.svg.node,
                                     width: 16,
                                     height: 16,
-                                    color: Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.accentColorDark,
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .accentColorDark,
                                   ),
                                 ),
                               ),
@@ -571,17 +607,17 @@ class _StackRestoreProgressViewState
                             height: 32,
                             child: RoundedContainer(
                               padding: const EdgeInsets.all(0),
-                              color: Theme.of(
-                                context,
-                              ).extension<StackColors>()!.buttonBackSecondary,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .buttonBackSecondary,
                               child: Center(
                                 child: SvgPicture.asset(
                                   Assets.svg.arrowsTwoWay,
                                   width: 16,
                                   height: 16,
-                                  color: Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.accentColorDark,
+                                  color: Theme.of(context)
+                                      .extension<StackColors>()!
+                                      .accentColorDark,
                                 ),
                               ),
                             ),
@@ -601,29 +637,29 @@ class _StackRestoreProgressViewState
                         )
                       : RoundedContainer(
                           padding: EdgeInsets.zero,
-                          color: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.popupBG,
-                          borderColor: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.background,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .popupBG,
+                          borderColor: Theme.of(context)
+                              .extension<StackColors>()!
+                              .background,
                           child: RestoringItemCard(
                             left: SizedBox(
                               width: 32,
                               height: 32,
                               child: RoundedContainer(
                                 padding: const EdgeInsets.all(0),
-                                color: Theme.of(
-                                  context,
-                                ).extension<StackColors>()!.buttonBackSecondary,
+                                color: Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .buttonBackSecondary,
                                 child: Center(
                                   child: SvgPicture.asset(
                                     Assets.svg.arrowsTwoWay,
                                     width: 16,
                                     height: 16,
-                                    color: Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.accentColorDark,
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .accentColorDark,
                                   ),
                                 ),
                               ),
@@ -686,9 +722,9 @@ class _StackRestoreProgressViewState
                         child: Text(
                           _success ? "OK" : "Cancel restore process",
                           style: STextStyles.button(context).copyWith(
-                            color: Theme.of(
-                              context,
-                            ).extension<StackColors>()!.buttonTextPrimary,
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .buttonTextPrimary,
                           ),
                         ),
                       )
@@ -714,12 +750,11 @@ class _StackRestoreProgressViewState
 
                                     if (widget.shouldPushToHome) {
                                       unawaited(
-                                        Navigator.of(
-                                          context,
-                                        ).pushNamedAndRemoveUntil(
-                                          DesktopHomeView.routeName,
-                                          (route) => false,
-                                        ),
+                                        Navigator.of(context)
+                                            .pushNamedAndRemoveUntil(
+                                              DesktopHomeView.routeName,
+                                              (route) => false,
+                                            ),
                                       );
                                     } else {
                                       Navigator.of(

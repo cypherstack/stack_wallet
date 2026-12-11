@@ -25,9 +25,11 @@ import '../../../../../utilities/enums/stack_restoring_status.dart';
 import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/text_styles.dart';
 import '../../../../../utilities/util.dart';
+import '../../../../../utilities/zcash_sapling_parameters_gate.dart';
 import '../../../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../../../wallets/wallet/impl/xelis_wallet.dart';
+import '../../../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../../../widgets/loading_indicator.dart';
 import '../../../../../widgets/rounded_container.dart';
@@ -75,6 +77,18 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
           await wallet.init(isRestore: true);
           break;
 
+        case ZcashWallet():
+          // A Zcash wallet is restored only once the Sapling parameters are
+          // on this device.
+          if (!await ensureZcashSaplingParameters(context: context)) {
+            throw StateError(
+              'A Zcash wallet is restored once the Sapling parameters are on '
+              'this device',
+            );
+          }
+          await wallet.init(isRestore: true);
+          break;
+
         default:
           await wallet.init();
       }
@@ -116,9 +130,9 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
       case StackRestoringStatus.waiting:
         return SvgPicture.asset(
           Assets.svg.loader,
-          color: Theme.of(
-            context,
-          ).extension<StackColors>()!.buttonBackSecondary,
+          color: Theme.of(context)
+              .extension<StackColors>()!
+              .buttonBackSecondary,
         );
       case StackRestoringStatus.restoring:
         return const LoadingIndicator();
@@ -195,16 +209,16 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
                 ? Container(
                     height: 20,
                     decoration: BoxDecoration(
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.buttonBackSecondary,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .buttonBackSecondary,
                       borderRadius: BorderRadius.circular(1000),
                     ),
                     child: RawMaterialButton(
                       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      splashColor: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.highlight,
+                      splashColor: Theme.of(context)
+                          .extension<StackColors>()!
+                          .highlight,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(1000),
                       ),
@@ -227,9 +241,9 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
                         child: Text(
                           "Show recovery phrase",
                           style: STextStyles.infoSmall(context).copyWith(
-                            color: Theme.of(
-                              context,
-                            ).extension<StackColors>()!.accentColorDark,
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .accentColorDark,
                           ),
                         ),
                       ),
@@ -284,16 +298,16 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
                   ? Container(
                       height: 20,
                       decoration: BoxDecoration(
-                        color: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.buttonBackSecondary,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .buttonBackSecondary,
                         borderRadius: BorderRadius.circular(1000),
                       ),
                       child: RawMaterialButton(
                         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        splashColor: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.highlight,
+                        splashColor: Theme.of(context)
+                            .extension<StackColors>()!
+                            .highlight,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(1000),
                         ),
@@ -316,9 +330,9 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
                           child: Text(
                             "Show recovery phrase",
                             style: STextStyles.infoSmall(context).copyWith(
-                              color: Theme.of(
-                                context,
-                              ).extension<StackColors>()!.accentColorDark,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .accentColorDark,
                             ),
                           ),
                         ),

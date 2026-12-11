@@ -10,6 +10,10 @@ set -euo pipefail
 # ZEBRAD_BIN and LIGHTWALLETD_BIN, or from PATH. The suite is tested with
 # zebrad 7.0.0 and lightwalletd 0.6.1.
 #
+# One payment needs the Sapling proving parameters. The wallets download them
+# unless SAPLING_PARAMS_DIR names a directory that holds sapling-spend.params
+# and sapling-output.params.
+#
 # Usage: bash scripts/zcash_e2e_test.sh [device] [flutter test options]
 # The device defaults to linux. A Linux host without a display needs one, for
 # example
@@ -38,6 +42,9 @@ executable() {
 # is run from is found.
 zebrad="$(executable "${ZEBRAD_BIN:-}" zebrad ZEBRAD_BIN)"
 lightwalletd="$(executable "${LIGHTWALLETD_BIN:-}" lightwalletd LIGHTWALLETD_BIN)"
+if [[ -n "${SAPLING_PARAMS_DIR:-}" ]]; then
+  SAPLING_PARAMS_DIR="$(cd -- "$SAPLING_PARAMS_DIR" && pwd)"
+fi
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
@@ -71,4 +78,5 @@ fi
   -d "$device" \
   --dart-define=ZEBRAD_BIN="$zebrad" \
   --dart-define=LIGHTWALLETD_BIN="$lightwalletd" \
+  ${SAPLING_PARAMS_DIR:+--dart-define=SAPLING_PARAMS_DIR="$SAPLING_PARAMS_DIR"} \
   "$@"

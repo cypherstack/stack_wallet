@@ -24,6 +24,7 @@ import 'package:stackwallet/providers/db/main_db_provider.dart';
 import 'package:stackwallet/providers/desktop/storage_crypto_handler_provider.dart';
 import 'package:stackwallet/providers/exchange/trade_sent_from_stack_lookup_provider.dart';
 import 'package:stackwallet/providers/ui/fee_rate_type_state_provider.dart';
+import 'package:stackwallet/providers/wallet/send_fee_providers.dart';
 import 'package:stackwallet/providers/ui/preview_tx_button_state_provider.dart';
 import 'package:stackwallet/providers/wallet/public_private_balance_state_provider.dart';
 import 'package:stackwallet/services/event_bus/events/global/wallet_sync_status_changed_event.dart';
@@ -1370,6 +1371,28 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text(shielded), findsNothing);
         expect(find.byKey(const Key("sendViewMemoFieldKey")), findsNothing);
+      });
+
+      testWithoutAnimation("the fee estimate is given the addresses of the "
+          "recipients ($view)", (tester) async {
+        await view.pump(tester, wallet: FakeZcashWallet());
+        List<String>? recipients() => ProviderScope.containerOf(
+          tester.element(find.byType(Scaffold).first),
+        ).read(pZcashRecipients);
+
+        await tester.enterText(find.byKey(view.cryptoAmountField), "1");
+        await tester.enterText(find.byKey(view.addressField), shielded);
+        await tester.pumpAndSettle();
+        expect(recipients(), [shielded]);
+
+        await tester.tap(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomTextButton && widget.text == "Add recipient",
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(recipients(), [shielded, ""]);
       });
     }
   });

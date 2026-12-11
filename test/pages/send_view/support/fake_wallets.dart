@@ -317,10 +317,16 @@ class FakeFiroWallet extends FakeWallet<Firo> implements FiroWallet<Firo> {
 }
 
 class FakeZcashWallet extends FakeWallet<Zcash> implements ZcashWallet {
-  FakeZcashWallet() : super(Zcash(CryptoCurrencyNetwork.main), testFees);
+  FakeZcashWallet() : super(Zcash(CryptoCurrencyNetwork.main));
 
   @override
   bool get supportsMultiRecipient => true;
+
+  @override
+  Future<Amount> estimateFeeTo(List<String>? recipients, Amount amount) =>
+      recordFeeEstimate(
+        Amount(rawValue: BigInt.from(10000), fractionDigits: 8),
+      );
 }
 
 /// Epic Cash checking http(s) and epicbox addresses, as tests lack its native

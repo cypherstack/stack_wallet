@@ -18,6 +18,7 @@ import '../../wallets/crypto_currency/intermediate/nano_currency.dart';
 import '../../wallets/isar/providers/eth/current_token_wallet_provider.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../wallets/wallet/wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/sync_dependent_fee_estimate_interface.dart';
 import '../global/wallets_provider.dart';
@@ -25,11 +26,16 @@ import '../ui/fee_rate_type_state_provider.dart';
 import '../ui/preview_tx_button_state_provider.dart';
 import 'public_private_balance_state_provider.dart';
 
+/// The addresses a Zcash send form pays. The fee of a Zcash send depends on
+/// the pools its recipients are paid in.
+final pZcashRecipients = StateProvider.autoDispose<List<String>?>((_) => null);
+
 typedef _FeeKey = ({
   FeeRateType feeRateType,
   Amount? amount,
   bool isSpark,
   String? opReturnData,
+  List<String>? zcashRecipients,
   Object spendable,
 });
 
@@ -115,6 +121,7 @@ class SendFeeRates {
           : amount,
       isSpark: isSpark,
       opReturnData: coin is Firo && !isSpark ? read(pOpReturnData) : null,
+      zcashRecipients: coin is Zcash ? read(pZcashRecipients) : null,
       // The fee depends on the coins the wallet can spend, or only on having
       // some when it ignores the amount.
       spendable: _isFeeAmountIndependent(coin)
@@ -132,6 +139,10 @@ class SendFeeRates {
       return _feesByRate[(key.amount, key.spendable)] ??= await _logged(
         () => (wallet as FiroWallet).estimateFeeForSpark(amount),
       );
+    }
+    if (wallet is ZcashWallet) {
+      // A Zcash fee has no rate, and counts the outputs of the recipients.
+      return _logged(() => wallet.estimateFeeTo(key.zcashRecipients, amount));
     }
     if (key.feeRateType.isCustom) {
       if (coin is CryptonoteCurrency) {
