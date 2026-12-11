@@ -151,12 +151,16 @@ class FinalizeResult {
   /// broadcast status (MWC).
   final bool? posted;
 
+  /// Null for Epic Cash and MWC.
+  final String? kernelExcess;
+
   FinalizeResult({
     required this.success,
     this.error,
     this.slateId,
     this.commitId,
     this.posted,
+    this.kernelExcess,
   });
 
   @override
@@ -166,7 +170,8 @@ class FinalizeResult {
         "error: $error, "
         "slateId: $slateId, "
         "commitId: $commitId, "
-        "posted: $posted"
+        "posted: $posted, "
+        "kernelExcess: $kernelExcess"
         ")";
   }
 }
