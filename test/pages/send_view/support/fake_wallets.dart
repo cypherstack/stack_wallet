@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/isar/models/ethereum/eth_contract.dart';
 import 'package:stackwallet/models/isar/models/solana/sol_contract.dart';
 import 'package:stackwallet/models/paymint/fee_object_model.dart';
 import 'package:stackwallet/models/slatepack_models.dart';
+import 'package:stackwallet/services/spark_names_service.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/enums/slatepack_method.dart';
 import 'package:stackwallet/utilities/slatepack_terms.dart';
@@ -18,6 +20,7 @@ import 'package:stackwallet/wallets/wallet/impl/epiccash_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/ethereum_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/firo_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/monero_wallet.dart';
+import 'package:stackwallet/wallets/wallet/impl/namecoin_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/solana_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/stellar_wallet.dart';
@@ -25,6 +28,7 @@ import 'package:stackwallet/wallets/wallet/impl/sub_wallets/eth_token_wallet.dar
 import 'package:stackwallet/wallets/wallet/impl/sub_wallets/solana_token_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/wownero_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
+import 'package:stackwallet/wl_gen/interfaces/lib_spark_interface.dart';
 
 /// A wallet answering what the send views read. It records the fee requests
 /// and the prepared send.
@@ -162,8 +166,27 @@ Balance testBalance(String spendable, int fractionDigits) {
 }
 
 const btcAddress = "bc1qu58svs9983e2vuyqh7gq7ratf8k5qehz5k0cn5";
+const otherBtcAddress = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+const ethAddress = "0x2744ea5ac9b11cb5e3cd63d3a88e858336aeddc2";
+const solAddress = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const firoAddress = "a6ESWKz7szru5syLtYAPRhHLdKvMq3Yt1j";
 const firoExchangeAddress = "EXXMGtieRLNGfgewJ4jJCN4kZFTUcjYMDdHs";
+const xlmAddress = "GA7QYNF7SOWQ3GLR2BGMZEHXAVIRZA4KVWLTJJFC7MGXUA74P7UJVSGZ";
+const paymentCode =
+    "PM8TJS2JxQ5ztXUpBBRnpTbcUXbUHy2T1abfrb3KkAAtMEGNbey4oumH7Hc578WgQJhPj"
+    "BxteQ5GHHToTYHE3A1w6p7tU6KSoFmWBVbFGjKPisZDbP97";
+
+/// Makes the Spark name "alice" resolve to the Spark address it returns. The
+/// names service takes one update per 10 s.
+Future<String> registerTestSparkName() async {
+  final address = await libSpark.getAddress(
+    privateKey: Uint8List(32)..[31] = 1,
+    index: 1,
+    diversifier: 0,
+  );
+  await SparkNamesService.update([(name: "ALICE", address: address)]);
+  return address;
+}
 
 class FakeBitcoinWallet extends FakeWallet<Bitcoin>
     implements BitcoinWallet<Bitcoin> {
@@ -273,6 +296,17 @@ class FakeFiroWallet extends FakeWallet<Firo> implements FiroWallet<Firo> {
       (feeRatePerKB * BigInt.from(vSize) ~/ BigInt.from(1000)).toInt();
 
   @override
+  Future<TxData> prepareSendSpark({
+    required TxData txData,
+    bool requireChaumV2 = false,
+  }) => prepareSend(txData: txData);
+
+  /// One mint of the whole amount.
+  @override
+  Future<TxData> prepareSparkMintTransaction({required TxData txData}) async =>
+      txData.copyWith(sparkMints: [await prepareSend(txData: txData)]);
+
+  @override
   Future<Amount> estimateFeeForSpark(Amount amount) => recordFeeEstimate(
     Amount(
       rawValue: BigInt.from(amount.raw > BigInt.zero ? 2000 : 0),
@@ -338,6 +372,11 @@ class FakeEpiccashWallet extends FakeWallet<Epiccash>
 
   @override
   SlatepackTerms get slatepackTerms => SlatepackTerms.slate;
+}
+
+class FakeNamecoinWallet extends FakeWallet<Namecoin>
+    implements NamecoinWallet<Namecoin> {
+  FakeNamecoinWallet() : super(Namecoin(CryptoCurrencyNetwork.main));
 }
 
 /// MWC checking only transport prefixes, as tests lack its native library.

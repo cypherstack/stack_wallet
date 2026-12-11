@@ -24,7 +24,6 @@ import '../../providers/ui/preview_tx_button_state_provider.dart';
 import '../../providers/wallet/send_fee_providers.dart';
 import '../../route_generator.dart';
 import '../../themes/stack_colors.dart';
-import '../../utilities/address_utils.dart';
 import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_field_relocalization.dart';
 import '../../utilities/amount/amount_formatter.dart';
@@ -50,11 +49,13 @@ import '../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../widgets/icon_widgets/sol_token_icon.dart';
 import '../../widgets/icon_widgets/x_icon.dart';
+import '../../widgets/invalid_address_text.dart';
 import '../../widgets/stack_dialog.dart';
 import '../../widgets/stack_text_field.dart';
 import '../../widgets/textfield_icon_button.dart';
 import '../token_view/sol_token_view.dart';
 import 'confirm_transaction_view.dart';
+import 'send_form/address.dart';
 import 'sub_widgets/building_transaction_dialog.dart';
 import 'sub_widgets/transaction_fee_selection_sheet.dart';
 
@@ -94,19 +95,22 @@ class SolTokenSendView extends ConsumerStatefulWidget {
 }
 
 class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
-    with SendFeeForm {
+    with SendFeeForm, TokenSendAddress {
   late final String walletId;
   late final String tokenMint;
+  @override
+  late final CryptoCurrency coin = ref.read(pWalletCoin(walletId));
+  @override
   late final ClipboardInterface clipboard;
 
+  @override
   late TextEditingController sendToController;
   late TextEditingController memoController;
+  @override
   late TextEditingController cryptoAmountController;
   late TextEditingController baseAmountController;
   late TextEditingController noteController;
   late TextEditingController feeController;
-
-  late final SendViewAutoFillData? _data;
 
   final _addressFocusNode = FocusNode();
   final _noteFocusNode = FocusNode();
@@ -116,95 +120,35 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
 
   Amount? _amountToSend;
   Amount? _cachedAmountToSend;
-  String? _address;
-
-  bool _addressToggleFlag = false;
 
   bool _cryptoAmountChangeLock = false;
   late VoidCallback onCryptoAmountChanged;
 
-  void _onTokenSendViewPasteAddressFieldButtonPressed() async {
-    final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
-    if (data?.text != null && data!.text!.isNotEmpty) {
-      String content = data.text!.trim();
-      if (content.contains("\n")) {
-        content = content.substring(0, content.indexOf("\n"));
-      }
-      sendToController.text = content.trim();
-      _address = content.trim();
+  @override
+  Amount? get amountToSend => _amountToSend;
 
-      _updatePreviewButtonState(_address, _amountToSend);
-      setState(() {
-        _addressToggleFlag = sendToController.text.isNotEmpty;
-      });
+  @override
+  int? get tokenDecimals => ref.read(pCurrentSolanaTokenWallet)?.tokenDecimals;
+
+  @override
+  void showRequestAmount(Amount? amount) {
+    if (amount != null) {
+      cryptoAmountController.text = Amount.formatEditableDecimal(
+        amount.decimal,
+        locale: ref.read(localeServiceChangeNotifierProvider).locale,
+      );
+      _amountToSend = amount;
+    } else {
+      cryptoAmountController.clear();
+      _amountToSend = null;
+      _cachedAmountToSend = null;
     }
   }
 
-  void _onTokenSendViewScanQrButtonPressed() async {
-    if (FocusScope.of(context).hasFocus) {
-      FocusScope.of(context).unfocus();
-      await Future<void>.delayed(const Duration(milliseconds: 75));
-    }
-
-    if (!mounted) return;
-    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-
-    if (!mounted || qrResult.rawContent == null) return;
-
-    final paymentData = AddressUtils.parsePaymentUri(
-      qrResult.rawContent!,
-      logging: Logging.instance,
-    );
-
-    if (paymentData != null) {
-      // auto fill address
-      _address = paymentData.address.trim();
-      sendToController.text = _address!;
-
-      // autofill notes field
-      if (paymentData.message != null) {
-        noteController.text = paymentData.message!;
-      } else if (paymentData.label != null) {
-        noteController.text = paymentData.label!;
-      }
-
-      // autofill amount field
-      if (paymentData.amount != null) {
-        final tokenWallet = ref.read(pCurrentSolanaTokenWallet);
-        if (tokenWallet != null) {
-          final amount = Amount.tryParseCanonicalAmount(
-            paymentData.amount!,
-            fractionDigits: tokenWallet.tokenDecimals,
-            truncateOverprecision: true,
-          );
-          if (amount != null) {
-            cryptoAmountController.text = Amount.formatEditableDecimal(
-              amount.decimal,
-              locale: ref.read(localeServiceChangeNotifierProvider).locale,
-            );
-            _amountToSend = amount;
-          } else {
-            cryptoAmountController.clear();
-            _amountToSend = null;
-            _cachedAmountToSend = null;
-          }
-        }
-      }
-
-      _updatePreviewButtonState(_address, _amountToSend);
-      setState(() {
-        _addressToggleFlag = sendToController.text.isNotEmpty;
-      });
-
-      // now check for non standard encoded basic address
-    } else {
-      _address = qrResult.rawContent!.split("\n").first.trim();
-      sendToController.text = _address ?? "";
-
-      _updatePreviewButtonState(_address, _amountToSend);
-      setState(() {
-        _addressToggleFlag = sendToController.text.isNotEmpty;
-      });
+  @override
+  void applyRequestNote(String? note) {
+    if (note != null) {
+      noteController.text = note;
     }
   }
 
@@ -263,7 +207,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
       cryptoAmountController.text = "";
       _cryptoAmountChangeLock = false;
     }
-    _updatePreviewButtonState(_address, _amountToSend);
+    updatePreviewButtonState();
     followFeeAmount(_amountToSend);
   }
 
@@ -317,30 +261,9 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
         baseAmountController.text = "";
       }
 
-      _updatePreviewButtonState(_address, _amountToSend);
+      updatePreviewButtonState();
       followFeeAmount(_amountToSend);
     }
-  }
-
-  String? _updateInvalidAddressText(String address) {
-    if (_data != null && _data.contactLabel == address) {
-      return null;
-    }
-    if (address.isNotEmpty) {
-      if (!Solana(CryptoCurrencyNetwork.main).validateAddress(address)) {
-        return "Invalid address";
-      }
-    }
-    return null;
-  }
-
-  void _updatePreviewButtonState(String? address, Amount? amount) {
-    final isValidAddress =
-        address != null &&
-        address.isNotEmpty &&
-        Solana(CryptoCurrencyNetwork.main).validateAddress(address);
-    ref.read(previewTokenTxButtonStateProvider.state).state =
-        (isValidAddress && amount != null && amount > Amount.zero);
   }
 
   Future<void> _previewTransaction() async {
@@ -423,7 +346,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
         txData: TxData(
           recipients: [
             TxRecipient(
-              address: _address!,
+              address: address!,
               amount: amount,
               isChange: false,
               addressType: AddressType.solana,
@@ -507,8 +430,8 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
     baseAmountController.text = "";
     noteController.text = "";
     feeController.text = "";
-    _address = "";
-    _addressToggleFlag = false;
+    address = "";
+    addressToggleFlag = false;
     if (mounted) {
       setState(() {});
     }
@@ -520,7 +443,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
       ref.read(pFeeRateType.state).state = FeeRateType.slow;
     });
 
-    _data = widget.autoFillData;
+    final data = widget.autoFillData;
     walletId = widget.walletId;
     fees = SendFeeRates(ref.read, walletId: walletId, isToken: true);
     retryFeeOnFocusLoss([_cryptoFocus, _baseFocus]);
@@ -537,11 +460,11 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
     onCryptoAmountChanged = _cryptoAmountChanged;
     cryptoAmountController.addListener(onCryptoAmountChanged);
 
-    if (_data != null) {
-      if (_data.amount != null) {
+    if (data != null) {
+      if (data.amount != null) {
         final tokenWallet = ref.read(pCurrentSolanaTokenWallet)!;
         final amount = Amount.fromDecimal(
-          _data.amount!,
+          data.amount!,
           fractionDigits: tokenWallet.tokenDecimals,
         );
         cryptoAmountController.text = Amount.formatEditableDecimal(
@@ -549,9 +472,9 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
           locale: ref.read(localeServiceChangeNotifierProvider).locale,
         );
       }
-      sendToController.text = _data.contactLabel;
-      _address = _data.address.trim();
-      _addressToggleFlag = true;
+      sendToController.text = data.contactLabel;
+      address = data.address.trim();
+      addressToggleFlag = true;
     }
 
     super.initState();
@@ -778,17 +701,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
                                   paste: true,
                                   selectAll: false,
                                 ),
-                                onChanged: (newValue) {
-                                  _address = newValue.trim();
-                                  _updatePreviewButtonState(
-                                    _address,
-                                    _amountToSend,
-                                  );
-
-                                  setState(() {
-                                    _addressToggleFlag = newValue.isNotEmpty;
-                                  });
-                                },
+                                onChanged: onAddressChanged,
                                 focusNode: _addressFocusNode,
                                 style: STextStyles.field(context),
                                 decoration:
@@ -812,32 +725,19 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
                                             mainAxisAlignment:
                                                 MainAxisAlignment.spaceAround,
                                             children: [
-                                              _addressToggleFlag
+                                              addressToggleFlag
                                                   ? TextFieldIconButton(
                                                       key: const Key(
                                                         "solTokenSendViewClearAddressFieldButtonKey",
                                                       ),
-                                                      onTap: () {
-                                                        sendToController.text =
-                                                            "";
-                                                        _address = "";
-                                                        _updatePreviewButtonState(
-                                                          _address,
-                                                          _amountToSend,
-                                                        );
-                                                        setState(() {
-                                                          _addressToggleFlag =
-                                                              false;
-                                                        });
-                                                      },
+                                                      onTap: clearAddress,
                                                       child: const XIcon(),
                                                     )
                                                   : TextFieldIconButton(
                                                       key: const Key(
                                                         "solTokenSendViewPasteAddressFieldButtonKey",
                                                       ),
-                                                      onTap:
-                                                          _onTokenSendViewPasteAddressFieldButtonPressed,
+                                                      onTap: pasteAddress,
                                                       child:
                                                           sendToController
                                                               .text
@@ -850,8 +750,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
                                                   key: const Key(
                                                     "solSendViewScanQrButtonKey",
                                                   ),
-                                                  onTap:
-                                                      _onTokenSendViewScanQrButtonPressed,
+                                                  onTap: scanAddress,
                                                   child: const QrCodeIcon(),
                                                 ),
                                             ],
@@ -861,37 +760,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
                                     ),
                               ),
                             ),
-                            Builder(
-                              builder: (_) {
-                                final error = _updateInvalidAddressText(
-                                  _address ?? "",
-                                );
-
-                                if (error == null || error.isEmpty) {
-                                  return Container();
-                                } else {
-                                  return Align(
-                                    alignment: Alignment.topLeft,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(
-                                        left: 12.0,
-                                        top: 4.0,
-                                      ),
-                                      child: Text(
-                                        error,
-                                        textAlign: TextAlign.left,
-                                        style: STextStyles.label(context)
-                                            .copyWith(
-                                              color: Theme.of(context)
-                                                  .extension<StackColors>()!
-                                                  .textError,
-                                            ),
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
-                            ),
+                            if (isAddressInvalid) const InvalidAddressText(),
                             const SizedBox(height: 10),
                             ClipRRect(
                               borderRadius: BorderRadius.circular(

@@ -236,27 +236,28 @@ class _TransferOptionWidgetState extends ConsumerState<TransferOptionWidget> {
     final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
     if (!mounted || qrResult.rawContent == null) return;
 
+    if (!_applyRequestIn(qrResult.rawContent!)) {
+      // now check for non standard encoded basic address
+      _address = AddressUtils.firstLine(qrResult.rawContent!);
+      _addressController.text = _address ?? "";
+
+      _setValidAddressProviders(_address);
+    }
+  }
+
+  bool _applyRequestIn(String text) {
     final coin = ref.read(pWalletCoin(walletId));
 
-    final paymentData = AddressUtils.parsePaymentUri(
-      qrResult.rawContent!,
-      logging: Logging.instance,
-    );
+    final paymentData = AddressUtils.paymentRequestFor(coin, text);
 
-    if (paymentData != null && paymentData.coin?.uriScheme == coin.uriScheme) {
+    if (paymentData != null) {
       // auto fill address
       _address = paymentData.address.trim();
       _addressController.text = _address!;
 
       _setValidAddressProviders(_address);
-
-      // now check for non standard encoded basic address
-    } else {
-      _address = qrResult.rawContent!.split("\n").first.trim();
-      _addressController.text = _address ?? "";
-
-      _setValidAddressProviders(_address);
     }
+    return paymentData != null;
   }
 
   @override
@@ -355,16 +356,12 @@ class _TransferOptionWidgetState extends ConsumerState<TransferOptionWidget> {
                                         .getData(Clipboard.kTextPlain);
                                     if (data?.text != null &&
                                         data!.text!.isNotEmpty) {
-                                      String content = data.text!.trim();
-                                      if (content.contains("\n")) {
-                                        content = content.substring(
-                                          0,
-                                          content.indexOf("\n"),
-                                        );
-                                      }
+                                      final content = AddressUtils.firstLine(
+                                        data.text!,
+                                      );
 
-                                      _addressController.text = content.trim();
-                                      _address = content.trim();
+                                      _addressController.text = content;
+                                      _address = content;
 
                                       _setValidAddressProviders(_address);
                                     }

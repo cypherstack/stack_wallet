@@ -20,6 +20,7 @@ import 'package:stackwallet/utilities/util.dart';
 import '../../../sample_data/theme_json.dart';
 import '../../../utilities/fake_scanner.dart';
 import '../support/fake_wallets.dart' show TestMonero;
+import '../support/send_view_harness.dart' show logs;
 
 class _TestLocaleService extends LocaleService {
   String _locale = "en_US";
@@ -141,6 +142,25 @@ void main() {
       find.byKey(const Key("amountInputFieldCryptoTextFieldKey"));
   String text(WidgetTester tester, Finder finder) =>
       tester.widget<TextField>(finder).controller!.text;
+
+  Future<void> enter(WidgetTester tester, String value) async {
+    await tester.enterText(addressField(), value);
+    await tester.pump();
+  }
+
+  Future<void> scan(WidgetTester tester, String content) async {
+    scanner.rawContent = content;
+    await tester.tap(find.byKey(const Key("sendViewScanQrButtonKey")));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> paste(WidgetTester tester, String value) async {
+    await clipboard.setData(ClipboardData(text: value));
+    await tester.tap(
+      find.byKey(const Key("sendViewPasteAddressFieldButtonKey")),
+    );
+    await tester.pumpAndSettle();
+  }
 
   testWidgets("shows the request's name until the address is changed", (
     tester,
@@ -378,6 +398,20 @@ void main() {
     expect(recipient()!.address, "ab");
   });
 
+  testWidgets("stores a typed address without the spaces after it", (
+    tester,
+  ) async {
+    await pumpRecipient(
+      tester,
+      initial: (address: "address5", amount: xmr("1"), label: null),
+    );
+    await enter(tester, "address5 ");
+    await enter(tester, "address5  ");
+
+    expect(recipient()!.address, "address5");
+    expect(text(tester, addressField()), "address5  ");
+  });
+
   const multiRecipientUri =
       "monero:address1;address2?tx_amount=1;2&recipient_name=A;B";
 
@@ -426,6 +460,91 @@ void main() {
     expect(text(tester, addressField()), "");
     expect(find.text("Recipient 1"), findsOneWidget);
     expect(recipient(), (address: "", amount: xmr("1"), label: null));
+  });
+
+  const brokenMessage = "monero:address5?tx_description=Rent\nMay&tx_amount=2";
+
+  for (final (how, entry) in [
+    ("scanned", scan),
+    ("pasted", paste),
+    ("pasted from the keyboard", enter),
+  ]) {
+    testWidgets("keeps the amount after a line break of a request $how", (
+      tester,
+    ) async {
+      await pumpRecipient(tester);
+      await entry(tester, brokenMessage);
+
+      expect(text(tester, addressField()), "address5");
+      expect(recipient()!.amount, xmr("2"));
+    });
+  }
+
+  testWidgets("takes a scanned address from the first line of the code", (
+    tester,
+  ) async {
+    await pumpRecipient(tester);
+    await scan(tester, "address7\nnote");
+
+    expect(recipient()!.address, "address7");
+  });
+
+  testWidgets("takes a pasted address from the first line of the text", (
+    tester,
+  ) async {
+    await pumpRecipient(tester);
+    await paste(tester, "address7\nnote");
+
+    expect(recipient()!.address, "address7");
+  });
+
+  testWidgets("joins an address pasted from the keyboard over two lines", (
+    tester,
+  ) async {
+    await pumpRecipient(tester);
+    await enter(tester, "addr\ness7");
+
+    expect(text(tester, addressField()), "address7");
+    expect(recipient()!.address, "address7");
+  });
+
+  for (final (how, entry) in [("scanned", scan), ("pasted", paste)]) {
+    testWidgets("logs no invalid payment request for a $how address", (
+      tester,
+    ) async {
+      await pumpRecipient(tester);
+
+      final logged = await logs(() => entry(tester, "address7"));
+
+      expect(logged, isNot(contains(contains("Invalid payment URI"))));
+    });
+  }
+
+  testWidgets("logs nothing while a request for another coin is typed", (
+    tester,
+  ) async {
+    await pumpRecipient(tester);
+    await enter(tester, "bitcoin:address5?amount");
+
+    final logged = await logs(() async {
+      await enter(tester, "bitcoin:address5?amount=");
+      await enter(tester, "bitcoin:address5?amount=2");
+    });
+
+    expect(logged, isNot(contains(contains("Invalid payment URI"))));
+    expect(logged, isNot(contains(contains("left unapplied"))));
+  });
+
+  testWidgets("logs an invalid request pasted from the keyboard", (
+    tester,
+  ) async {
+    await pumpRecipient(tester);
+
+    final logged = await logs(
+      () => enter(tester, "monero:address5?tx_amount=abc"),
+    );
+
+    expect(logged, contains(contains("Invalid payment URI")));
   });
 
   for (final desktop in [false, true]) {

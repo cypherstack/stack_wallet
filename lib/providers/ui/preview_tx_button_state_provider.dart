@@ -12,18 +12,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../utilities/amount/amount.dart';
 import '../../utilities/enums/slatepack_method.dart';
-import '../../wallets/crypto_currency/crypto_currency.dart';
-import '../../wallets/isar/providers/wallet_info_provider.dart';
-import '../../wallets/wallet/wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../global/wallets_provider.dart';
-import '../wallet/public_private_balance_state_provider.dart';
 
 final pSendAmount = StateProvider.autoDispose<Amount?>((_) => null);
-final pValidSendToAddress = StateProvider.autoDispose<bool>((_) => false);
-final pValidSparkSendToAddress = StateProvider.autoDispose<bool>((_) => false);
-
-final pIsExchangeAddress = StateProvider<bool>((_) => false);
 
 final pOpReturnData = StateProvider.autoDispose<String?>((_) => null);
 
@@ -45,45 +37,6 @@ final pSelectedSlatepackMethod = StateProvider.family<SlatepackMethod?, String>(
 final pIsSlatepack = Provider.family<bool, String>((ref, walletId) {
   return ref.watch(pSelectedSlatepackMethod(walletId)) ==
       SlatepackMethod.slatepack;
-});
-
-final pPreviewTxButtonEnabled = Provider.autoDispose.family<bool, String>((
-  ref,
-  walletId,
-) {
-  final coin = ref.watch(pWalletCoin(walletId));
-  final amount = ref.watch(pSendAmount) ?? Amount.zero;
-  final opReturnData = ref.watch(pOpReturnData);
-
-  if (coin is! Firo && opReturnData != null) {
-    return false;
-  }
-
-  // Slatepack transactions have no address to validate.
-  Wallet? wallet;
-  try {
-    wallet = ref.watch(pWallets.select((w) => w.getWallet(walletId)));
-  } catch (_) {}
-  if (wallet is SlatepackInterface && ref.watch(pIsSlatepack(walletId))) {
-    return amount > Amount.zero;
-  }
-
-  if (coin is Firo) {
-    final firoType = ref.watch(publicPrivateBalanceStateProvider);
-    switch (firoType) {
-      case BalanceType.private:
-        return (ref.watch(pValidSendToAddress) ||
-                ref.watch(pValidSparkSendToAddress)) &&
-            !ref.watch(pIsExchangeAddress) &&
-            opReturnData == null &&
-            amount > Amount.zero;
-
-      case BalanceType.public:
-        return ref.watch(pValidSendToAddress) && amount > Amount.zero;
-    }
-  } else {
-    return ref.watch(pValidSendToAddress) && amount > Amount.zero;
-  }
 });
 
 final previewTokenTxButtonStateProvider = StateProvider.autoDispose<bool>((_) {

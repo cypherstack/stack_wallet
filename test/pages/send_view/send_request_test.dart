@@ -1,0 +1,399 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:stackwallet/providers/wallet/public_private_balance_state_provider.dart';
+import 'package:stackwallet/utilities/amount/amount.dart';
+import 'package:stackwallet/utilities/amount/amount_formatter.dart';
+import 'package:stackwallet/utilities/amount/amount_unit.dart';
+import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
+
+import 'support/fake_wallets.dart';
+import 'support/send_view_cases.dart';
+import 'support/send_view_harness.dart';
+
+/// Fails where a payment request fills in its amount.
+class _FailingAmountFormatter extends AmountFormatter {
+  _FailingAmountFormatter(CryptoCurrency coin)
+    : super(
+        unit: AmountUnit.normal,
+        locale: "en_US",
+        coin: coin,
+        maxDecimals: coin.fractionDigits,
+      );
+
+  @override
+  String formatEditable(Amount amount) => throw StateError("no format");
+}
+
+/// The ways a text reaches the address field besides its paste button.
+final _entries = <(String, Future<void> Function(SendForm, String))>[
+  ("scanned", (form, text) => form.scan(text)),
+  ("pasted from the keyboard", (form, text) => form.type(text)),
+];
+
+const _opReturn = "amount=0.1&op_return=68656c6c6f";
+final _invalidRequest = contains(contains("Invalid payment URI"));
+const _litecoin = "litecoin:ltc1qg42tkwuuxefutzxezdkdel39gfstuap288mfea";
+
+/// A refused payment request fills no amount and stays in the address field.
+void _expectUnapplied(SendForm form) {
+  expect(form.amount, "");
+  expect(find.text("Invalid address"), findsOneWidget);
+}
+
+void main() {
+  late final String sparkAddress;
+  final splRequest =
+      "solana:$solAddress?amount=2&spl-token=${testSolContract.address}";
+
+  setUpAll(() async {
+    await setUpSendViews();
+    sparkAddress = await registerTestSparkName();
+  });
+
+  group("payment requests", () {
+    allCases.test("a scanned payment request fills the address and the "
+        "amount", (f) async {
+      await f.scan("${f.request}?amount=2");
+      expect(f.address, f.view.address);
+      expect(f.amount, "2");
+    });
+
+    [mobileEthToken].test("a scanned payment request may follow a line "
+        "break", (f) async {
+      await f.scan("\nethereum:$ethAddress?amount=2");
+      expect(f.address, ethAddress);
+      expect(f.amount, "2");
+    });
+
+    allCases.test("a scanned payment request is the first line of the "
+        "code", (f) async {
+      await f.scan("${f.request}\r\nPay me");
+      expect(f.address, f.view.address);
+    });
+
+    solTokenCases.test("a scanned payment request for the token is the "
+        "first line of the code", (f) async {
+      await f.scan("$splRequest\nnote");
+      expect(f.address, solAddress);
+      expect(f.amount, "2");
+    });
+
+    for (final (how, enter) in _entries) {
+      coinCases.test("a payment request $how keeps the parameters after a "
+          "line break of its message", (f) async {
+        await enter(f, "bitcoin:$btcAddress?message=Rent\nMay&amount=2");
+        expect(f.address, btcAddress);
+        expect(f.amount, "2");
+      });
+    }
+
+    allCases.test("a scanned payment request for another coin is not "
+        "applied", (f) async {
+      await f.scan("$_litecoin?amount=2");
+      _expectUnapplied(f);
+    });
+
+    coinCases.test("a payment request for another coin pasted from the "
+        "keyboard keeps the amount", (f) async {
+      await f.typeAmount("0.5");
+      await f.type("$_litecoin?amount=2");
+      expect(f.amount, "0.5");
+    });
+
+    group("the log", () {
+      [mobileCoin].test("holds a scanned payment request with an invalid "
+          "amount", (f) async {
+        final logged = await logs(
+          () => f.scan("bitcoin:$btcAddress?amount=abc"),
+        );
+        expect(logged, _invalidRequest);
+      });
+
+      coinCases.test("holds a payment request with an invalid amount "
+          "pasted from the keyboard", (f) async {
+        final logged = await logs(
+          () => f.type("bitcoin:$btcAddress?amount=abc"),
+        );
+        expect(logged, _invalidRequest);
+      });
+
+      for (final (view, message) in [
+        (mobileCoin, "Failed to apply uri in SendView"),
+        (desktopCoin, "Error applying URI"),
+      ]) {
+        SendViews(
+          [view],
+          overrides: [
+            pAmountFormatter.overrideWithProvider(
+              (coin) => Provider((_) => _FailingAmountFormatter(coin)),
+            ),
+          ],
+        ).test("holds a payment request that fails to apply", (f) async {
+          final logged = await logs(
+            () => f.type("bitcoin:$btcAddress?amount=1"),
+          );
+          expect(logged, contains(contains(message)));
+        });
+      }
+
+      [mobileSolToken].test("holds a scanned payment request for another "
+          "coin", (f) async {
+        final logged = await logs(() => f.scan("$_litecoin?amount=2"));
+        expect(logged, contains(contains("scheme: litecoin")));
+      });
+
+      addressViews.test("holds no invalid payment request for a scanned "
+          "address", (f) async {
+        final logged = await logs(() => f.scan(f.view.address));
+        expect(logged, isNot(_invalidRequest));
+      });
+
+      coinCases.test("holds no invalid payment request for a pasted "
+          "address", (f) async {
+        final logged = await logs(() => f.paste(f.view.address));
+        expect(logged, isNot(_invalidRequest));
+      });
+
+      for (final (where, text) in [
+        ("below it", "$btcAddress\nmemo: rent"),
+        ("on its line", "$btcAddress memo: rent"),
+      ]) {
+        [mobileCoin].test("holds no invalid payment request for a scanned "
+            "address with a note $where", (f) async {
+          final logged = await logs(() => f.scan(text));
+          expect(logged, isNot(_invalidRequest));
+        });
+      }
+
+      onEpicCash.test("holds no invalid payment request for an address "
+          "with a port", (f) async {
+        await f.type("address1@box:44");
+        final logged = await logs(() => f.type("address1@box:443"));
+        expect(logged, isNot(_invalidRequest));
+      });
+
+      [mobileCoin].test("holds no payment request for another coin while "
+          "it is typed", (f) async {
+        await f.type("$_litecoin?amount");
+        final logged = await logs(() async {
+          await f.type("$_litecoin?amount=");
+          await f.type("$_litecoin?amount=2");
+        });
+        expect(logged, isNot(_invalidRequest));
+        expect(logged, isNot(contains(contains("left unapplied"))));
+      });
+    });
+
+    ethTokenCases.test("a scanned transfer request of the ERC-20 token "
+        "fills its payee", (f) async {
+      await f.scan(
+        "ethereum:${testEthContract.address.toLowerCase()}@1/transfer"
+        "?address=$ethAddress&uint256=1000000",
+      );
+      expect(f.address, ethAddress);
+    });
+
+    [desktopCoin].test("the fee follows a pasted payment request at "
+        "once", (f) async {
+      await f.tester.pumpAndSettle();
+      await f.copy("bitcoin:$btcAddress?amount=0.5");
+
+      await f.tester.tap(find.byKey(f.view.pasteAddressButton));
+      await pumpBriefly(f.tester);
+
+      expect(
+        f.fake.feeEstimateAmounts.map((a) => a.decimal.toString()),
+        contains("0.5"),
+      );
+      await f.tester.pumpAndSettle();
+    });
+
+    onFiro.test("an exchange address in a payment request warns "
+        "once", (f) async {
+      await f.type("firo:$firoExchangeAddress?amount=0.1");
+      expect(find.text("Firo exchange address detected"), findsOneWidget);
+    });
+
+    SendViews(
+      coinCases,
+      wallet: FakeEpiccashWallet.new,
+      balance: testBalance("10", 8),
+    ).test(
+      "the address of a pasted payment request is sent without its scheme",
+      (f) async {
+        await f.paste("epic:https://address1@box.example//?amount=1");
+        await f.preview();
+        expect(
+          f.fake.prepared?.recipients?.single.address,
+          "address1@box.example",
+        );
+      },
+    );
+
+    group("OP_RETURN data in a payment request", () {
+      onFiro.test("blocks the preview from the Private balance "
+          "alone", (f) async {
+        await f.type("firo:$firoAddress?$_opReturn");
+        expect(f.previewEnabled, isFalse);
+
+        await sendFrom(f.tester, "Public balance");
+        expect(f.previewEnabled, isTrue);
+      });
+
+      SendViews([mobileCoin], wallet: FakeFiroWallet.new).test(
+        "shows as metadata from the Public "
+        "balance",
+        (f) async {
+          await sendFrom(f.tester, "Public balance");
+          await f.type("firo:$firoAddress?$_opReturn");
+          expect(
+            find.textContaining("Transaction includes metadata"),
+            findsOneWidget,
+          );
+        },
+      );
+
+      coinCases.test("keeps the preview disabled outside Firo", (f) async {
+        await f.type("bitcoin:$btcAddress?$_opReturn");
+        expect(f.previewEnabled, isFalse);
+      });
+
+      coinCases.test("tells why the preview is disabled outside "
+          "Firo", (f) async {
+        await f.type("bitcoin:$btcAddress?$_opReturn");
+        expect(
+          find.textContaining("cannot be sent from this wallet"),
+          findsOneWidget,
+        );
+        expect(find.textContaining("Spark"), findsNothing);
+      });
+
+      SendViews(
+        coinCases,
+        overrides: [
+          publicPrivateBalanceStateProvider.overrideWithProvider(
+            StateProvider((_) => BalanceType.public),
+          ),
+        ],
+      ).test("shows as unsent outside Firo once the Public balance was "
+          "picked", (f) async {
+        await f.type("bitcoin:$btcAddress?$_opReturn");
+        expect(
+          find.textContaining("cannot be sent from this wallet"),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining("Transaction includes metadata"),
+          findsNothing,
+        );
+      });
+
+      coinCases.test("is dropped by another address typed after "
+          "it", (f) async {
+        await f.type("bitcoin:$btcAddress?$_opReturn");
+        await f.type(otherBtcAddress);
+        expect(f.previewEnabled, isTrue);
+      });
+
+      coinCases.test("is dropped by a payment request without "
+          "any", (f) async {
+        await f.type("bitcoin:$btcAddress?$_opReturn");
+        await f.type("bitcoin:$otherBtcAddress?amount=0.1");
+        expect(f.previewEnabled, isTrue);
+      });
+
+      onFiro.test("is dropped by the clear "
+          "button", (f) async {
+        await f.type("firo:$firoAddress?$_opReturn");
+        expect(find.textContaining("Bridge data detected"), findsOneWidget);
+
+        await f.clearAddress();
+        expect(find.textContaining("Bridge data detected"), findsNothing);
+      });
+
+      coinCases.test("stays for a space typed after its "
+          "address", (f) async {
+        await f.type("bitcoin:$btcAddress?$_opReturn");
+        await f.type("$btcAddress ");
+        expect(f.previewEnabled, isFalse);
+        expect(find.text("Invalid address"), findsNothing);
+      });
+    });
+
+    group("the memo of a payment request", () {
+      onFiro.test("to a Spark address is its "
+          "message", (f) async {
+        await f.type("firo:$sparkAddress?message=Rent");
+        expect(f.memo, "Rent");
+      });
+
+      onSolana.test("stays as typed before a request without "
+          "one", (f) async {
+        await f.typeMemo("Gift");
+        await f.type("solana:$solAddress?amount=1");
+        expect(f.memo, "Gift");
+      });
+
+      onFiro.test("is dropped by a request to a Spark address without "
+          "a message", (f) async {
+        await f.type("firo:$sparkAddress?message=Rent");
+        await f.type("firo:$sparkAddress?amount=0.1");
+        expect(f.memo, "");
+      });
+
+      onFiro.test("is dropped by a Spark name typed after "
+          "it", (f) async {
+        await f.type("firo:$sparkAddress?message=Rent");
+        await f.type("alice");
+        expect(f.memo, "");
+      });
+    });
+
+    group("the note sent for a payment request", () {
+      final funded = SendViews(coinCases, balance: testBalance("1", 8));
+
+      funded.test("is its label when it has no "
+          "message", (f) async {
+        await f.type("bitcoin:$btcAddress?amount=0.001&label=Bob");
+        await f.preview();
+        expect(noteSent(f.tester), "Bob");
+      });
+
+      funded.test("is its message before its "
+          "label", (f) async {
+        await f.type("bitcoin:$btcAddress?amount=0.001&label=Bob&message=Rent");
+        await f.preview();
+        expect(noteSent(f.tester), "Rent");
+      });
+
+      group("in the desktop view", () {
+        const request = "bitcoin:$btcAddress?amount=0.001&message=Rent";
+        final desktop = SendViews([desktopCoin], balance: testBalance("1", 8));
+
+        desktop.test("is dropped by another address typed after "
+            "it", (f) async {
+          await f.type(request);
+          await f.type(otherBtcAddress);
+          await f.preview();
+          expect(noteSent(f.tester), "");
+        });
+
+        desktop.test("stays for a space typed after its "
+            "address", (f) async {
+          await f.type(request);
+          await f.type("$btcAddress ");
+          await f.preview();
+          expect(noteSent(f.tester), "Rent");
+        });
+
+        desktop.test("is dropped by a request without a "
+            "message", (f) async {
+          await f.type(request);
+          await f.type("bitcoin:$otherBtcAddress?amount=0.001");
+          await f.preview();
+          expect(noteSent(f.tester), "");
+        });
+      });
+    });
+  });
+}

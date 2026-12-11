@@ -23,7 +23,6 @@ import '../../models/input.dart';
 import '../../models/isar/models/isar_models.dart';
 import '../../models/paynym/paynym_account_lite.dart';
 import '../../models/send_view_auto_fill_data.dart';
-import '../../notifications/show_flush_bar.dart';
 import '../../providers/providers.dart';
 import '../../providers/ui/fee_rate_type_state_provider.dart';
 import '../../providers/ui/preview_tx_button_state_provider.dart';
@@ -31,7 +30,6 @@ import '../../providers/wallet/public_private_balance_state_provider.dart';
 import '../../providers/wallet/send_fee_providers.dart';
 import '../../route_generator.dart';
 import '../../services/openalias/open_alias_service.dart';
-import '../../services/spark_names_service.dart';
 import '../../themes/coin_icon_provider.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/address_utils.dart';
@@ -61,18 +59,17 @@ import '../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart
 import '../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
-import '../../wallets/wallet/wallet_mixin_interfaces/spark_interface.dart';
 import '../../widgets/background.dart';
 import '../../widgets/calculating_future_builder.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../widgets/custom_buttons/blue_text_button.dart';
-import '../../widgets/dialogs/firo_exchange_address_dialog.dart';
 import '../../widgets/eth_fee_form.dart';
 import '../../widgets/fee_slider.dart';
 import '../../widgets/icon_widgets/addressbook_icon.dart';
 import '../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../widgets/icon_widgets/x_icon.dart';
+import '../../widgets/invalid_address_text.dart';
 import '../../widgets/rounded_white_container.dart';
 import '../../widgets/slatepack_method_toggle.dart';
 import '../../widgets/stack_dialog.dart';
@@ -82,7 +79,7 @@ import '../address_book_views/address_book_view.dart';
 import '../coin_control/coin_control_view.dart';
 import '../slatepack/slatepack_send_flow.dart';
 import 'confirm_transaction_view.dart';
-import 'frost_ms/recipient.dart';
+import 'send_form/address.dart';
 import 'sub_widgets/building_transaction_dialog.dart';
 import 'sub_widgets/dual_balance_selection_sheet.dart';
 import 'sub_widgets/multi_recipient.dart';
@@ -110,17 +107,24 @@ class SendView extends ConsumerStatefulWidget {
   ConsumerState<SendView> createState() => _SendViewState();
 }
 
-class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
+class _SendViewState extends ConsumerState<SendView>
+    with SendFeeForm, CoinSendAddress {
+  @override
   late final String walletId;
+  @override
   late final CryptoCurrency coin;
+  @override
   late final ClipboardInterface clipboard;
 
+  @override
   late TextEditingController sendToController;
+  @override
   late TextEditingController cryptoAmountController;
   late TextEditingController baseAmountController;
   late TextEditingController noteController;
   late TextEditingController onChainNoteController;
   late TextEditingController feeController;
+  @override
   late TextEditingController memoController;
 
   late final SendViewAutoFillData? _data;
@@ -132,351 +136,26 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
   final _baseFocus = FocusNode();
   final _memoFocus = FocusNode();
 
-  late final bool hasOptionalMemo;
   late final bool isFiro;
   late final bool isEth;
   SlatepackInterface? _slatepackWallet;
   bool _creatingSlatepack = false;
 
   Amount? _cachedAmountToSend;
-  String? _addressValue;
-  OpenAliasResolved? _openAlias;
-
-  String? get _address => _addressValue;
-
-  // Clearing and retyping an alias passes through other text, so the lookup
-  // is dropped then rather than kept for the same alias typed again.
-  set _address(String? value) {
-    _addressValue = value;
-    if (openAliasKey(value ?? "") != _openAlias?.alias) _openAlias = null;
+  @override
+  void applyRequestNote(String? note) {
+    if (note != null) {
+      noteController.text = note;
+    }
   }
 
-  /// The [pRecipient] index of each recipient's form while sending to more
-  /// than one recipient, otherwise null.
-  List<int>? _recipientIndexes;
-  int _greatestRecipientIndex = 0;
-
-  bool _addressToggleFlag = false;
-
-  bool _isFiroExWarningDisplayed = false;
+  @override
+  String get applyRequestErrorLog => "Failed to apply uri in SendView: ";
 
   bool _cryptoAmountChangeLock = false;
   late VoidCallback onCryptoAmountChanged;
 
   Set<StandardInput> selectedUTXOs = {};
-
-  bool get _supportsMultiRecipient =>
-      ref.read(pWallets).getWallet(walletId).supportsMultiRecipient;
-
-  RecipientId _recipientId(int index) => (walletId: walletId, index: index);
-
-  /// The recipients while sending to more than one, otherwise null.
-  List<RecipientData>? get _multiRecipients => _recipientIndexes
-      ?.map(
-        (index) =>
-            ref.read(pRecipient(_recipientId(index))) ??
-            (address: "", amount: null, label: null),
-      )
-      .toList();
-
-  /// Applies a payment request for several recipients scanned, pasted, or
-  /// typed into the address field.
-  void _applyMultiRecipientUri(PaymentUriData paymentData) {
-    final recipients = parseUriRecipients(paymentData, coin);
-    if (recipients == null) {
-      // Clear the previous payment, so Preview can't send it in place of the
-      // rejected request.
-      _address = "";
-      sendToController.text = "";
-      cryptoAmountController.text = "";
-      ref.read(pSendAmount.notifier).state = null;
-      _setValidAddressProviders(_address);
-      setState(() {
-        _addressToggleFlag = false;
-      });
-      showFloatingFlushBar(
-        type: FlushBarType.warning,
-        message: "Invalid payment request amounts",
-        context: context,
-      );
-      return;
-    }
-
-    if (paymentData.message != null) {
-      noteController.text = paymentData.message!;
-    }
-    _setOpReturnData(null);
-    _setMultiRecipients(recipients);
-  }
-
-  /// Offers to replace the recipients with those of a payment request for
-  /// several recipients scanned or pasted into one recipient's form.
-  Future<void> _replaceMultiRecipients(PaymentUriData paymentData) async {
-    final recipients = parseUriRecipients(paymentData, coin);
-    if (recipients == null) {
-      showFloatingFlushBar(
-        type: FlushBarType.warning,
-        message: "Invalid payment request amounts",
-        context: context,
-      );
-      return;
-    }
-
-    final replace = await confirmReplaceRecipients(
-      context,
-      count: recipients.length,
-    );
-    if (!replace || !mounted) {
-      return;
-    }
-
-    if (paymentData.message != null) {
-      noteController.text = paymentData.message!;
-    }
-    _setMultiRecipients(recipients);
-  }
-
-  void _addRecipientTapped() {
-    final resolved = _openAlias;
-    final address =
-        resolved != null &&
-            resolved.alias == openAliasKey(_address ?? "") &&
-            ref.read(pOpenAliasService).isCurrent(resolved)
-        ? resolved.address
-        : _address ?? "";
-    _setMultiRecipients([
-      (address: address, amount: ref.read(pSendAmount), label: null),
-      (address: "", amount: null, label: null),
-    ]);
-  }
-
-  /// Replaces the address field, or any recipient forms, with a form for each
-  /// of [recipients].
-  void _setMultiRecipients(List<RecipientData> recipients) {
-    _clearRecipientForms();
-    _recipientIndexes = [
-      for (final recipient in recipients) _newRecipientForm(recipient),
-    ];
-    _address = null;
-    sendToController.text = "";
-    setState(() {
-      _addressToggleFlag = false;
-    });
-    _multiRecipientsChanged();
-  }
-
-  int _newRecipientForm(RecipientData? recipient) {
-    final index = ++_greatestRecipientIndex;
-    ref.read(pRecipient(_recipientId(index)).notifier).state = recipient;
-    return index;
-  }
-
-  void _clearRecipientForms() {
-    for (final index in _recipientIndexes ?? const <int>[]) {
-      ref.read(pRecipient(_recipientId(index)).notifier).state = null;
-    }
-    _recipientIndexes = null;
-  }
-
-  void _addRecipientForm() {
-    setState(() {
-      _recipientIndexes!.add(_newRecipientForm(null));
-    });
-    _multiRecipientsChanged();
-  }
-
-  void _removeRecipientForm(int index) {
-    ref.read(pRecipient(_recipientId(index)).notifier).state = null;
-    _recipientIndexes!.remove(index);
-
-    if (_recipientIndexes!.length == 1) {
-      // Back to the form for a single recipient.
-      final recipient = _multiRecipients!.single;
-      _clearRecipientForms();
-      _address = recipient.address;
-      sendToController.text = recipient.address;
-      cryptoAmountController.text = recipient.amount == null
-          ? ""
-          : ref.read(pAmountFormatter(coin)).formatEditable(recipient.amount!);
-      ref.read(pSendAmount.notifier).state = recipient.amount;
-      setState(() {
-        _addressToggleFlag = recipient.address.isNotEmpty;
-      });
-      _setValidAddressProviders(_address);
-    } else {
-      setState(() {});
-      _multiRecipientsChanged();
-    }
-  }
-
-  /// Shows the total of the recipients' amounts as the amount to send.
-  void _multiRecipientsChanged() {
-    final total = _multiRecipients!.total;
-    cryptoAmountController.text = total == null
-        ? ""
-        : ref.read(pAmountFormatter(coin)).formatEditable(total);
-    ref.read(pSendAmount.notifier).state = total;
-    _setValidAddressProviders(_address);
-  }
-
-  void _applyUri(PaymentUriData paymentData) {
-    try {
-      if (paymentData.isMultiRecipient) {
-        _applyMultiRecipientUri(paymentData);
-        return;
-      }
-      _clearRecipientForms();
-
-      // auto fill address
-      _address = paymentData.address.trim();
-
-      // autofill notes field
-      if (paymentData.message != null) {
-        noteController.text = paymentData.message!;
-      } else if (paymentData.label != null) {
-        noteController.text = paymentData.label!;
-      }
-
-      // firo-qt treats message as the spark memo when paying a spark address
-      if (coin is Firo &&
-          paymentData.message != null &&
-          SparkInterface.validateSparkAddress(
-            address: _address!,
-            isTestNet: coin.network.isTestNet,
-          )) {
-        memoController.text = paymentData.message!;
-      }
-
-      // autofill amount field
-      if (paymentData.amount != null) {
-        final amount = Amount.tryParseCanonicalAmount(
-          paymentData.amount!,
-          fractionDigits: coin.fractionDigits,
-          truncateOverprecision: true,
-        );
-        if (amount != null) {
-          cryptoAmountController.text = ref
-              .read(pAmountFormatter(coin))
-              .formatEditable(amount);
-          ref.read(pSendAmount.notifier).state = amount;
-        } else {
-          cryptoAmountController.clear();
-          _cachedAmountToSend = null;
-          ref.read(pSendAmount.notifier).state = null;
-        }
-      }
-
-      // Extract OP_RETURN data if present (for Rosen Bridge and other protocols)
-      // Must be set BEFORE sendToController.text to avoid re-entrant
-      // onChanged handler reading stale null value.
-      if (paymentData.additionalParams.containsKey('op_return')) {
-        final data = paymentData.additionalParams['op_return'];
-        _setOpReturnData(data);
-        Logging.instance.i(
-          "Extracted OP_RETURN data from URI, length: ${data!.length ~/ 2} bytes",
-        );
-      } else {
-        _setOpReturnData(null);
-      }
-
-      _setValidAddressProviders(_address);
-
-      // Assign controller.text last — it triggers onChanged which depends
-      // on pOpReturnData already being set above.
-      sendToController.text = _address!;
-
-      setState(() {
-        _addressToggleFlag = sendToController.text.isNotEmpty;
-      });
-    } catch (e, s) {
-      Logging.instance.e(
-        "Failed to apply uri in SendView: ",
-        error: e,
-        stackTrace: s,
-      );
-    }
-  }
-
-  Future<void> _checkSparkNameAndOrSetAddress(
-    String content, {
-    bool setController = true,
-  }) async {
-    void setContent() {
-      if (setController) {
-        sendToController.text = content;
-      }
-      _address = content;
-    }
-
-    // check for spark name
-    if (coin is Firo) {
-      final address = await SparkNamesService.getAddressFor(
-        content,
-        network: coin.network,
-      );
-      if (address != null) {
-        // found a spark name
-        sendToController.text = content;
-        _address = address;
-      } else {
-        setContent();
-      }
-    } else {
-      setContent();
-    }
-  }
-
-  Future<void> _pasteAddress() async {
-    final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
-    if (data?.text != null && data!.text!.isNotEmpty) {
-      String content = data.text!.trim();
-      if (content.contains("\n")) {
-        content = content.substring(0, content.indexOf("\n")).trim();
-      }
-
-      try {
-        final paymentData = AddressUtils.parsePaymentUri(
-          content,
-          logging: Logging.instance,
-          allowMultipleRecipients: _supportsMultiRecipient,
-        );
-
-        if (paymentData != null &&
-            paymentData.coin?.uriScheme == coin.uriScheme) {
-          _applyUri(paymentData);
-        } else {
-          _setOpReturnData(null);
-          if (coin is Epiccash) {
-            content = AddressUtils().formatEpicCashAddress(content);
-          }
-
-          sendToController.text = content;
-          _address = content;
-
-          _setValidAddressProviders(_address);
-          setState(() {
-            _addressToggleFlag = sendToController.text.isNotEmpty;
-          });
-        }
-      } catch (e) {
-        _setOpReturnData(null);
-        // strip http:// and https:// if content contains @
-        if (coin is Epiccash) {
-          content = AddressUtils().formatEpicCashAddress(content);
-        } else if (coin is Mimblewimblecoin) {
-          content = AddressUtils().formatAddressMwc(content);
-        }
-
-        await _checkSparkNameAndOrSetAddress(content);
-
-        // Trigger validation after pasting.
-        _setValidAddressProviders(_address);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
-      }
-    }
-  }
 
   Future<void> _scanQr() async {
     if (FocusScope.of(context).hasFocus) {
@@ -489,24 +168,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
 
     if (qrResult.rawContent == null || !mounted) return;
 
-    final paymentData = AddressUtils.parsePaymentUri(
-      qrResult.rawContent!,
-      logging: Logging.instance,
-      allowMultipleRecipients: _supportsMultiRecipient,
-    );
-
-    if (paymentData != null && paymentData.coin?.uriScheme == coin.uriScheme) {
-      _applyUri(paymentData);
-    } else {
-      _setOpReturnData(null);
-      _address = qrResult.rawContent!.split("\n").first.trim();
-      sendToController.text = _address ?? "";
-
-      _setValidAddressProviders(_address);
-      setState(() {
-        _addressToggleFlag = sendToController.text.isNotEmpty;
-      });
-    }
+    await applyAddressInput(qrResult.rawContent!);
   }
 
   void _fiatFieldChanged(String baseAmountString) {
@@ -609,50 +271,6 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
     }
   }
 
-  void _setValidAddressProviders(String? address) {
-    if (_recipientIndexes != null) {
-      ref.read(pValidSendToAddress.notifier).state = _multiRecipients!
-          .isValidFor(coin);
-    } else if (isPaynymSend) {
-      ref.read(pValidSendToAddress.notifier).state = true;
-    } else {
-      final wallet = ref.read(pWallets).getWallet(walletId);
-      if (wallet is SparkInterface) {
-        ref
-            .read(pValidSparkSendToAddress.notifier)
-            .state = SparkInterface.validateSparkAddress(
-          address: address ?? "",
-          isTestNet: wallet.cryptoCurrency.network.isTestNet,
-        );
-
-        ref.read(pIsExchangeAddress.state).state = (coin as Firo)
-            .isExchangeAddress(address ?? "");
-
-        if (ref.read(publicPrivateBalanceStateProvider) ==
-                BalanceType.private &&
-            ref.read(pIsExchangeAddress) &&
-            !_isFiroExWarningDisplayed) {
-          _isFiroExWarningDisplayed = true;
-          showFiroExchangeAddressWarning(
-            context,
-            () => _isFiroExWarningDisplayed = false,
-          );
-        }
-      }
-
-      ref.read(pValidSendToAddress.notifier).state =
-          wallet.cryptoCurrency.validateAddress(address ?? "") ||
-          (coin.openAliasApplication != null && isOpenAlias(address ?? ""));
-    }
-  }
-
-  void _setOpReturnData(String? data) {
-    if (!mounted) {
-      return;
-    }
-    ref.read(pOpReturnData.notifier).state = data;
-  }
-
   void _syncFeeAmount(Amount? amount) {
     // Xelis obtains the exact fee when preparing the reviewed transaction.
     if (hasFees && coin is! Xelis) followFeeAmount(amount);
@@ -664,7 +282,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
     final resolution = ref
         .read(pOpenAliasService)
         .resolve(
-          _address!,
+          sendToAddress!,
           isValidAddress: coin.validateAddress,
           application: application,
           coinName: coin.prettyName,
@@ -748,20 +366,16 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
     String? resolvedAddress;
     final application = coin.openAliasApplication;
     if (application != null &&
-        !coin.validateAddress(_address ?? "") &&
-        isOpenAlias(_address ?? "")) {
-      var resolved = _openAlias;
-      if (resolved == null ||
-          resolved.alias != openAliasKey(_address!) ||
-          !ref.read(pOpenAliasService).isCurrent(resolved)) {
-        resolved = _openAlias = await _resolveOpenAlias(application);
-      }
+        !coin.validateAddress(sendToAddress ?? "") &&
+        isOpenAlias(sendToAddress ?? "")) {
+      final resolved =
+          currentAlias ??
+          (resolvedAlias = await _resolveOpenAlias(application));
       if (resolved == null || !mounted) return;
       openAlias = resolved.alias;
       resolvedAddress = resolved.address;
-      _setValidAddressProviders(resolvedAddress);
     }
-    late final recipientAddress = resolvedAddress ?? _address!;
+    late final recipientAddress = resolvedAddress ?? sendToAddress!;
 
     final Amount amount = ref.read(pSendAmount)!;
     final Amount availableBalance;
@@ -792,7 +406,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
             coinControlEnabled &&
             selectedUTXOs.isEmpty)) {
       // confirm send all
-      if (_recipientIndexes == null && amount == availableBalance) {
+      if (recipientIndexes == null && amount == availableBalance) {
         bool? shouldSendAll;
         if (mounted) {
           shouldSendAll = await showDialog<bool>(
@@ -900,7 +514,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
       } else if (wallet is FiroWallet) {
         switch (ref.read(publicPrivateBalanceStateProvider.state).state) {
           case BalanceType.public:
-            if (ref.read(pValidSparkSendToAddress)) {
+            if (isValidSparkAddress) {
               txDataFuture = wallet.prepareSparkMintTransaction(
                 txData: TxData(
                   sparkRecipients: [
@@ -947,7 +561,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
           case BalanceType.private:
             txDataFuture = wallet.prepareSendSpark(
               txData: TxData(
-                recipients: ref.read(pValidSparkSendToAddress)
+                recipients: isValidSparkAddress
                     ? null
                     : [
                         TxRecipient(
@@ -959,7 +573,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                           )!,
                         ),
                       ],
-                sparkRecipients: ref.read(pValidSparkSendToAddress)
+                sparkRecipients: isValidSparkAddress
                     ? [
                         (
                           address: recipientAddress,
@@ -1003,12 +617,12 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
           ),
         );
       } else {
-        final memo = coin is Stellar ? memoController.text : null;
+        final memo = optionalMemo;
         txDataFuture = wallet.prepareSend(
           txData: TxData(
             xelisSendAll: coin is Xelis && _xelisSendAll,
             recipients:
-                _multiRecipients?.toTxRecipients(wallet.cryptoCurrency) ??
+                multiRecipients?.toTxRecipients(wallet.cryptoCurrency) ??
                 [
                   TxRecipient(
                     address: recipientAddress,
@@ -1068,7 +682,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                 txData: txData,
                 walletId: walletId,
                 isPaynymTransaction: isPaynymSend,
-                recipientLabels: _multiRecipients?.map((e) => e.label).toList(),
+                recipientLabels: multiRecipients?.map((e) => e.label).toList(),
                 onSuccess: () {
                   if (mounted) {
                     clearSendForm();
@@ -1125,20 +739,13 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
     if (!mounted) {
       return;
     }
-    _openAlias = null;
-    sendToController.text = "";
     cryptoAmountController.text = "";
     baseAmountController.text = "";
     noteController.text = "";
     onChainNoteController.text = "";
     feeController.text = "";
     memoController.text = "";
-    _address = "";
-    _addressToggleFlag = false;
-    _clearRecipientForms();
-    _setOpReturnData(null);
-    _setValidAddressProviders("");
-    setState(() {});
+    clearAddress();
   }
 
   String _getSendAllTitle(
@@ -1185,6 +792,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
     _xelisSendAll = coin is Xelis;
   }
 
+  @override
   bool get isPaynymSend => widget.accountLite != null;
 
   int customFeeRate = 1;
@@ -1194,25 +802,11 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
 
   void _onFeeSelectPressed() => showFeeSheet(this);
 
-  void _formatEpicCashAddress() {
-    var address = sendToController.text.trim();
-    if (address.isEmpty) return;
-    if (address.contains("\n")) {
-      address = address.substring(0, address.indexOf("\n"));
-    }
-    final formatted = AddressUtils().formatEpicCashAddress(address);
-    _address = formatted;
-    if (sendToController.text != formatted) {
-      sendToController.text = formatted;
-    }
-  }
-
   @override
   void initState() {
     coin = widget.coin;
     isFiro = coin is Firo;
     isEth = coin is Ethereum;
-    hasOptionalMemo = coin is Stellar || coin is Solana;
 
     _data = widget.autoFillData;
     walletId = widget.walletId;
@@ -1223,9 +817,6 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
       _slatepackWallet = wallet;
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.refresh(pIsExchangeAddress);
-    });
     hasFees = hasSendFee(coin);
     if (hasFees && coin is! Xelis) {
       retryFeeOnFocusLoss([_cryptoFocus, _baseFocus]);
@@ -1256,28 +847,21 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
             .formatEditable(amount);
         _cryptoAmountChangeLock = false;
       }
+      final address = _data.address.trim();
       sendToController.text = _data.contactLabel;
-      _address = _data.address.trim();
-      _addressToggleFlag = true;
+      sendToAddress = address;
+      setAddressValidity(address);
 
       WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
         if (hasAmount) {
           _cryptoAmountChanged();
         }
-        _setValidAddressProviders(_address);
       });
-    }
-
-    if (coin is Epiccash) {
-      sendToController.addListener(_formatEpicCashAddress);
     }
 
     if (isPaynymSend) {
       sendToController.text = widget.accountLite!.nymName;
       noteController.text = "PayNym send";
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _setValidAddressProviders(sendToController.text),
-      );
     }
 
     super.initState();
@@ -1288,9 +872,6 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
     _ethFee.dispose();
 
     cryptoAmountController.removeListener(onCryptoAmountChanged);
-    if (coin is Epiccash) {
-      sendToController.removeListener(_formatEpicCashAddress);
-    }
 
     sendToController.dispose();
     cryptoAmountController.dispose();
@@ -1344,9 +925,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
     final hasCustomFee = isCustomFee && canPick;
     // ethFee is checked in the ValueListenableBuilder around the preview
     // button so fee keystrokes don't rebuild this whole view.
-    final previewEnabled =
-        ref.watch(pPreviewTxButtonEnabled(walletId)) &&
-        (ref.watch(pOpReturnData) == null || balType != BalanceType.private);
+    final previewEnabled = watchIsPreviewEnabled();
     final needsEthFee = isEth && isCustomFee;
 
     final isMwebEnabled = ref.watch(
@@ -1364,24 +943,11 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
         ref.watch(pWallets).getWallet(walletId) is! SalviumWallet &&
         (showPrivateBalance ? balType == BalanceType.public : true);
 
-    final isExchangeAddress = ref.watch(pIsExchangeAddress);
-
-    ref.listen(publicPrivateBalanceStateProvider, (previous, next) {
+    ref.listen(publicPrivateBalanceStateProvider, (_, _) {
       selectedUTXOs = {};
       retryFee();
 
-      if (previous != next &&
-          next == BalanceType.private &&
-          isExchangeAddress &&
-          !_isFiroExWarningDisplayed) {
-        _isFiroExWarningDisplayed = true;
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) => showFiroExchangeAddressWarning(
-            context,
-            () => _isFiroExWarningDisplayed = false,
-          ),
-        );
-      }
+      warnOfExchangeAddress();
     });
 
     Decimal? price;
@@ -1395,12 +961,6 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
 
     final isSlatepackMode =
         _slatepackWallet != null && ref.watch(pIsSlatepack(widget.walletId));
-    if (isSlatepackMode) {
-      // Keep pValidSendToAddress watched directly in build() across
-      // Slatepack <-> Automatic toggles; it is autoDispose and skipped by
-      // pPreviewTxButtonEnabled in Slatepack mode.
-      ref.watch(pValidSendToAddress);
-    }
     final slateNoun = _slatepackWallet?.slatepackTerms.noun;
     // Preserve the existing mobile UI: Epic exposes its on-chain note field;
     // MWC only exposed that field on desktop before this refactor.
@@ -1585,11 +1145,11 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                     textAlign: TextAlign.left,
                                   ),
                                   if (!isPaynymSend &&
-                                      _recipientIndexes == null &&
-                                      _supportsMultiRecipient)
+                                      recipientIndexes == null &&
+                                      supportsMultiRecipient)
                                     CustomTextButton(
                                       text: "Add recipient",
-                                      onTap: _addRecipientTapped,
+                                      onTap: addRecipientTapped,
                                     ),
                                   // if (coin is Monero)
                                   //   CustomTextButton(
@@ -1617,22 +1177,21 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                 readOnly: true,
                                 style: STextStyles.fieldLabel(context),
                               ),
-                            if (_recipientIndexes != null)
+                            if (recipientIndexes != null)
                               RecipientForms(
                                 walletId: walletId,
                                 coin: coin,
-                                indexes: _recipientIndexes!,
-                                onChanged: _multiRecipientsChanged,
-                                onAdd: _addRecipientForm,
-                                onRemove: _removeRecipientForm,
-                                onMultiRecipientUri: _replaceMultiRecipients,
-                                onMessage: (message) => setState(() {
-                                  noteController.text = message;
-                                }),
+                                indexes: recipientIndexes!,
+                                onChanged: multiRecipientsChanged,
+                                onAdd: addRecipientForm,
+                                onRemove: removeRecipientForm,
+                                onMultiRecipientUri: replaceMultiRecipients,
+                                onMessage: (message) =>
+                                    setState(() => applyRequestNote(message)),
                               ),
                             if (!isPaynymSend &&
                                 !isSlatepackMode &&
-                                _recipientIndexes == null)
+                                recipientIndexes == null)
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(
                                   Constants.size.circularBorderRadius,
@@ -1653,43 +1212,8 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                     paste: true,
                                     selectAll: false,
                                   ),
-                                  onChanged: (newValue) async {
-                                    final trimmed = newValue.trim();
-
-                                    if (AddressUtils.mayBePaymentUri(
-                                      trimmed,
-                                      _address ?? "",
-                                    )) {
-                                      final parsed =
-                                          AddressUtils.parsePaymentUri(
-                                            trimmed,
-                                            logging: Logging.instance,
-                                            allowMultipleRecipients:
-                                                _supportsMultiRecipient,
-                                          );
-                                      if (parsed != null) {
-                                        _applyUri(parsed);
-                                      } else {
-                                        _setOpReturnData(null);
-                                        await _checkSparkNameAndOrSetAddress(
-                                          newValue,
-                                        );
-                                      }
-                                    } else {
-                                      _setOpReturnData(null);
-                                      await _checkSparkNameAndOrSetAddress(
-                                        newValue,
-                                        setController: false,
-                                      );
-                                    }
-
-                                    _setValidAddressProviders(_address);
-
-                                    setState(() {
-                                      _addressToggleFlag =
-                                          sendToController.text.isNotEmpty;
-                                    });
-                                  },
+                                  inputFormatters: addressFormatters,
+                                  onChanged: applyTypedAddress,
                                   focusNode: _addressFocusNode,
                                   style: STextStyles.field(context),
                                   decoration:
@@ -1713,28 +1237,13 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                               mainAxisAlignment:
                                                   MainAxisAlignment.spaceAround,
                                               children: [
-                                                _addressToggleFlag
+                                                sendToController.text.isNotEmpty
                                                     ? TextFieldIconButton(
                                                         semanticsLabel: "Clear Button. Clears The Address Field Input.",
                                                         key: const Key(
                                                           "sendViewClearAddressFieldButtonKey",
                                                         ),
-                                                        onTap: () {
-                                                          sendToController
-                                                                  .text =
-                                                              "";
-                                                          _address = "";
-                                                          _setOpReturnData(
-                                                            null,
-                                                          );
-                                                          _setValidAddressProviders(
-                                                            _address,
-                                                          );
-                                                          setState(() {
-                                                            _addressToggleFlag =
-                                                                false;
-                                                          });
-                                                        },
+                                                        onTap: clearAddress,
                                                         child: const XIcon(),
                                                       )
                                                     : TextFieldIconButton(
@@ -1742,13 +1251,9 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                                         key: const Key(
                                                           "sendViewPasteAddressFieldButtonKey",
                                                         ),
-                                                        onTap: _pasteAddress,
+                                                        onTap: pasteAddress,
                                                         child:
-                                                            sendToController
-                                                                .text
-                                                                .isEmpty
-                                                            ? const ClipboardIcon()
-                                                            : const XIcon(),
+                                                            const ClipboardIcon(),
                                                       ),
                                                 if (sendToController
                                                     .text
@@ -1789,8 +1294,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                 ),
                               ),
                             const SizedBox(height: 10),
-                            if (hasOptionalMemo ||
-                                ref.watch(pValidSparkSendToAddress))
+                            if (hasOptionalMemo || isValidSparkAddress)
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(
                                   Constants.size.circularBorderRadius,
@@ -1881,11 +1385,10 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                 ),
                               ),
                             if (ref.watch(pOpReturnData) != null &&
-                                _address != null &&
-                                _address!.isNotEmpty &&
-                                (ref.watch(pValidSendToAddress) ||
-                                    ref.watch(pValidSparkSendToAddress)) &&
-                                balType == BalanceType.public)
+                                sendToAddress != null &&
+                                sendToAddress!.isNotEmpty &&
+                                isValidAddress &&
+                                !watchIsOpReturnRefused())
                               Align(
                                 alignment: Alignment.topLeft,
                                 child: Padding(
@@ -1912,61 +1415,8 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                   ),
                                 ),
                               ),
-                            Builder(
-                              builder: (_) {
-                                final String? error;
-
-                                if (isSlatepackMode) {
-                                  error = null;
-                                } else if (_address == null ||
-                                    _address!.isEmpty) {
-                                  error = null;
-                                } else if (isFiro) {
-                                  if (_data != null &&
-                                      _data.contactLabel == _address) {
-                                    error = null;
-                                  } else if (!ref.watch(pValidSendToAddress) &&
-                                      !ref.watch(pValidSparkSendToAddress)) {
-                                    error = "Invalid address";
-                                  } else {
-                                    error = null;
-                                  }
-                                } else {
-                                  if (_data != null &&
-                                      _data.contactLabel == _address) {
-                                    error = null;
-                                  } else if (!ref.watch(pValidSendToAddress)) {
-                                    error = "Invalid address";
-                                  } else {
-                                    error = null;
-                                  }
-                                }
-
-                                if (error == null || error.isEmpty) {
-                                  return Container();
-                                } else {
-                                  return Align(
-                                    alignment: Alignment.topLeft,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(
-                                        left: 12.0,
-                                        top: 4.0,
-                                      ),
-                                      child: Text(
-                                        error,
-                                        textAlign: TextAlign.left,
-                                        style: STextStyles.label(context)
-                                            .copyWith(
-                                              color: Theme.of(context)
-                                                  .extension<StackColors>()!
-                                                  .textError,
-                                            ),
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
-                            ),
+                            if (watchIsAddressInvalid())
+                              const InvalidAddressText(),
                             if (isFiro || isMwebEnabled)
                               const SizedBox(height: 12),
                             if (isFiro || isMwebEnabled)
@@ -2099,15 +1549,13 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Text(
-                                  _recipientIndexes == null
-                                      ? "Amount"
-                                      : "Total",
+                                  recipientIndexes == null ? "Amount" : "Total",
                                   style: STextStyles.smallMed12(context),
                                   textAlign: TextAlign.left,
                                 ),
                                 if (coin is! Ethereum &&
                                     coin is! Tezos &&
-                                    _recipientIndexes == null)
+                                    recipientIndexes == null)
                                   CustomTextButton(
                                     text: _getSendAllTitle(
                                       showCoinControl,
@@ -2120,7 +1568,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                             ),
                             const SizedBox(height: 8),
                             TextField(
-                              readOnly: _recipientIndexes != null,
+                              readOnly: recipientIndexes != null,
                               autocorrect: Util.isDesktop ? false : true,
                               enableSuggestions: Util.isDesktop ? false : true,
                               style: STextStyles.smallMed14(context).copyWith(
@@ -2189,7 +1637,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                               const SizedBox(height: 8),
                             if (Prefs.instance.externalCalls)
                               TextField(
-                                readOnly: _recipientIndexes != null,
+                                readOnly: recipientIndexes != null,
                                 autocorrect: Util.isDesktop ? false : true,
                                 enableSuggestions: Util.isDesktop
                                     ? false
@@ -2583,8 +2031,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                               ),
                             const Spacer(),
                             const SizedBox(height: 12),
-                            if (ref.watch(pOpReturnData) != null &&
-                                balType == BalanceType.private)
+                            if (watchIsOpReturnRefused())
                               Padding(
                                 padding: const EdgeInsets.only(
                                   left: 12.0,
@@ -2592,10 +2039,7 @@ class _SendViewState extends ConsumerState<SendView> with SendFeeForm {
                                   bottom: 12.0,
                                 ),
                                 child: Text(
-                                  "Bridge data detected but Spark (private) "
-                                  "transactions cannot carry OP_RETURN data. "
-                                  "Switch to public balance to complete the "
-                                  "bridge transaction.",
+                                  opReturnRefusal,
                                   textAlign: TextAlign.left,
                                   style: STextStyles.label(context).copyWith(
                                     color: Theme.of(context)
