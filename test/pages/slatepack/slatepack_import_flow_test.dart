@@ -7,8 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/isar/stack_theme.dart';
 import 'package:stackwallet/models/slatepack_models.dart';
+import 'package:stackwallet/pages/pinpad_views/lock_screen_view.dart';
 import 'package:stackwallet/pages/slatepack/slatepack_dialog.dart';
 import 'package:stackwallet/pages/slatepack/slatepack_import_flow.dart';
+import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_auth_send.dart';
 import 'package:stackwallet/providers/global/wallets_provider.dart';
 import 'package:stackwallet/themes/stack_colors.dart';
 import 'package:stackwallet/themes/theme_providers.dart';
@@ -394,6 +396,21 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     }
 
+    /// Presses Finalize and answers the unlock step it asks for.
+    Future<void> tapFinalize(WidgetTester tester) async {
+      await tester.tap(find.text("Finalize"));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      final desktopAuth = find.byType(DesktopAuthSend);
+      final auth = desktopAuth.evaluate().isNotEmpty
+          ? desktopAuth
+          : find.byType(LockscreenView);
+      Navigator.of(tester.element(auth)).pop(true);
+      // The flow waits for the unlock dialog to finish closing.
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
     testWidgets('MWC inspection starts after the loading route is visible', (
       tester,
     ) async {
@@ -759,7 +776,7 @@ void main() {
       expect(find.text("Finalize slate"), findsOneWidget);
       expect(find.byKey(const Key("slatepackHistoryWarning")), findsNothing);
       expect(find.text("0.00000100 EPIC"), findsOneWidget);
-      await tester.tap(find.text("Finalize"));
+      await tapFinalize(tester);
       // Loading overlay delay, then the canned failure and its dialog.
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400));
@@ -769,7 +786,27 @@ void main() {
       await closeDialog(tester);
     });
 
-    testWidgets('a finalized transaction reports a rejected broadcast', (
+    testWidgets("finalizing a send needs the unlock", (tester) async {
+      final wallet = _InspectOnlyWallet(SlateState.s2, localIsSend: true);
+      await runFlow(tester, wallet);
+      await tester.tap(find.text("Finalize"));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(wallet.finalizeCalls, 0);
+      final desktopAuth = find.byType(DesktopAuthSend);
+      final auth = desktopAuth.evaluate().isNotEmpty
+          ? desktopAuth
+          : find.byType(LockscreenView);
+      expect(auth, findsOneWidget);
+      Navigator.of(tester.element(auth)).pop(false);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(wallet.finalizeCalls, 0);
+      // Let the floating flushbar timer finish and remove its overlay entry.
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('a finalized transaction reports an unacknowledged broadcast', (
       tester,
     ) async {
       final wallet = _InspectOnlyWallet(
@@ -782,15 +819,18 @@ void main() {
         ),
       );
       await runFlow(tester, wallet);
-      await tester.tap(find.text('Finalize'));
+      await tapFinalize(tester);
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400));
 
-      expect(find.text('Finalized, not broadcast'), findsOneWidget);
+      expect(find.text('Broadcast not acknowledged'), findsOneWidget);
       expect(wallet.refreshCalls, 0);
-      expect(find.textContaining('node did not accept it'), findsOneWidget);
+      // The node may have taken it and the answer was lost.
+      expect(find.textContaining('may still have it'), findsOneWidget);
       expect(find.textContaining('transaction details'), findsNothing);
+      // Epic Cash offers Cancel at once.
+      expect(find.textContaining('blocks'), findsNothing);
       await closeDialog(tester);
     });
 
@@ -808,7 +848,7 @@ void main() {
         );
         bool? done;
         await runFlow(tester, wallet, onDone: (v) => done = v);
-        await tester.tap(find.text('Finalize'));
+        await tapFinalize(tester);
         await tester.pump(const Duration(milliseconds: 400));
         await tester.pump(const Duration(milliseconds: 400));
         await tester.pump(const Duration(milliseconds: 400));
@@ -817,7 +857,7 @@ void main() {
         expect(find.text('Transaction finalized'), findsOneWidget);
         expect(find.text('OK'), findsNothing);
         expect(find.textContaining('broadcast'), findsNothing);
-        expect(find.textContaining('node did not accept'), findsNothing);
+        expect(find.textContaining('did not acknowledge'), findsNothing);
 
         // Let the floating flushbar timer finish and remove its overlay entry.
         await tester.pump(const Duration(seconds: 4));
@@ -829,7 +869,7 @@ void main() {
       const armored = "BEGINSLATEPACK. 4H1qx1wHe668tFW. ENDSLATEPACK.";
       final wallet = _InspectOnlyWallet(SlateState.s2, localIsSend: true);
       await runFlow(tester, wallet, text: "Here you go:\n$armored\nThanks\n");
-      await tester.tap(find.text("Finalize"));
+      await tapFinalize(tester);
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pump(const Duration(milliseconds: 400));
@@ -942,7 +982,7 @@ void main() {
         );
         bool? done;
         await runFlow(tester, wallet, onDone: (v) => done = v);
-        await tester.tap(find.text("Finalize"));
+        await tapFinalize(tester);
         await tester.pump(const Duration(milliseconds: 400));
         await tester.pump(const Duration(milliseconds: 400));
         await tester.pump(const Duration(milliseconds: 400));
@@ -952,7 +992,7 @@ void main() {
           find.text("Transaction finalized and broadcast"),
           findsOneWidget,
         );
-        expect(find.text("Finalized, not broadcast"), findsNothing);
+        expect(find.text("Broadcast not acknowledged"), findsNothing);
         expect(find.text("Transaction finalized"), findsNothing);
 
         // Let the floating flushbar timer finish and remove its overlay entry.
@@ -979,7 +1019,7 @@ void main() {
         addTearDown(shown.dispose);
         bool? done;
         await runFlow(tester, wallet, shown: shown, onDone: (v) => done = v);
-        await tester.tap(find.text('Finalize'));
+        await tapFinalize(tester);
         await tester.pump(const Duration(milliseconds: 400));
         await tester.pump(const Duration(milliseconds: 400));
         expect(wallet.finalizeCalls, 1);
