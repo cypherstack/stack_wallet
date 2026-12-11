@@ -76,4 +76,56 @@ void main() {
     );
     expect(() => regtest.defaultBlockExplorer(txid), throwsUnsupportedError);
   });
+
+  group('a restore from a date', () {
+    test('starts no later than the chain was on the day after an upgrade, '
+        'and not much earlier', () {
+      const blocksIn10Days = 10 * 24 * 3600 ~/ 75;
+      for (final (date, height) in [
+        (DateTime.utc(2019, 12, 12), 653600), // Blossom
+        (DateTime.utc(2020, 11, 19), 1046400), // Canopy
+        (DateTime.utc(2022, 6, 1), 1687104), // NU5
+        (DateTime.utc(2024, 11, 24), 2726400), // NU6
+        (DateTime.utc(2026, 11, 6), 3543405), // NU7
+      ]) {
+        final estimate = mainnet.restoreHeightFromDate(date);
+        expect(estimate, lessThanOrEqualTo(height), reason: '$date');
+        expect(estimate, greaterThan(height - blocksIn10Days), reason: '$date');
+      }
+    });
+
+    test('counts the 25-second blocks after NU7 at a slower pace, so that '
+        'a chain behind its target is not overshot', () {
+      final day = DateTime.utc(2027, 3, 1);
+      expect(
+        mainnet.restoreHeightFromDate(day.add(const Duration(days: 1))) -
+            mainnet.restoreHeightFromDate(day),
+        24 * 3600 ~/ 30,
+      );
+      // A chain a tenth slower than its target for a year has more blocks
+      // than the estimate counts.
+      final nu7 = DateTime.utc(2026, 11, 6);
+      final yearOn = DateTime.utc(2027, 11, 6);
+      expect(
+        mainnet.restoreHeightFromDate(yearOn),
+        lessThan(3543405 + yearOn.difference(nu7).inSeconds ~/ 27.5),
+      );
+    });
+
+    test('never starts before Sapling activation', () {
+      expect(mainnet.saplingActivationHeight, 419200);
+      expect(mainnet.restoreHeightFromDate(DateTime.utc(2016, 10, 28)), 419200);
+      expect(mainnet.restoreHeightFromDate(DateTime.utc(2018, 11, 1)), 419200);
+      expect(
+        mainnet.restoreHeightFromDate(DateTime.utc(2019, 6, 1)),
+        greaterThan(419200),
+      );
+    });
+
+    test('on testnet and regtest, starts at Sapling activation', () {
+      final date = DateTime.utc(2026, 12, 1);
+      expect(testnet.restoreHeightFromDate(date), 280000);
+      expect(regtest.restoreHeightFromDate(date), 1);
+    });
+  });
 }

@@ -494,4 +494,100 @@ void main() {
       );
     });
   });
+
+  group("Zcash payment requests (ZIP 321)", () {
+    const shielded =
+        "u1qpatys4zruk99pg59gcscrt7y6akvl9vrhcfyhm9yxvxz7h87q6n8cgrzzpe9zru"
+        "68uq39uhmlpp5uefxu0su5uqyqfe5zp3tycn0ecl";
+    const transparent = "t1PKtYdJJHhc3Pxowmznkg7vdTwnhEsCvR4";
+    // "Thank you" as base64url.
+    const memo = "VGhhbmsgeW91";
+
+    test("keeps the memo and the amount of a payment", () {
+      final result = AddressUtils.parsePaymentUri(
+        "zcash:$shielded?amount=1.5&memo=$memo&message=Rent&label=Landlord",
+      );
+      expect(result, isNotNull);
+      expect(result!.scheme, "zcash");
+      expect(result.address, shielded);
+      expect(result.amount, "1.5");
+      expect(result.memo, "Thank you");
+      expect(result.message, "Rent");
+      expect(result.label, "Landlord");
+      expect(result.isMultiRecipient, isFalse);
+    });
+
+    test("keeps every recipient where several are taken", () {
+      const uri =
+          "zcash:?address=$transparent&amount=0.0001"
+          "&address.1=$shielded&amount.1=2&label.1=Second";
+      final result = AddressUtils.parsePaymentUri(
+        uri,
+        allowMultipleRecipients: true,
+      );
+      expect(result, isNotNull);
+      expect(result!.recipients.map((recipient) => recipient.address), [
+        transparent,
+        shielded,
+      ]);
+      expect(result.recipients.map((recipient) => recipient.amount), [
+        "0.0001",
+        "2",
+      ]);
+      expect(result.recipients[1].label, "Second");
+      // Where one is taken, none is: a recipient is not dropped.
+      expect(AddressUtils.parsePaymentUri(uri), isNull);
+    });
+
+    test("refuses a request it cannot pay as it is written", () {
+      for (final uri in [
+        // A required parameter it does not know.
+        "zcash:$shielded?amount=1&req-futurefeature=1",
+        // A memo to a transparent address.
+        "zcash:$transparent?memo=$memo",
+        // A memo that is not text.
+        "zcash:$shielded?memo=9g",
+        // A memo of one of several recipients.
+        "zcash:?address=$shielded&memo=$memo&address.1=$transparent",
+        // More than 512 bytes of memo.
+        "zcash:$shielded?memo=${"QUFB" * 171}",
+        // An amount with more than eight decimals.
+        "zcash:$shielded?amount=0.000000001",
+      ]) {
+        expect(
+          AddressUtils.parsePaymentUri(uri, allowMultipleRecipients: true),
+          isNull,
+          reason: uri,
+        );
+      }
+    });
+
+    test("a request the wallet writes reads back as it was written", () {
+      final uri = AddressUtils.buildPaymentUriString(
+        scheme: "zcash",
+        address: shielded,
+        amount: "1.5",
+        message: "Rent for May + June",
+      );
+      expect(
+        uri,
+        "zcash:$shielded?amount=1.5&message=Rent%20for%20May%20%2B%20June",
+      );
+      final result = AddressUtils.parsePaymentUri(uri);
+      expect(result!.amount, "1.5");
+      expect(result.message, "Rent for May + June");
+      // Other coins keep the form they had.
+      expect(
+        AddressUtils.buildUriString("firo", firoAddress, {"message": "a b"}),
+        "firo:$firoAddress?message=a+b",
+      );
+    });
+
+    test("an address alone is a payment to it", () {
+      final result = AddressUtils.parsePaymentUri("zcash:$shielded");
+      expect(result!.address, shielded);
+      expect(result.amount, isNull);
+      expect(result.memo, isNull);
+    });
+  });
 }

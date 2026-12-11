@@ -227,6 +227,52 @@ void main() {
     },
   );
 
+  test('the node form\'s test passes for a node of the wallet\'s network '
+      'only', () async {
+    final clients = <FakeLightwalletdClient>[];
+    Future<bool> answers(String chainName, {NodeModel? at}) =>
+        ZcashAccountSession.answers(
+          at ?? node(),
+          zcash.ZcashNetwork.mainnet,
+          clientFactory: (_) {
+            clients.add(
+              FakeLightwalletdClient(chainName: chainName, tipHeight: 42),
+            );
+            return clients.last;
+          },
+        );
+
+    expect(await answers('main'), isTrue);
+    // A testnet node would have the wallet scan another chain.
+    expect(await answers('test'), isFalse);
+    // Every connection the test opens is closed again.
+    expect(clients.map((client) => client.closeCalls), [1, 1]);
+
+    // An address that cannot be a node is a failed test, with no connection.
+    expect(
+      await answers('main', at: node(host: 'ftp://node.example')),
+      isFalse,
+    );
+    expect(clients, hasLength(2));
+
+    // With Tor in use it goes through Tor's proxy, as the wallet does.
+    final proxy = (host: InternetAddress.loopbackIPv4, port: 9050);
+    ZcashEndpoint? tested;
+    expect(
+      await ZcashAccountSession.answers(
+        node(),
+        zcash.ZcashNetwork.mainnet,
+        proxy: proxy,
+        clientFactory: (endpoint) {
+          tested = endpoint;
+          return FakeLightwalletdClient(chainName: 'main', tipHeight: 42);
+        },
+      ),
+      isTrue,
+    );
+    expect(tested?.proxy, proxy);
+  });
+
   test('rejects and closes an endpoint on the wrong Zcash network', () async {
     final client = FakeLightwalletdClient(chainName: 'test', tipHeight: 42);
     final session = ZcashAccountSession(

@@ -42,6 +42,20 @@ import '../../../widgets/qr.dart';
 import '../../../widgets/rounded_white_container.dart';
 import '../../../widgets/stack_dialog.dart';
 
+/// What an address is listed as: its [label], or without one, what it is
+/// for a Zcash wallet, which lists one address of each kind and tells them
+/// apart by it.
+@visibleForTesting
+String addressTitle(CryptoCurrency coin, AddressType type, String label) {
+  if (label.isNotEmpty) return label;
+  if (coin is! Zcash) return "No label";
+  return switch (type) {
+    AddressType.zcashUnified => "Unified address",
+    AddressType.zcashSapling => "Sapling address",
+    _ => "Transparent address",
+  };
+}
+
 class AddressCard extends ConsumerStatefulWidget {
   const AddressCard({
     super.key,
@@ -204,7 +218,7 @@ class _AddressCardState extends ConsumerState<AddressCard> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      label!.value.isNotEmpty ? label!.value : "No label",
+                      addressTitle(widget.coin, address.type, label!.value),
                       style: STextStyles.itemSubtitle(context),
                       textAlign: TextAlign.left,
                     ),

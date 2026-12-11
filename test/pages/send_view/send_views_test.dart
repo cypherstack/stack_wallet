@@ -7,8 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/balance.dart';
+import 'package:stackwallet/models/exchange/response_objects/trade.dart';
+import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/models/transaction_note.dart';
 import 'package:stackwallet/models/send_view_auto_fill_data.dart';
+import 'package:stackwallet/models/trade_wallet_lookup.dart';
+import 'package:stackwallet/pages/exchange_view/confirm_change_now_send.dart';
 import 'package:stackwallet/pages/send_view/confirm_transaction_view.dart';
 import 'package:stackwallet/pages/send_view/frost_ms/recipient.dart';
 import 'package:stackwallet/pages/send_view/send_view.dart';
@@ -17,16 +21,22 @@ import 'package:stackwallet/pages/slatepack/slatepack_dialog.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_auth_send.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_send.dart';
 import 'package:stackwallet/providers/db/main_db_provider.dart';
+import 'package:stackwallet/providers/desktop/storage_crypto_handler_provider.dart';
+import 'package:stackwallet/providers/exchange/trade_sent_from_stack_lookup_provider.dart';
 import 'package:stackwallet/providers/ui/fee_rate_type_state_provider.dart';
 import 'package:stackwallet/providers/ui/preview_tx_button_state_provider.dart';
 import 'package:stackwallet/providers/wallet/public_private_balance_state_provider.dart';
 import 'package:stackwallet/services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import 'package:stackwallet/services/event_bus/global_event_bus.dart';
+import 'package:stackwallet/services/trade_sent_from_stack_service.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/clipboard_interface.dart';
+import 'package:stackwallet/utilities/desktop_password_service.dart';
 import 'package:stackwallet/utilities/enums/fee_rate_type_enum.dart';
 import 'package:stackwallet/utilities/enums/slatepack_method.dart';
 import 'package:stackwallet/wallets/isar/providers/wallet_info_provider.dart';
+import 'package:stackwallet/wallets/models/tx_data.dart';
+import 'package:stackwallet/wallets/wallet/impl/zcash_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/widgets/custom_buttons/blue_text_button.dart';
 import 'package:stackwallet/widgets/desktop/desktop_fee_dialog.dart';
@@ -34,6 +44,7 @@ import 'package:stackwallet/widgets/eth_fee_form.dart';
 import 'package:stackwallet/widgets/fee_slider.dart';
 import 'package:stackwallet/widgets/slatepack_method_toggle.dart';
 import 'package:tuple/tuple.dart';
+import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
 import 'support/fake_wallets.dart';
 import 'support/send_view_cases.dart';
@@ -1173,6 +1184,366 @@ void main() {
       },
     );
   });
+
+  group("the Zcash memo field", () {
+    late String shielded;
+    setUpAll(() async {
+      final seed = zcash.nativeMnemonicToSeed(
+        'abandon abandon abandon abandon abandon abandon abandon abandon '
+        'abandon abandon abandon about',
+      );
+      shielded = (await zcash.deriveAddress(
+        seedHex: seed.seedHex,
+        network: zcash.ZcashNetwork.mainnet,
+      )).ua;
+    });
+
+    for (final view in coinCases) {
+      testWithoutAnimation("a scanned request fills the memo ($view)", (
+        tester,
+      ) async {
+        await view.pump(tester, wallet: FakeZcashWallet());
+        // "Thank you" as base64url.
+        scannerOf(tester).rawContent =
+            "zcash:$shielded?amount=2&memo=VGhhbmsgeW91";
+
+        await tester.tap(find.byKey(view.scanButton));
+        await tester.pumpAndSettle();
+
+        expect(fieldText(tester, view.addressField), shielded);
+        expect(fieldText(tester, view.cryptoAmountField), "2");
+        expect(
+          fieldText(tester, const Key("sendViewMemoFieldKey")),
+          "Thank you",
+        );
+
+        // A request without a memo leaves none of the last one.
+        await tester.tap(
+          find.byKey(const Key("sendViewClearAddressFieldButtonKey")),
+        );
+        await tester.pumpAndSettle();
+        scannerOf(tester).rawContent = "zcash:$shielded?amount=1";
+        await tester.tap(find.byKey(view.scanButton));
+        await tester.pumpAndSettle();
+        expect(fieldText(tester, const Key("sendViewMemoFieldKey")), "");
+      });
+
+      testWithoutAnimation("a request's memo is not kept for another "
+          "address ($view)", (tester) async {
+        await view.pump(tester, wallet: FakeZcashWallet());
+        scannerOf(tester).rawContent =
+            "zcash:$shielded?amount=2&memo=VGhhbmsgeW91";
+        await tester.tap(find.byKey(view.scanButton));
+        await tester.pumpAndSettle();
+        expect(
+          fieldText(tester, const Key("sendViewMemoFieldKey")),
+          "Thank you",
+        );
+
+        // The address is cleared: the memo was the request's, and goes.
+        await tester.tap(
+          find.byKey(const Key("sendViewClearAddressFieldButtonKey")),
+        );
+        await tester.pumpAndSettle();
+        expect(fieldText(tester, const Key("sendViewMemoFieldKey")), "");
+
+        // A memo the user wrote over the request's stays.
+        await tester.tap(find.byKey(view.scanButton));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key("sendViewMemoFieldKey")),
+          "Mine",
+        );
+        await tester.tap(
+          find.byKey(const Key("sendViewClearAddressFieldButtonKey")),
+        );
+        await tester.pumpAndSettle();
+        expect(fieldText(tester, const Key("sendViewMemoFieldKey")), "Mine");
+      });
+
+      testWithoutAnimation("a request the send cannot pay is refused with "
+          "why, and leaves the form ($view)", (tester) async {
+        await view.pump(tester, wallet: FakeZcashWallet());
+        // A memo that is not text.
+        scannerOf(tester).rawContent = "zcash:$shielded?amount=2&memo=9g";
+        await tester.tap(find.byKey(view.scanButton));
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+
+        expect(
+          find.textContaining("cannot be paid as it is written"),
+          findsOneWidget,
+        );
+        expect(fieldText(tester, view.addressField), "");
+        await tester.pumpAndSettle(const Duration(seconds: 5));
+      });
+
+      testWithoutAnimation("a memo holds 512 bytes at most ($view)", (
+        tester,
+      ) async {
+        final wallet = FakeZcashWallet();
+        final clipboard = FakeClipboard();
+        // 510 bytes, and a character of three: it does not fit whole.
+        final long = "${"a" * 510}€ and more";
+        await clipboard.setData(ClipboardData(text: long));
+        await pumpSendView(
+          tester,
+          wallet: wallet,
+          desktop: view.desktop,
+          view: view.desktop
+              ? DesktopSend(walletId: wallet.walletId, clipboard: clipboard)
+              : SendView(
+                  walletId: wallet.walletId,
+                  coin: wallet.cryptoCurrency,
+                  clipboard: clipboard,
+                ),
+        );
+        const memo = Key("sendViewMemoFieldKey");
+
+        await tester.tap(
+          find.byKey(
+            Key(
+              view.desktop
+                  ? "sendViewPasteMemoButtonKey"
+                  : "sendViewPasteMemoFieldButtonKey",
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(fieldText(tester, memo), "a" * 510);
+
+        await enterField(tester, memo, long);
+        await tester.pump();
+        expect(fieldText(tester, memo), "a" * 510);
+      });
+
+      testWithoutAnimation("is emptied and hidden while there are several "
+          "recipients ($view)", (tester) async {
+        await view.pump(tester, wallet: FakeZcashWallet());
+        const memo = Key("sendViewMemoFieldKey");
+        await enterField(tester, memo, "for one");
+
+        await tester.tap(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomTextButton && widget.text == "Add recipient",
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(memo), findsNothing);
+
+        // Back to one recipient, the field is there, and empty.
+        await tester.tap(
+          find
+              .byWidgetPredicate(
+                (widget) =>
+                    widget is CustomTextButton && widget.text == "Remove",
+              )
+              .last,
+        );
+        await tester.pumpAndSettle();
+        expect(fieldText(tester, memo), "");
+      });
+
+      testWithoutAnimation("a request with a memo is refused by one of "
+          "several recipients ($view)", (tester) async {
+        await view.pump(tester, wallet: FakeZcashWallet());
+        await tester.tap(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomTextButton && widget.text == "Add recipient",
+          ),
+        );
+        await tester.pumpAndSettle();
+        scannerOf(tester).rawContent =
+            "zcash:$shielded?amount=2&memo=VGhhbmsgeW91";
+
+        await tester.tap(find.byKey(view.scanButton).last);
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(
+          find.text("A payment request with a memo has to be paid on its own"),
+          findsOneWidget,
+        );
+        // Until the message is gone.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+        expect(find.text(shielded), findsNothing);
+        expect(find.byKey(const Key("sendViewMemoFieldKey")), findsNothing);
+      });
+    }
+  });
+
+  group("address handling", () {
+    for (final view in [...coinCases, ...tokenCases]) {
+      testWithoutAnimation("a scanned payment request fills the address "
+          "and the amount ($view)", (tester) async {
+        final wallet = view.defaultWallet();
+        await view.pump(tester, wallet: wallet);
+        scannerOf(tester).rawContent =
+            "${wallet.cryptoCurrency.uriScheme}:address1?amount=2";
+
+        await tester.tap(find.byKey(view.scanButton));
+        await tester.pumpAndSettle();
+
+        expect(fieldText(tester, view.addressField), "address1");
+        expect(fieldText(tester, view.cryptoAmountField), "2");
+      });
+
+      testWithoutAnimation("a closed scanner leaves the address empty "
+          "($view)", (tester) async {
+        await view.pump(tester);
+
+        await tester.tap(find.byKey(view.scanButton));
+        await tester.pumpAndSettle();
+
+        expect(fieldText(tester, view.addressField), "");
+      });
+    }
+  });
+
+  testWithoutAnimation("a Zcash send the node did not answer is not shown "
+      "as failed, and keeps its note", (tester) async {
+    final wallet = _UnansweredZcashWallet();
+    final db = _RecordingNotesDb();
+    final txid = "ee" * 32;
+    await pumpSendView(
+      tester,
+      wallet: wallet,
+      desktop: true,
+      view: ConfirmTransactionView(
+        walletId: wallet.walletId,
+        onSuccess: () {},
+        txData: TxData(
+          txid: txid,
+          note: "rent",
+          fee: Amount(rawValue: BigInt.from(10000), fractionDigits: 8),
+          recipients: [
+            TxRecipient(
+              address: "destination",
+              amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+              isChange: false,
+              addressType: AddressType.zcashUnified,
+            ),
+          ],
+        ),
+      ),
+      overrides: [
+        mainDBProvider.overrideWithValue(db),
+        storageCryptoHandlerProvider.overrideWithValue(_AcceptingDps()),
+      ],
+    );
+
+    await tester.tap(find.text("Send"));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key("desktopLoginPasswordFieldKey")),
+      "password",
+    );
+    await tester.pump();
+    await tester.tap(find.text("Confirm"));
+    // The password check, and the send, which the sending dialog shows for
+    // a while.
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    expect(find.text("Transaction may have been sent"), findsOneWidget);
+    expect(find.text("Broadcast transaction failed"), findsNothing);
+    expect(
+      find.text(const ZcashSendUnansweredException(83).toString()),
+      findsOneWidget,
+    );
+    expect(db.notes.map((note) => (note.txid, note.value)), [(txid, "rent")]);
+    // The refresh that sends it again, as one that was sent starts it.
+    expect(wallet.refreshes, 1);
+
+    await tester.tap(find.text("Ok"));
+    await tester.pumpAndSettle();
+  });
+
+  testWithoutAnimation("a trade paid from Zcash and confirmed again after "
+      "the node did not answer keeps one record of what paid it", (
+    tester,
+  ) async {
+    final wallet = _UnansweredZcashWallet();
+    final lookup = _RecordingTradeLookup();
+    final txid = "ef" * 32;
+    final trade = Trade(
+      uuid: "uuid",
+      tradeId: "trade-1",
+      rateType: "estimated",
+      direction: "direct",
+      timestamp: DateTime.utc(2026, 12, 10),
+      updatedAt: DateTime.utc(2026, 12, 10),
+      payInCurrency: "ZEC",
+      payInAmount: "0.0004",
+      payInAddress: "destination",
+      payInNetwork: "",
+      payInExtraId: "",
+      payInTxid: "",
+      payOutCurrency: "BTC",
+      payOutAmount: "0.00001",
+      payOutAddress: "payout-address",
+      payOutNetwork: "",
+      payOutExtraId: "",
+      payOutTxid: "",
+      refundAddress: "refund-address",
+      refundExtraId: "",
+      status: "Waiting",
+      exchangeName: "Exolix",
+    );
+    await pumpSendView(
+      tester,
+      wallet: wallet,
+      desktop: true,
+      view: ConfirmChangeNowSendView(
+        walletId: wallet.walletId,
+        trade: trade,
+        txData: TxData(
+          txid: txid,
+          fee: Amount(rawValue: BigInt.from(10000), fractionDigits: 8),
+          recipients: [
+            TxRecipient(
+              address: "destination",
+              amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+              isChange: false,
+              addressType: AddressType.zcashUnified,
+            ),
+          ],
+        ),
+      ),
+      overrides: [
+        mainDBProvider.overrideWithValue(_RecordingNotesDb()),
+        storageCryptoHandlerProvider.overrideWithValue(_AcceptingDps()),
+        tradeSentFromStackLookupProvider.overrideWithValue(lookup),
+      ],
+    );
+
+    // Confirmed twice: the node answers neither, and the user tries again.
+    for (var attempt = 0; attempt < 2; attempt++) {
+      await tester.tap(find.text("Send").last);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key("desktopLoginPasswordFieldKey")),
+        "password",
+      );
+      await tester.pump();
+      await tester.tap(find.text("Confirm"));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+      expect(find.text("Transaction may have been sent"), findsOneWidget);
+      await tester.tap(find.text("Ok"));
+      await tester.pumpAndSettle();
+    }
+
+    // The trade finds what paid it only while one record names it.
+    expect(lookup.all.map((saved) => (saved.txid, saved.tradeId)), [
+      (txid, "trade-1"),
+    ]);
+    expect(lookup.getTxidForTradeId("trade-1"), txid);
+  });
 }
 
 class _RecordingNotesDb extends Fake implements MainDB {
@@ -1182,5 +1553,33 @@ class _RecordingNotesDb extends Fake implements MainDB {
   Future<int> putTransactionNote(TransactionNote note) async {
     notes.add(note);
     return 1;
+  }
+}
+
+/// A Zcash wallet whose node gives no answer to a send.
+class _UnansweredZcashWallet extends FakeZcashWallet {
+  int refreshes = 0;
+
+  @override
+  Future<TxData> confirmSend({required TxData txData}) =>
+      Future.error(const ZcashSendUnansweredException(83));
+
+  @override
+  Future<void> refresh() async => refreshes++;
+}
+
+class _AcceptingDps extends Fake implements DPS {
+  @override
+  Future<bool> verifyPassphrase(String passphrase) async => true;
+}
+
+class _RecordingTradeLookup extends TradeSentFromStackService {
+  @override
+  final List<TradeWalletLookup> all = [];
+
+  @override
+  Future<void> save({required TradeWalletLookup tradeWalletLookup}) async {
+    all.add(tradeWalletLookup);
+    notifyListeners();
   }
 }

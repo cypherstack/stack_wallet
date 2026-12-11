@@ -17,6 +17,7 @@ import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/text_formatters.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
+import '../../../wallets/wallet/intermediate/zcash_send.dart';
 import '../../../widgets/dialogs/firo_exchange_address_dialog.dart';
 import '../frost_ms/recipient.dart';
 import '../sub_widgets/multi_recipient.dart';
@@ -51,11 +52,26 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     if (openAliasKey(value ?? "") != resolvedAlias?.alias) resolvedAlias = null;
   }
 
-  late final bool hasOptionalMemo = coin is Stellar || coin is Solana;
+  late final bool hasOptionalMemo =
+      coin is Stellar || coin is Solana || coin is Zcash;
 
   String? get optionalMemo => hasOptionalMemo && memoController.text.isNotEmpty
       ? memoController.text
       : null;
+
+  /// A Zcash memo goes with a single recipient, so the memo field is hidden
+  /// while the send has several, and emptied when it comes to have them.
+  bool get hidesMemo => coin is Zcash && recipientIndexes != null;
+
+  /// What the memo field takes of pasted [text]: for Zcash, the most of it
+  /// that fits in a memo, whole characters only.
+  String memoFitted(String text) => coin is Zcash
+      ? Utf8ByteLengthLimitingTextInputFormatter.truncate(
+          TextEditingValue(text: text),
+          zcashMemoMaxBytes,
+          false,
+        ).text
+      : text;
 
   String? _requestMemo;
 
@@ -157,6 +173,10 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     ];
     sendToAddress = null;
     sendToController.text = "";
+    if (hidesMemo) {
+      memoController.clear();
+      _requestMemo = null;
+    }
     setState(() {});
     multiRecipientsChanged();
   }
@@ -231,8 +251,17 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
       applyRequestNote(paymentData.message ?? paymentData.label);
 
-      // firo-qt treats message as the spark memo when paying a spark address
-      _applyRequestMemo(isValidSparkAddress ? paymentData.message : null);
+      _applyRequestMemo(
+        coin is Zcash
+            // A ZIP 321 request's memo is the memo of its payment, so a
+            // request without one empties the field.
+            ? paymentData.memo ?? ""
+            // firo-qt treats message as the spark memo when paying a spark
+            // address
+            : isValidSparkAddress
+            ? paymentData.message
+            : null,
+      );
 
       if (paymentData.amount != null) {
         final amount = Amount.tryParseCanonicalAmount(
@@ -292,7 +321,28 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     }
   }
 
-  Future<void> applyAddressInput(String text) async {
+  /// Tells the user that a ZIP 321 request, scanned or pasted, cannot be
+  /// paid as it is written, which leaves the form as it was. True when
+  /// [text] is one.
+  bool _refusedZcashRequest(String text) {
+    if (coin is! Zcash ||
+        !AddressUtils.firstLine(text).toLowerCase().startsWith("zcash:")) {
+      return false;
+    }
+    showFloatingFlushBar(
+      type: FlushBarType.warning,
+      message:
+          "This payment request cannot be paid as it is written. It is not "
+          "valid, or asks for what a send here cannot do, such as a memo "
+          "that is not text.",
+      context: context,
+    );
+    return true;
+  }
+
+  /// [isInField] marks text pasted into the address field, which shows it
+  /// already, so a request refused there is left to read as an address.
+  Future<void> applyAddressInput(String text, {bool isInField = false}) async {
     // Recipient forms may have taken the place of the address field while
     // the clipboard was read.
     if (recipientIndexes != null) {
@@ -301,7 +351,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     final request = _requestIn(text);
     if (request != null) {
       _applyRequest(request);
-    } else {
+    } else if (isInField || !_refusedZcashRequest(text)) {
       final address = _strippedAddress(AddressUtils.firstLine(text));
       sendToController.text = address;
       await _useAddress(address);
@@ -311,7 +361,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   Future<void> applyTypedAddress(String text) async {
     // Only a paste brings a line break.
     if (text.contains("\n")) {
-      return applyAddressInput(text);
+      return applyAddressInput(text, isInField: true);
     }
     final request = _requestIn(
       text,

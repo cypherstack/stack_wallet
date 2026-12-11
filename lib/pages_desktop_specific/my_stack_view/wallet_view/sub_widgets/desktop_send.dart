@@ -49,6 +49,7 @@ import '../../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../../utilities/integer_input.dart';
 import '../../../../utilities/logger.dart';
 import '../../../../utilities/prefs.dart';
+import '../../../../utilities/text_formatters.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/crypto_currency/crypto_currency.dart';
@@ -57,6 +58,7 @@ import '../../../../wallets/models/tx_data.dart';
 import '../../../../wallets/wallet/impl/firo_wallet.dart';
 import '../../../../wallets/wallet/impl/salvium_wallet.dart';
 import '../../../../wallets/wallet/impl/zcash_wallet.dart';
+import '../../../../wallets/wallet/intermediate/zcash_send.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -658,7 +660,21 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                       Padding(
                         padding: const EdgeInsets.only(right: 32),
                         child: Text(
-                          e.toString(),
+                          coin is Zcash
+                              // In words for the user, its amounts as the
+                              // wallet's are shown.
+                              ? zcashErrorText(
+                                  e,
+                                  (zatoshis) => ref
+                                      .read(pAmountFormatter(coin))
+                                      .format(
+                                        Amount(
+                                          rawValue: BigInt.from(zatoshis),
+                                          fractionDigits: coin.fractionDigits,
+                                        ),
+                                      ),
+                                )
+                              : e.toString(),
                           textAlign: TextAlign.left,
                           style: STextStyles.desktopTextExtraExtraSmall(context)
                               .copyWith(fontSize: 18),
@@ -783,7 +799,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
         final String content = data.text!.trim();
 
         setState(() {
-          memoController.text = content;
+          memoController.text = memoFitted(content);
         });
       }
     }
@@ -1581,14 +1597,19 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             );
           },
         ),
-        if (hasOptionalMemo || isValidSparkAddress) const SizedBox(height: 10),
-        if (hasOptionalMemo || isValidSparkAddress)
+        if ((hasOptionalMemo && !hidesMemo) || isValidSparkAddress)
+          const SizedBox(height: 10),
+        if ((hasOptionalMemo && !hidesMemo) || isValidSparkAddress)
           ClipRRect(
             borderRadius: BorderRadius.circular(
               Constants.size.circularBorderRadius,
             ),
             child: TextField(
               maxLength: (coin is Firo) ? 31 : null,
+              inputFormatters: [
+                if (coin is Zcash)
+                  Utf8ByteLengthLimitingTextInputFormatter(zcashMemoMaxBytes),
+              ],
               minLines: 1,
               maxLines: 5,
               key: const Key("sendViewMemoFieldKey"),

@@ -30,6 +30,7 @@ import '../../utilities/assets.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/fee_rate_type_enum.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/send_failure_text.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
@@ -389,7 +390,11 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
           builder: (context) {
             return StackDialog(
               title: "Transaction failed",
-              message: e.toString(),
+              message: sendFailureText(
+                coin,
+                e,
+                ref.read(pAmountFormatter(coin)),
+              ),
               rightButton: TextButton(
                 style: Theme.of(context)
                     .extension<StackColors>()!

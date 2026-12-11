@@ -24,4 +24,5 @@ const defaultWordCounts = <String, int>{
   'tezos': 24,
   'wownero': 16,
   'xelis': 25,
+  'zcash': 24,
 };

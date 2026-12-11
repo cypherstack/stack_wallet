@@ -26,11 +26,13 @@ import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/send_failure_text.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -78,6 +80,26 @@ class _ConfirmChangeNowSendViewState
   late final Trade trade;
 
   final isDesktop = Util.isDesktop;
+
+  /// Saves that [txid] of this wallet paid the trade, once: a confirmation
+  /// made again after one that got no answer is of the same transaction,
+  /// and the trade finds what paid it only while one record names it.
+  Future<void> _saveTradeLookup(String txid) async {
+    final lookup = ref.read(tradeSentFromStackLookupProvider);
+    if (lookup.all.any(
+      (saved) => saved.txid == txid && saved.tradeId == trade.tradeId,
+    )) {
+      return;
+    }
+    await lookup.save(
+      tradeWalletLookup: TradeWalletLookup(
+        uuid: const Uuid().v1(),
+        txid: txid,
+        tradeId: trade.tradeId,
+        walletIds: [walletId],
+      ),
+    );
+  }
 
   Future<void> _attemptSend(BuildContext context) async {
     final wallet = ref.read(pWallets).getWallet(walletId);
@@ -143,16 +165,7 @@ class _ConfirmChangeNowSendViewState
       }
 
       for (final txid in confirmedTx.txids) {
-        await ref
-            .read(tradeSentFromStackLookupProvider)
-            .save(
-              tradeWalletLookup: TradeWalletLookup(
-                uuid: const Uuid().v1(),
-                txid: txid,
-                tradeId: trade.tradeId,
-                walletIds: [walletId],
-              ),
-            );
+        await _saveTradeLookup(txid);
       }
 
       // pop back to wallet
@@ -175,17 +188,35 @@ class _ConfirmChangeNowSendViewState
         stackTrace: s,
       );
 
+      // The node did not answer: the send may have left, and the wallet
+      // sends it again as it syncs. It keeps its note and its trade, as a
+      // send does.
+      final unanswered = e is ZcashSendUnansweredException;
+      if (unanswered) {
+        for (final txid in widget.txData.txids) {
+          await ref
+              .read(mainDBProvider)
+              .putTransactionNote(
+                TransactionNote(walletId: walletId, txid: txid, value: note),
+              );
+          await _saveTradeLookup(txid);
+        }
+      }
+
       // pop sending dialog
       closeSendingDialog();
 
+      if (!context.mounted) return;
       await showDialog<dynamic>(
         context: context,
         useSafeArea: false,
         barrierDismissible: true,
         builder: (context) {
           return StackDialog(
-            title: "Broadcast transaction failed",
-            message: e.toString(),
+            title: unanswered
+                ? "Transaction may have been sent"
+                : "Broadcast transaction failed",
+            message: sendFailureText(coin, e, ref.read(pAmountFormatter(coin))),
             rightButton: TextButton(
               style: Theme.of(context)
                   .extension<StackColors>()!

@@ -32,6 +32,7 @@ import '../../../../wallets/crypto_currency/intermediate/frost_currency.dart';
 import '../../../../wallets/crypto_currency/intermediate/nano_currency.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../wallets/wallet/impl/epiccash_wallet.dart';
+import '../../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/extended_keys_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/spark_interface.dart';
@@ -286,7 +287,12 @@ class WalletOptionsButton extends ConsumerWidget {
               break;
 
             case _WalletOptions.refreshFromHeight:
-              if (Util.isDesktop) {
+              final wallet = ref.read(pWallets).getWallet(walletId);
+              if (wallet is ZcashWallet) {
+                unawaited(
+                  showRestoreHeight(context, wallet.info.restoreHeight),
+                );
+              } else if (Util.isDesktop) {
                 unawaited(
                   showDialog(
                     context: context,
@@ -324,9 +330,9 @@ class WalletOptionsButton extends ConsumerWidget {
               Assets.svg.ellipsis,
               width: 20,
               height: 20,
-              color: Theme.of(
-                context,
-              ).extension<StackColors>()!.buttonTextSecondary,
+              color: Theme.of(context)
+                  .extension<StackColors>()!
+                  .buttonTextSecondary,
             ),
           ],
         ),
@@ -418,9 +424,9 @@ class WalletOptionsPopupMenu extends ConsumerWidget {
                                   STextStyles.desktopTextExtraExtraSmall(
                                     context,
                                   ).copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.textDark,
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .textDark,
                                   ),
                             ),
                           ),
@@ -453,9 +459,9 @@ class WalletOptionsPopupMenu extends ConsumerWidget {
                                     STextStyles.desktopTextExtraExtraSmall(
                                       context,
                                     ).copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).extension<StackColors>()!.textDark,
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textDark,
                                     ),
                               ),
                             ),
@@ -488,9 +494,9 @@ class WalletOptionsPopupMenu extends ConsumerWidget {
                                     STextStyles.desktopTextExtraExtraSmall(
                                       context,
                                     ).copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).extension<StackColors>()!.textDark,
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textDark,
                                     ),
                               ),
                             ),
@@ -498,9 +504,9 @@ class WalletOptionsPopupMenu extends ConsumerWidget {
                         ),
                       ),
                     ),
-                  if (isCN || wallet is EpiccashWallet)
+                  if (isCN || wallet is EpiccashWallet || wallet is ZcashWallet)
                     const SizedBox(height: 8),
-                  if (isCN || wallet is EpiccashWallet)
+                  if (isCN || wallet is EpiccashWallet || wallet is ZcashWallet)
                     TransparentButton(
                       onPressed: onRefreshHeightPressed,
                       child: Padding(
@@ -519,14 +525,19 @@ class WalletOptionsPopupMenu extends ConsumerWidget {
                             const SizedBox(width: 14),
                             Expanded(
                               child: Text(
-                                _WalletOptions.refreshFromHeight.prettyName,
+                                // Shown, and not changed, for Zcash.
+                                wallet is ZcashWallet
+                                    ? "Restore height"
+                                    : _WalletOptions
+                                          .refreshFromHeight
+                                          .prettyName,
                                 style:
                                     STextStyles.desktopTextExtraExtraSmall(
                                       context,
                                     ).copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).extension<StackColors>()!.textDark,
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textDark,
                                     ),
                               ),
                             ),
@@ -559,9 +570,9 @@ class WalletOptionsPopupMenu extends ConsumerWidget {
                                     STextStyles.desktopTextExtraExtraSmall(
                                       context,
                                     ).copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).extension<StackColors>()!.textDark,
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textDark,
                                     ),
                               ),
                             ),
@@ -594,9 +605,9 @@ class WalletOptionsPopupMenu extends ConsumerWidget {
                                     STextStyles.desktopTextExtraExtraSmall(
                                       context,
                                     ).copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).extension<StackColors>()!.textDark,
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textDark,
                                     ),
                               ),
                             ),
@@ -631,9 +642,9 @@ class WalletOptionsPopupMenu extends ConsumerWidget {
                                     STextStyles.desktopTextExtraExtraSmall(
                                       context,
                                     ).copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).extension<StackColors>()!.textDark,
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textDark,
                                     ),
                               ),
                             ),
@@ -665,9 +676,9 @@ class WalletOptionsPopupMenu extends ConsumerWidget {
                                   STextStyles.desktopTextExtraExtraSmall(
                                     context,
                                   ).copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.textDark,
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .textDark,
                                   ),
                             ),
                           ),

@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
+// The error of a failed lightwalletd call, from the grpc that zcash uses.
+// ignore: depend_on_referenced_packages
+import 'package:grpc/grpc.dart' show GrpcError;
 import 'package:meta/meta.dart';
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
@@ -288,6 +292,9 @@ final class ZcashPreparationCancellation {
   }
 }
 
+/// The most bytes a memo holds, as UTF-8 text.
+const zcashMemoMaxBytes = zcash.maxMemoLengthBytes;
+
 /// A payment of a set amount, as a trade or an order asks, that the wallet
 /// would make as a send of everything: the amount is the whole spendable
 /// balance, and the fee of the send would come out of it.
@@ -334,6 +341,70 @@ class ZcashTooManyNotesException implements Exception {
 
   @override
   String toString() => describe('$sendableZatoshis zatoshis');
+}
+
+/// What the user is told of [error], of a send or of the wallet's node.
+/// [amount] words zatoshis as the views show an amount of the wallet's coin.
+///
+/// The errors of the Zcash backend name their class and count in zatoshis.
+/// The refusals a user runs into, and the failures to reach the node, are
+/// worded here, and the others are shown without the name of their class.
+String zcashErrorText(Object error, String Function(int zatoshis) amount) {
+  if (error is ZcashTooManyNotesException) {
+    return error.describe(amount(error.sendableZatoshis));
+  }
+  if (error is zcash.IronwoodSelectionException &&
+      error.refusal == zcash.IronwoodSelectionRefusal.insufficientFunds) {
+    return 'The funds this wallet can spend now do not cover the amount and '
+        'its fee. Funds received lately, the change of a send among them, '
+        'can be spent once they have ${zcashAnchorDepth + 1} confirmations.';
+  }
+  if (error is zcash.ProposalRoutingException &&
+      error.refusal == zcash.ProposalRoutingRefusal.transparentMemo) {
+    return 'A transparent address cannot take a memo. Send without the '
+        'memo, or to a shielded address.';
+  }
+  if (error is ZcashTorNotConnectedException) {
+    return 'Tor is not connected, and the Tor killswitch is on. Connect Tor, '
+        'or turn the killswitch off, in the Tor settings.';
+  }
+  if (error is ZcashNodeSettingsException) return error.message;
+  if (error is ZcashBroadcastRejectedException) {
+    return error.message.isEmpty
+        ? 'The node refused the transaction.'
+        : 'The node refused the transaction: ${error.message}';
+  }
+  if (error is ZcashNetworkMismatchException) {
+    return 'The node is on another Zcash network than this wallet. Choose '
+        'another node in the settings.';
+  }
+  if (error is ZcashReadinessTimeoutException ||
+      error is TimeoutException ||
+      error is SocketException ||
+      error is GrpcError ||
+      error is zcash.LightwalletdClientException ||
+      error is zcash.Socks5Exception) {
+    return 'The wallet could not reach its node, or the node did not answer '
+        'as it should. Check the internet connection, Tor if it is on, and '
+        'the node in the settings, then try again.';
+  }
+  final text = error.toString();
+  // The name of the error's class, or what Dart writes for a StateError or
+  // an ArgumentError in its place.
+  final name = RegExp(
+    r'^(?:(?:[A-Z]\w*)?(?:Exception|Error)|Bad state'
+    r'|Invalid argument(?:\(s\))?(?: \([^)]*\))?): ',
+  ).firstMatch(text);
+  if (name == null || name.end == text.length) return text;
+  final message = text
+      .substring(name.end)
+      // A whole number of zatoshis. One too large to be an amount is left
+      // as it is written.
+      .replaceAllMapped(RegExp(r'(?<![\d.])(\d+) zatoshis\b'), (match) {
+        final zatoshis = int.tryParse(match[1]!);
+        return zatoshis == null ? match[0]! : amount(zatoshis);
+      });
+  return message[0].toUpperCase() + message.substring(1);
 }
 
 abstract interface class ZcashWalletSendService {
