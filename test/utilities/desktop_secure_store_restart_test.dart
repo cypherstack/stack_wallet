@@ -10,7 +10,9 @@ import 'package:isar_community/isar.dart';
 import 'package:stack_wallet_backup/secure_storage.dart';
 import 'package:stackwallet/db/hive/db.dart';
 import 'package:stackwallet/models/isar/models/encrypted_string_value.dart';
+import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/providers/desktop/storage_crypto_handler_provider.dart';
+import 'package:stackwallet/providers/global/node_service_provider.dart';
 import 'package:stackwallet/providers/global/secure_store_provider.dart';
 import 'package:stackwallet/utilities/desktop_password_service.dart';
 import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
@@ -23,12 +25,30 @@ const _walletA = "wallet_a_mnemonic";
 const _walletB = "wallet_b_mnemonic";
 const _secretA = "synthetic words alpha";
 const _secretB = "synthetic words bravo";
+const _nodePassword = "synthetic node password";
+final _node = NodeModel(
+  host: "node.invalid",
+  port: 50002,
+  name: "synthetic node",
+  id: "synthetic_node",
+  useSSL: true,
+  enabled: true,
+  coinName: "bitcoin",
+  isFailover: false,
+  isDown: false,
+  torEnabled: true,
+  clearnetEnabled: true,
+  isPrimary: false,
+);
 
 void main() {
   late Directory root;
 
   setUpAll(() async {
     await initializeTestIsar();
+    if (!DB.instance.hive.isAdapterRegistered(12)) {
+      DB.instance.hive.registerAdapter(NodeModelAdapter());
+    }
     root = await Directory.systemTemp.createTemp("desktop_secure_store_");
     StackFileSystem.setDesktopOverrideDir(root.path);
   });
@@ -63,10 +83,11 @@ void main() {
 
       // Intro -> "Restore from backup" -> CreatePasswordView(restoreFromSWB).
       await _createPassword(session, "discarded password");
+      // The restore screen builds the node service once a backup decrypts.
+      final nodeService = session.read(nodeServiceChangeNotifierProvider);
 
       // ForgottenPassphraseRestoreFromSWB back button, in its order.
       await _desktopStore(session).close();
-      session.refresh(secureStoreProvider);
       await session.read(storageCryptoHandlerProvider).deleteBox();
       session.refresh(storageCryptoHandlerProvider);
       await DB.instance.init();
@@ -90,12 +111,18 @@ void main() {
         await session.read(secureStoreProvider).read(key: _walletA),
         _secretA,
       );
+      // Settings > Nodes > add a node with a password.
+      await nodeService.save(_node, _nodePassword, false);
       await _exit(session);
 
       final restarted = await _login("kept password");
       expect(
         await restarted.read(secureStoreProvider).read(key: _walletA),
         _secretA,
+      );
+      expect(
+        await _node.getPassword(restarted.read(secureStoreProvider)),
+        _nodePassword,
       );
       await _exit(restarted);
     },

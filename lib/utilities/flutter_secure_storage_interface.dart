@@ -63,7 +63,8 @@ abstract class SecureStorageInterface {
 
 class DesktopSecureStore {
   final StorageCryptoHandler Function() _handler;
-  late final Isar isar;
+  // Reopened by init() after close(): services keep this store for the session.
+  late Isar isar;
 
   DesktopSecureStore(StorageCryptoHandler handler) : _handler = (() => handler);
 
