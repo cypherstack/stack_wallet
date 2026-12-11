@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
@@ -105,9 +107,14 @@ ZcashWalletSnapshot _snapshot({
   );
 }
 
+/// A send of [_state]. With [alsoToOwn], it also pays that many zatoshis to
+/// 'uregtest1own', out of the change.
 zcash.IronwoodPendingSendState _pending({
   String broadcastState = 'acknowledged',
   int expiryHeight = 200,
+  String sourcePool = 'ironwood',
+  int alsoToOwn = 0,
+  String ownPool = 'ironwood',
 }) => zcash.IronwoodPendingSendState.fromJson({
   'pending_send_state_version': 2,
   'records': [
@@ -116,10 +123,10 @@ zcash.IronwoodPendingSendState _pending({
       'transaction': '00',
       'txid': _sendTxid,
       'selected_nullifiers': ['11' * 32],
-      'source_pool': 'ironwood',
+      'source_pool': sourcePool,
       'recipient': 'uregtest1destination',
       'actual_destination_pool': 'ironwood',
-      'amount_zatoshis': 1000000,
+      'amount_zatoshis': 1000000 + alsoToOwn,
       'fee_zatoshis': 20000,
       'expiry_height': expiryHeight,
       'created_height': 130,
@@ -131,6 +138,13 @@ zcash.IronwoodPendingSendState _pending({
           'actual_destination_pool': 'ironwood',
           'amount_zatoshis': 1000000,
         },
+        if (alsoToOwn > 0)
+          {
+            'encoded_recipient': 'uregtest1own',
+            'receiver_address': 'uregtest1own',
+            'actual_destination_pool': ownPool,
+            'amount_zatoshis': alsoToOwn,
+          },
       ],
     },
   ],
@@ -245,6 +259,202 @@ void main() {
       expect(ZcashStackStateMapper.isFeeUnknown(send), isFalse);
       expect(_sent(send), BigInt.from(1000000));
     });
+  });
+
+  test('a send that pays only the wallet\'s own address is a transfer to '
+      'self of the amount it paid', () {
+    BigInt received(TransactionV2 tx) =>
+        tx.getAmountReceivedInThisWallet(fractionDigits: 8).raw;
+
+    final unmined = _mapper
+        .transactions(
+          _history(),
+          pendingSends: _pending(),
+          chainHeight: 131,
+          ownAddresses: {'uregtest1destination'},
+        )
+        .last;
+    expect(unmined.txid, _sendTxid);
+    expect(unmined.type, TransactionType.sentToSelf);
+    expect(received(unmined), BigInt.from(1000000));
+    expect(unmined.getFee(fractionDigits: 8).raw, BigInt.from(20000));
+
+    // Mined, the wallet also receives the change: the amount stays the
+    // payment.
+    final mined = _mapper
+        .transactions(
+          _history(sendMinedAt: 131),
+          pendingSends: _pending(),
+          chainHeight: 131,
+          ownAddresses: {'uregtest1destination'},
+        )
+        .first;
+    expect(mined.txid, _sendTxid);
+    expect(mined.type, TransactionType.sentToSelf);
+    expect(received(mined), BigInt.from(1000000));
+    expect(mined.getFee(fractionDigits: 8).raw, BigInt.from(20000));
+
+    // To another address it is a send.
+    final other = _mapper
+        .transactions(
+          _history(sendMinedAt: 131),
+          pendingSends: _pending(),
+          chainHeight: 131,
+          ownAddresses: {'uregtest1other'},
+        )
+        .first;
+    expect(other.type, TransactionType.outgoing);
+    expect(_sent(other), BigInt.from(1000000));
+
+    // A move of transparent coins has no pending record, and the mapper has
+    // its fee from the wallet's record of it. This entry stands in for one:
+    // it spends 10000000 and receives 8980000, so with a fee of the
+    // difference all that was spent came back. The regtest suite maps a
+    // real move.
+    final move = _mapper
+        .transactions(
+          _history(sendMinedAt: 131),
+          moveFees: {_sendTxid: 1020000},
+        )
+        .first;
+    expect(move.type, TransactionType.sentToSelf);
+    expect(received(move), BigInt.from(8980000));
+    expect(move.getFee(fractionDigits: 8).raw, BigInt.from(1020000));
+  });
+
+  test('what a send pays the wallet as well as others is received, and not '
+      'sent', () {
+    BigInt received(TransactionV2 tx) =>
+        tx.getAmountReceivedInThisWallet(fractionDigits: 8).raw;
+    BigInt paidOut(TransactionV2 tx) => tx.outputs
+        .where((output) => !output.walletOwns)
+        .fold(BigInt.zero, (total, output) => total + output.value);
+
+    final unmined = _mapper
+        .transactions(
+          _history(),
+          pendingSends: _pending(alsoToOwn: 300000),
+          chainHeight: 131,
+          ownAddresses: {'uregtest1own'},
+        )
+        .last;
+    expect(unmined.txid, _sendTxid);
+    expect(unmined.type, TransactionType.outgoing);
+    expect(_sent(unmined), BigInt.from(1000000));
+    expect(received(unmined), BigInt.from(300000));
+    expect(paidOut(unmined), BigInt.from(1000000));
+
+    // Mined, the wallet receives the change with it: what it sent stays the
+    // same, and so does what it paid out.
+    final mined = _mapper
+        .transactions(
+          _history(sendMinedAt: 131),
+          pendingSends: _pending(alsoToOwn: 300000),
+          chainHeight: 131,
+          ownAddresses: {'uregtest1own'},
+        )
+        .first;
+    expect(mined.txid, _sendTxid);
+    expect(mined.type, TransactionType.outgoing);
+    expect(_sent(mined), BigInt.from(1000000));
+    expect(paidOut(mined), BigInt.from(1000000));
+  });
+
+  test('a recorded move is listed as not confirmed until a block holds '
+      'it', () {
+    final ZcashUnminedMove move = (
+      txid: _sendTxid,
+      movedZatoshis: 8980000,
+      feeZatoshis: 1020000,
+      pool: 'transparent',
+    );
+    final unmined = _mapper
+        .transactions(
+          _history(),
+          unminedMoves: [move],
+          timestamps: {_sendTxid: 1700000000},
+        )
+        .singleWhere((tx) => tx.txid == _sendTxid);
+    expect(unmined.height, isNull);
+    expect(unmined.timestamp, 1700000000);
+    expect(unmined.type, TransactionType.sentToSelf);
+    expect(
+      unmined.getAmountReceivedInThisWallet(fractionDigits: 8).raw,
+      BigInt.from(8980000),
+    );
+    expect(unmined.getFee(fractionDigits: 8).raw, BigInt.from(1020000));
+    expect(jsonDecode(unmined.otherData!)[ZcashStackStateMapper.poolsKey], [
+      'transparent',
+    ]);
+
+    // Once a block holds it, the row is the one of the history.
+    final mined = _mapper
+        .transactions(
+          _history(sendMinedAt: 131),
+          moveFees: {_sendTxid: 1020000},
+          unminedMoves: [move],
+        )
+        .where((tx) => tx.txid == _sendTxid);
+    expect(mined.single.height, 131);
+
+    // Until then its fee leaves the total, and what it moves is pending,
+    // as for a move from Sapling.
+    final snapshot = _snapshot();
+    final before = _mapper.balance(snapshot);
+    final moving = _mapper.balance(snapshot, unminedMoves: [move]);
+    expect(moving.total.raw, before.total.raw - BigInt.from(1020000));
+    expect(moving.spendable.raw, before.spendable.raw);
+    expect(
+      moving.pendingSpendable.raw,
+      before.pendingSpendable.raw + BigInt.from(8980000),
+    );
+    // Once a block holds it, the scanned state counts what it moved. The
+    // wallet still lists it while the state counts the coins it spent, read
+    // before that block: they leave the total.
+    final minedSnapshot = _snapshot(sendMinedAt: 131);
+    final coinsHeld = _mapper.balance(minedSnapshot, unminedMoves: [move]);
+    final coinsRead = _mapper.balance(minedSnapshot);
+    expect(
+      coinsHeld.total.raw,
+      coinsRead.total.raw - BigInt.from(8980000 + 1020000),
+    );
+    expect(coinsHeld.spendable.raw, coinsRead.spendable.raw);
+    expect(coinsHeld.pendingSpendable.raw, coinsRead.pendingSpendable.raw);
+
+    // It keeps the time it was first listed with.
+    final first = zcashHistoryTimestamps(
+      snapshot: _snapshot(),
+      pendingSends: null,
+      stored: const {},
+      now: 1700000000,
+      unminedMoves: [move],
+    );
+    expect(first[_sendTxid], 1700000000);
+    final later = zcashHistoryTimestamps(
+      snapshot: _snapshot(),
+      pendingSends: null,
+      stored: {_sendTxid: unmined},
+      now: 1700000900,
+      unminedMoves: [move],
+    );
+    expect(later[_sendTxid], 1700000000);
+  });
+
+  test('a mined move whose coins were read before its block is a transfer '
+      'to self', () {
+    // The history has only what the move brought to Ironwood.
+    TransactionV2 row({Map<String, int> moveFees = const {}}) => _mapper
+        .transactions(_history(), moveFees: moveFees)
+        .singleWhere((tx) => tx.txid == _receiveTxid);
+    final move = row(moveFees: {_receiveTxid: 15000});
+    expect(move.type, TransactionType.sentToSelf);
+    expect(move.getFee(fractionDigits: 8).raw, BigInt.from(15000));
+    expect(
+      move.getAmountReceivedInThisWallet(fractionDigits: 8).raw,
+      BigInt.from(10000000),
+    );
+    // Without the wallet's record of the move, it is a payment received.
+    expect(row().type, TransactionType.incoming);
   });
 
   test('a send without the wallet\'s record includes its fee in the '
@@ -367,6 +577,31 @@ void main() {
       }
     });
 
+    test('keeps what a send pays the wallet in the total, pending only when '
+        'it pays Ironwood', () {
+      final snapshot = _snapshot(otherNote: true);
+      Balance paying(String pool) => _mapper.balance(
+        snapshot,
+        pendingSends: _pending(alsoToOwn: 300000, ownPool: pool),
+        ownAddresses: {'uregtest1own'},
+      );
+
+      // Of the note of 10000000, 1000000 is paid to another and 20000 is
+      // the fee: the rest is the wallet's, the change of 8680000 and the
+      // 300000 paid to it.
+      final ironwood = paying('ironwood');
+      expect(ironwood.total.raw, BigInt.from(13980000));
+      expect(ironwood.spendable.raw, BigInt.from(5000000));
+      expect(ironwood.pendingSpendable.raw, BigInt.from(8980000));
+
+      // Paid to its Sapling address, it is moved to Ironwood as other
+      // Sapling funds are: in the total, and never spendable as it is.
+      final sapling = paying('sapling');
+      expect(sapling.total.raw, BigInt.from(13980000));
+      expect(sapling.spendable.raw, BigInt.from(5000000));
+      expect(sapling.pendingSpendable.raw, BigInt.from(8680000));
+    });
+
     test('is the scanned balance again once the send is mined', () {
       final snapshot = _snapshot(sendMinedAt: 131);
 
@@ -423,6 +658,63 @@ void main() {
       expect(balance.spendable.raw, BigInt.zero);
       expect(balance.pendingSpendable.raw, BigInt.from(8980000));
       expect(balance.blockedTotal.raw, BigInt.zero);
+    });
+
+    test('an unmined move from Sapling costs its fee, and what it moves is '
+        'pending', () {
+      // The wallet holds the Ironwood note of ten million and a Sapling
+      // note of two million, which a move to its own address spends.
+      final state = _state();
+      state.sapling.apply(
+        zcash.ZcashScanResult(
+          scannedBlocks: 12,
+          discoveredNotes: 1,
+          totalValue: 2000000,
+          scannedHeightRange: const zcash.CompactBlockScanRange(
+            start: 120,
+            end: 131,
+          ),
+          notes: [
+            zcash.ZcashScannedNote(
+              height: 120,
+              tx: _receiveTxid,
+              output: 0,
+              value: 2000000,
+              pool: 'sapling',
+              nullifier: _sourceNullifier,
+              commitmentPosition: 0,
+              blockHash: _blockHash,
+            ),
+          ],
+        ),
+        accountFingerprint: 'account-a',
+      );
+      final snapshot = ZcashWalletSnapshot(
+        chainHeight: 131,
+        balance: state.balance(),
+        history: state.history(),
+        spendableNotes: ZcashWalletSnapshot.spendableNotesOf(state),
+        unanchoredNotes: ZcashWalletSnapshot.unanchoredNotesOf(state, 131),
+        saplingNotes: ZcashWalletSnapshot.saplingNotesOf(state),
+      );
+      expect(snapshot.saplingNotes, {_sourceNullifier: 2000000});
+
+      final before = _mapper.balance(snapshot);
+      expect(before.total.raw, BigInt.from(12000000));
+      expect(before.spendable.raw, BigInt.from(10000000));
+      expect(before.blockedTotal.raw, BigInt.from(2000000));
+
+      // The record names the Sapling note, whose nullifier an Ironwood note
+      // of the wallet happens to share: only the Sapling one is its source.
+      final moving = _mapper.balance(
+        snapshot,
+        pendingSends: _pending(sourcePool: 'sapling'),
+        ownAddresses: {'uregtest1destination'},
+      );
+      expect(moving.total.raw, BigInt.from(11980000));
+      expect(moving.spendable.raw, BigInt.from(10000000));
+      expect(moving.pendingSpendable.raw, BigInt.from(1980000));
+      expect(moving.blockedTotal.raw, BigInt.zero);
     });
 
     test('keeps what an unmined send pays to the wallet itself', () {

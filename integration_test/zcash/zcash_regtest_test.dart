@@ -132,9 +132,12 @@ Future<ZcashWallet> wallet(
     mnemonicPassphrase: '',
   ) as ZcashWallet;
   _open.add(wallet);
+  // Two blocks at a time, so that the witnesses of a move are carried from
+  // one scan into the next.
   wallet.configureSendService(
     const ZcashProductionWalletSendService(
       spendMaterialProvider: _CountingMaterials(),
+      witnessChunkBlocks: 2,
     ),
   );
   wallet.configureRegtestConsensus(
@@ -614,6 +617,107 @@ void main() {
       expect(bob.info.cachedBalance.total, bobBefore.total + zec(amount ~/ 4));
       expect(bob.info.cachedBalance.spendable, bobBefore.spendable);
       expect(received(await row(bob, saplingTxid)), zec(amount ~/ 4));
+
+      // Bob moves the Sapling funds to Ironwood, where a send can spend
+      // them, once they are below the anchor of a move.
+      expect((await bob.movableFunds())[ZcashMovablePool.sapling], zec(0));
+      // Deep enough for the witness scan of the move to take three pieces.
+      await chain.mine(zcashAnchorDepth + 4);
+      await sync(bob);
+      expect(
+        (await bob.movableFunds())[ZcashMovablePool.sapling],
+        zec(amount ~/ 4),
+      );
+      final fromSapling = await bob.prepareMoveToIronwood(
+        ZcashMovablePool.sapling,
+      );
+      final saplingMoved = fromSapling.recipients!.single.amount;
+      expect(fromSapling.recipients!.single.address, await address(bob));
+      // The move takes all of it.
+      expect(saplingMoved + fromSapling.fee!, zec(amount ~/ 4));
+      final saplingMoveTxid = (await bob.confirmSend(txData: fromSapling))
+          .txid!;
+      await chain.waitForMempool(saplingMoveTxid);
+      // The notes are held by the move until it is mined.
+      expect((await bob.movableFunds())[ZcashMovablePool.sapling], zec(0));
+      await chain.mine(1);
+      await sync(bob);
+      expect(
+        bob.info.cachedBalance.total,
+        bobBefore.total + zec(amount ~/ 4) - fromSapling.fee!,
+      );
+      // What was moved is pending until it is below the anchor of a send.
+      expect(bob.info.cachedBalance.spendable, bobBefore.spendable);
+      expect(bob.info.cachedBalance.pendingSpendable, saplingMoved);
+      await chain.mine(zcashAnchorDepth);
+      await sync(bob);
+      expect(
+        bob.info.cachedBalance.spendable,
+        bobBefore.spendable + saplingMoved,
+      );
+      final saplingMove = await row(bob, saplingMoveTxid);
+      expect(saplingMove.type, TransactionType.sentToSelf);
+      expect(received(saplingMove), saplingMoved);
+      expect(fee(saplingMove), fromSapling.fee);
+
+      // A payment to the transparent receiver of Bob's address, which he
+      // moves to Ironwood as well.
+      final bobTransparent = zcash
+          .inventoryUnifiedAddressReceivers(
+            address: await address(bob),
+            network: zcash.ZcashNetwork.regtest,
+          )
+          .receivers
+          .firstWhere(
+            (receiver) => receiver.kind == zcash.ZcashAddressReceiverType.p2pkh,
+          )
+          .address!;
+      await sync(alice);
+      final toTransparent = await alice.prepareSend(
+        txData: payment(bobTransparent, zec(amount ~/ 8)),
+      );
+      final transparentTxid = (await alice.confirmSend(txData: toTransparent))
+          .txid!;
+      await chain.waitForMempool(transparentTxid);
+      await chain.mine(1);
+      await sync(bob);
+      final bobShielded = bob.info.cachedBalance.spendable;
+      expect(
+        (await bob.movableFunds())[ZcashMovablePool.transparent],
+        zec(amount ~/ 8),
+      );
+      final fromTransparent = await bob.prepareMoveToIronwood(
+        ZcashMovablePool.transparent,
+      );
+      final transparentMoved = fromTransparent.recipients!.single.amount;
+      expect(transparentMoved + fromTransparent.fee!, zec(amount ~/ 8));
+      final transparentMoveTxid = (await bob.confirmSend(
+        txData: fromTransparent,
+      )).txid!;
+      await chain.waitForMempool(transparentMoveTxid);
+      // The coins are held by the move until it is mined, and the move is
+      // listed as not confirmed.
+      expect((await bob.movableFunds())[ZcashMovablePool.transparent], zec(0));
+      await sync(bob);
+      final unminedMove = await row(bob, transparentMoveTxid);
+      expect(unminedMove.height, isNull);
+      expect(unminedMove.type, TransactionType.sentToSelf);
+      expect(received(unminedMove), transparentMoved);
+      expect(fee(unminedMove), fromTransparent.fee);
+      await chain.mine(1 + zcashAnchorDepth);
+      await sync(bob);
+      expect(bob.info.cachedBalance.spendable, bobShielded + transparentMoved);
+      expect((await bob.movableFunds())[ZcashMovablePool.transparent], zec(0));
+      // The history of the address holds the move that spends from it,
+      // which is where the wallet's transparent refresh learns of the spend.
+      expect(
+        await chain.transparentHistory(bobTransparent),
+        containsAll([transparentTxid, transparentMoveTxid]),
+      );
+      final transparentMove = await row(bob, transparentMoveTxid);
+      expect(transparentMove.type, TransactionType.sentToSelf);
+      expect(received(transparentMove), transparentMoved);
+      expect(fee(transparentMove), fromTransparent.fee);
     });
   }, timeout: const Timeout(Duration(minutes: 15)));
 }

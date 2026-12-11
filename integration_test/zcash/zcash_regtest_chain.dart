@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fixnum/fixnum.dart';
 import 'package:path/path.dart' as path;
 import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
@@ -174,6 +175,34 @@ class ZcashRegtestChain {
   /// The time in the header of the block at [height], in seconds.
   Future<int> blockTime(int height) async =>
       (await _zebra.getBlockHeader('$height')).time;
+
+  /// The txids lightwalletd lists for the transparent [address] up to the
+  /// tip, as the wallet reads its history: the transactions that pay it and
+  /// those that spend from it.
+  Future<Set<String>> transparentHistory(String address) async {
+    final raw = await _lightwalletdClient
+        .getTaddressTxids(
+          zcash.TransparentAddressBlockFilter(
+            address: address,
+            range: zcash.BlockRange(
+              start: zcash.BlockID(height: Int64(1)),
+              end: zcash.BlockID(height: Int64(await height())),
+            ),
+          ),
+        )
+        .toList();
+    return {
+      for (final transaction in raw)
+        zcash
+            .transactionTxid(
+              txHex: [
+                for (final byte in transaction.data)
+                  byte.toRadixString(16).padLeft(2, '0'),
+              ].join(),
+            )
+            .txid,
+    };
+  }
 
   /// Mines [blocks] blocks, each with whatever the mempool holds, and returns
   /// once lightwalletd serves the last of them.
