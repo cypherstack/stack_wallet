@@ -73,6 +73,7 @@ import '../../widgets/invalid_address_text.dart';
 import '../../widgets/rounded_white_container.dart';
 import '../../widgets/slatepack_method_toggle.dart';
 import '../../widgets/stack_dialog.dart';
+import '../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../widgets/stack_text_field.dart';
 import '../../widgets/textfield_icon_button.dart';
 import '../address_book_views/address_book_view.dart';
@@ -1581,12 +1582,7 @@ class _SendViewState extends ConsumerState<SendView>
                               ),
                               controller: cryptoAmountController,
                               focusNode: _cryptoFocus,
-                              keyboardType: Util.isDesktop
-                                  ? null
-                                  : const TextInputType.numberWithOptions(
-                                      signed: false,
-                                      decimal: true,
-                                    ),
+                              keyboardType: AmountKeypadHost.keyboardType,
                               textAlign: TextAlign.right,
                               inputFormatters: [
                                 AmountInputFormatter(
@@ -1652,12 +1648,7 @@ class _SendViewState extends ConsumerState<SendView>
                                 ),
                                 controller: baseAmountController,
                                 focusNode: _baseFocus,
-                                keyboardType: Util.isDesktop
-                                    ? null
-                                    : const TextInputType.numberWithOptions(
-                                        signed: false,
-                                        decimal: true,
-                                      ),
+                                keyboardType: AmountKeypadHost.keyboardType,
                                 textAlign: TextAlign.right,
                                 inputFormatters: [
                                   AmountInputFormatter(

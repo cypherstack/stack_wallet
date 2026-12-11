@@ -36,6 +36,7 @@ import '../../utilities/logger.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
+import '../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -388,9 +389,7 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
                         height: 1.8,
                       )
                     : STextStyles.field(context),
-                keyboardType: Util.isDesktop
-                    ? null
-                    : const TextInputType.numberWithOptions(decimal: true),
+                keyboardType: AmountKeypadHost.keyboardType,
                 inputFormatters: [
                   AmountInputFormatter(
                     controller: amountController,

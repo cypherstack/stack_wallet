@@ -23,6 +23,7 @@ import '../../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../../widgets/custom_buttons/draggable_switch_button.dart';
 import '../../../../widgets/rounded_white_container.dart';
 import '../../../stack_privacy_calls.dart';
+import 'decimal_separator_select_sheet.dart';
 import 'logging_settings_view.dart';
 import 'manage_coin_units/manage_coin_units_view.dart';
 import 'manage_explorer_view.dart';
@@ -48,7 +49,8 @@ class AdvancedSettingsView extends StatelessWidget {
           title: Text("Advanced", style: STextStyles.navBarTitle(context)),
         ),
         body: SafeArea(
-          child: Padding(
+          // On a short screen the rows go below the bottom.
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -353,6 +355,59 @@ class AdvancedSettingsView extends StatelessWidget {
                         ],
                       ),
                     ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                RoundedWhiteContainer(
+                  padding: const EdgeInsets.all(0),
+                  child: Consumer(
+                    builder: (_, ref, __) {
+                      return RawMaterialButton(
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            Constants.size.circularBorderRadius,
+                          ),
+                        ),
+                        onPressed: () {
+                          showModalBottomSheet<dynamic>(
+                            backgroundColor: Colors.transparent,
+                            context: context,
+                            shape: const RoundedRectangleBorder(
+                              borderRadius: BorderRadius.vertical(
+                                top: Radius.circular(20),
+                              ),
+                            ),
+                            builder: (_) => const DecimalSeparatorSelectSheet(),
+                          );
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 20,
+                          ),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text.rich(
+                              TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: "Decimal separator",
+                                    style: STextStyles.titleBold12(context),
+                                  ),
+                                  TextSpan(
+                                    text:
+                                        "\n${chosenDecimalSeparatorName(ref)}",
+                                    style: STextStyles.label(context)
+                                        .copyWith(fontSize: 15.0),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ],

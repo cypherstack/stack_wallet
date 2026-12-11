@@ -74,6 +74,7 @@ import '../../../../widgets/icon_widgets/x_icon.dart';
 import '../../../../widgets/slatepack_method_toggle.dart';
 import '../../../../widgets/invalid_address_text.dart';
 import '../../../../widgets/rounded_container.dart';
+import '../../../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../../../widgets/stack_text_field.dart';
 import '../../../../widgets/textfield_icon_button.dart';
 import '../../../coin_control/desktop_coin_control_use_dialog.dart';
@@ -1214,12 +1215,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
           key: const Key("amountInputFieldCryptoTextFieldKey"),
           controller: cryptoAmountController,
           focusNode: _cryptoFocus,
-          keyboardType: Util.isDesktop
-              ? null
-              : const TextInputType.numberWithOptions(
-                  signed: false,
-                  decimal: true,
-                ),
+          keyboardType: AmountKeypadHost.keyboardType,
           textAlign: TextAlign.right,
           inputFormatters: [
             AmountInputFormatter(
@@ -1276,12 +1272,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             key: const Key("amountInputFieldFiatTextFieldKey"),
             controller: baseAmountController,
             focusNode: _baseFocus,
-            keyboardType: Util.isDesktop
-                ? null
-                : const TextInputType.numberWithOptions(
-                    signed: false,
-                    decimal: true,
-                  ),
+            keyboardType: AmountKeypadHost.keyboardType,
             textAlign: TextAlign.right,
             inputFormatters: [
               AmountInputFormatter(

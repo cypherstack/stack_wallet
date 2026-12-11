@@ -163,9 +163,29 @@ class MockLocaleService extends _i1.Mock implements _i12.LocaleService {
   ) as String);
 
   @override
+  String get deviceDecimalSeparator => (super.noSuchMethod(
+    Invocation.getter(#deviceDecimalSeparator),
+    returnValue: _i13.dummyValue<String>(
+      this,
+      Invocation.getter(#deviceDecimalSeparator),
+    ),
+  ) as String);
+
+  @override
   bool get hasListeners =>
       (super.noSuchMethod(Invocation.getter(#hasListeners), returnValue: false)
           as bool);
+
+  @override
+  void useDecimalSeparator(String? decimalSeparator, {bool? notify = true}) =>
+      super.noSuchMethod(
+        Invocation.method(
+          #useDecimalSeparator,
+          [decimalSeparator],
+          {#notify: notify},
+        ),
+        returnValueForMissingStub: null,
+      );
 
   @override
   _i8.Future<void> loadLocale({bool? notify = true}) => (super.noSuchMethod(
@@ -173,6 +193,18 @@ class MockLocaleService extends _i1.Mock implements _i12.LocaleService {
     returnValue: _i8.Future<void>.value(),
     returnValueForMissingStub: _i8.Future<void>.value(),
   ) as _i8.Future<void>);
+
+  @override
+  void follow() => super.noSuchMethod(
+    Invocation.method(#follow, []),
+    returnValueForMissingStub: null,
+  );
+
+  @override
+  void dispose() => super.noSuchMethod(
+    Invocation.method(#dispose, []),
+    returnValueForMissingStub: null,
+  );
 
   @override
   void addListener(_i14.VoidCallback? listener) => super.noSuchMethod(
@@ -183,12 +215,6 @@ class MockLocaleService extends _i1.Mock implements _i12.LocaleService {
   @override
   void removeListener(_i14.VoidCallback? listener) => super.noSuchMethod(
     Invocation.method(#removeListener, [listener]),
-    returnValueForMissingStub: null,
-  );
-
-  @override
-  void dispose() => super.noSuchMethod(
-    Invocation.method(#dispose, []),
     returnValueForMissingStub: null,
   );
 

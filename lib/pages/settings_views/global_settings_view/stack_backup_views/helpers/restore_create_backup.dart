@@ -266,6 +266,7 @@ abstract class SWB {
       prefs['useBiometrics'] = _prefs.useBiometrics;
       prefs['hasPin'] = _prefs.hasPin;
       prefs['language'] = _prefs.language;
+      prefs['decimalSeparator'] = _prefs.decimalSeparator;
       prefs['showFavoriteWallets'] = _prefs.showFavoriteWallets;
       prefs['wifiOnly'] = _prefs.wifiOnly;
       prefs['syncType'] = _prefs.syncType.name;
@@ -1165,6 +1166,11 @@ abstract class SWB {
     }
   }
 
+  /// Restores the preferences of a backup, as [restoreStackWalletJSON] does.
+  @visibleForTesting
+  static Future<void> restorePrefsForTesting(Map<String, dynamic> prefs) =>
+      _restorePrefs(prefs);
+
   static Future<void> _restorePrefs(Map<String, dynamic> prefs) async {
     final _prefs = Prefs.instance;
     await _prefs.init();
@@ -1172,6 +1178,10 @@ abstract class SWB {
     // _prefs.useBiometrics = prefs['useBiometrics'] as bool;
     // _prefs.hasPin = prefs['hasPin'] as bool;
     _prefs.language = prefs['language'] as String;
+    // A backup from before this setting restores the device's separator.
+    _prefs.decimalSeparator = Prefs.decimalSeparatorFrom(
+      prefs['decimalSeparator'],
+    );
     _prefs.showFavoriteWallets = prefs['showFavoriteWallets'] as bool;
     _prefs.wifiOnly = prefs['wifiOnly'] as bool;
     _prefs.syncType = prefs['syncType'] == "currentWalletOnly"

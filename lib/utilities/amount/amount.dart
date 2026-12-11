@@ -130,19 +130,12 @@ class Amount {
     required String locale,
   }) {
     final decimalSeparator = _decimalSeparator(locale);
-    // Editable input accepts only the locale's decimal separator.
-    if (decimalSeparator != "." && value.contains(".")) {
+    final parts = value.split(decimalSeparator);
+    if (parts.length > 2 || parts.any((part) => part.contains("."))) {
       return "";
     }
-    String normalized = value.replaceAll(decimalSeparator, ".");
-    // A single trailing separator after digits reads as the number typed so
-    // far ("1." == 1); separator-only input stays invalid.
-    if (normalized.endsWith(".") &&
-        normalized.length > 1 &&
-        !normalized.substring(0, normalized.length - 1).contains(".")) {
-      normalized = normalized.substring(0, normalized.length - 1);
-    }
-    return normalized;
+    // A complete trailing separator after digits reads as the whole amount.
+    return parts.last.isEmpty ? parts.first : parts.join(".");
   }
 
   static String _decimalSeparator(String locale) =>

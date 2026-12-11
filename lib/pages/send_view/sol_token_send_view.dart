@@ -42,6 +42,7 @@ import '../../wallets/isar/providers/solana/current_sol_token_wallet_provider.da
 import '../../wallets/isar/providers/solana/sol_token_balance_provider.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
+import '../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../widgets/background.dart';
 import '../../widgets/calculating_future_builder.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -873,12 +874,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
                               ),
                               controller: cryptoAmountController,
                               focusNode: _cryptoFocus,
-                              keyboardType: Util.isDesktop
-                                  ? null
-                                  : const TextInputType.numberWithOptions(
-                                      signed: false,
-                                      decimal: true,
-                                    ),
+                              keyboardType: AmountKeypadHost.keyboardType,
                               textAlign: TextAlign.right,
                               inputFormatters: [
                                 AmountInputFormatter(
@@ -931,12 +927,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
                                 ),
                                 controller: baseAmountController,
                                 focusNode: _baseFocus,
-                                keyboardType: Util.isDesktop
-                                    ? null
-                                    : const TextInputType.numberWithOptions(
-                                        signed: false,
-                                        decimal: true,
-                                      ),
+                                keyboardType: AmountKeypadHost.keyboardType,
                                 textAlign: TextAlign.right,
                                 inputFormatters: [
                                   AmountInputFormatter(

@@ -42,6 +42,7 @@ import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
 import '../../wallets/wallet/intermediate/bip39_hd_wallet.dart';
+import '../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/blue_text_button.dart';
 import '../../widgets/custom_loading_overlay.dart';
@@ -1018,12 +1019,7 @@ class _BuyFormState extends ConsumerState<BuyForm> {
               //     ? _BuyFormState.minFiat.toStringAsFixed(2) ?? '50.00'
               //     : _BuyFormState.minCrypto.toStringAsFixed(8),
               focusNode: _buyAmountFocusNode,
-              keyboardType: Util.isDesktop
-                  ? null
-                  : const TextInputType.numberWithOptions(
-                      signed: false,
-                      decimal: true,
-                    ),
+              keyboardType: AmountKeypadHost.keyboardType,
               textAlign: TextAlign.left,
               inputFormatters: [
                 AmountInputFormatter(
