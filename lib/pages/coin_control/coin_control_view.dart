@@ -28,11 +28,13 @@ import '../../utilities/constants.dart';
 import '../../utilities/text_styles.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/wallet/impl/namecoin_wallet.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../wallets/wallet/wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../widgets/animated_widgets/rotate_icon.dart';
 import '../../widgets/app_bar_field.dart';
 import '../../widgets/background.dart';
+import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../widgets/custom_buttons/dropdown_button.dart';
 import '../../widgets/desktop/primary_button.dart';
@@ -44,6 +46,7 @@ import '../../widgets/rounded_white_container.dart';
 import '../../widgets/toggle.dart';
 import 'utxo_card.dart';
 import 'utxo_details_view.dart';
+import 'zcash_coin_move.dart';
 
 enum CoinControlViewType { manage, use }
 
@@ -83,9 +86,51 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
   final Set<UTXO> _selectedBlocked = {};
 
   Future<void> _refreshBalance() async {
-    final coinControlInterface =
-        ref.read(pWallets).getWallet(widget.walletId) as CoinControlInterface;
-    await coinControlInterface.updateBalance();
+    final wallet = ref.read(pWallets).getWallet(widget.walletId);
+    // A freeze changes nothing in the balance of a Zcash wallet, whose
+    // balance update is a sync.
+    if (wallet is ZcashWallet) return;
+    await (wallet as CoinControlInterface).updateBalance();
+  }
+
+  bool _moving = false;
+
+  /// Moves the selected coins of a Zcash wallet to its Ironwood funds.
+  Future<void> _moveToIronwood(ZcashWallet wallet) async {
+    if (_moving) return;
+    _moving = true;
+    try {
+      final coins = [
+        for (final coin in _selectedAvailable)
+          ?MainDB.instance.isar.utxos
+              .where()
+              .idEqualTo(coin.id)
+              .findFirstSync(),
+      ];
+      if (coins.length != _selectedAvailable.length) {
+        // A selected coin is no longer listed: a move or a refresh took it.
+        // Nothing is moved, and the user selects again from what is listed.
+        setState(_selectedAvailable.clear);
+        return;
+      }
+      await moveZcashCoinsToIronwood(
+        context,
+        wallet: wallet,
+        coins: coins,
+        // The selection ends where the confirmation begins: a move that is
+        // handed to a node takes its coins out of the list, and a selection
+        // of them would name rows that are gone.
+        onPrepared: () {
+          if (mounted) setState(_selectedAvailable.clear);
+        },
+        onSuccess: () {},
+      );
+    } finally {
+      _moving = false;
+      // The coins are listed again from the wallet's rows, which a move that
+      // may have reached the node, and the refresh after it, take some of.
+      if (mounted) setState(() {});
+    }
   }
 
   bool _isConfirmed(UTXO utxo, int currentChainHeight, Wallet wallet) {
@@ -131,6 +176,8 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
         .minConfirms;
 
     final coin = ref.watch(pWalletCoin(widget.walletId));
+    final wallet = ref.watch(pWallets).getWallet(widget.walletId);
+    final zcashWallet = wallet is ZcashWallet ? wallet : null;
     final currentHeight = ref.watch(pWalletChainHeight(widget.walletId));
     final locale = ref.watch(
       localeServiceChangeNotifierProvider.select((value) => value.locale),
@@ -286,9 +333,16 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
                         if (!_isSearching)
                           RoundedWhiteContainer(
                             child: Text(
-                              "This option allows you to control, freeze, and utilize "
-                              "outputs at your discretion. Tap the output circle to "
-                              "select.",
+                              zcashWallet != null
+                                  ? "These are the transparent coins of this "
+                                        "wallet. Select coins to move them "
+                                        "to Ironwood, or freeze a coin to "
+                                        "keep it out of every move. Tap the "
+                                        "output circle to select."
+                                  : "This option allows you to control, "
+                                        "freeze, and utilize outputs at your "
+                                        "discretion. Tap the output circle to "
+                                        "select.",
                               style: STextStyles.w500_14(context).copyWith(
                                 color: Theme.of(context)
                                     .extension<StackColors>()!
@@ -645,26 +699,47 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
                     ),
                     child: Padding(
                       padding: const EdgeInsets.all(16),
-                      child: SecondaryButton(
-                        label: _showBlocked ? "Unfreeze" : "Freeze",
-                        onPressed: () async {
-                          if (_showBlocked) {
-                            await MainDB.instance.putUTXOs(
-                              _selectedBlocked
-                                  .map((e) => e.copyWith(isBlocked: false))
-                                  .toList(),
-                            );
-                            _selectedBlocked.clear();
-                          } else {
-                            await MainDB.instance.putUTXOs(
-                              _selectedAvailable
-                                  .map((e) => e.copyWith(isBlocked: true))
-                                  .toList(),
-                            );
-                            _selectedAvailable.clear();
-                          }
-                          setState(() {});
-                        },
+                      child: ConditionalParent(
+                        // The available coins of a Zcash wallet can be
+                        // moved to Ironwood as well.
+                        condition: zcashWallet != null && !_showBlocked,
+                        // The longer label gets the wider button: in equal
+                        // halves it does not fit a narrow phone.
+                        builder: (freeze) => Row(
+                          children: [
+                            Expanded(flex: 3, child: freeze),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              flex: 5,
+                              child: PrimaryButton(
+                                key: const Key("zcash_coin_move"),
+                                label: "Move to Ironwood",
+                                onPressed: () => _moveToIronwood(zcashWallet!),
+                              ),
+                            ),
+                          ],
+                        ),
+                        child: SecondaryButton(
+                          label: _showBlocked ? "Unfreeze" : "Freeze",
+                          onPressed: () async {
+                            if (_showBlocked) {
+                              await MainDB.instance.putUTXOs(
+                                _selectedBlocked
+                                    .map((e) => e.copyWith(isBlocked: false))
+                                    .toList(),
+                              );
+                              _selectedBlocked.clear();
+                            } else {
+                              await MainDB.instance.putUTXOs(
+                                _selectedAvailable
+                                    .map((e) => e.copyWith(isBlocked: true))
+                                    .toList(),
+                              );
+                              _selectedAvailable.clear();
+                            }
+                            setState(() {});
+                          },
+                        ),
                       ),
                     ),
                   ),

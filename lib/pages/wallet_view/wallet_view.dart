@@ -1151,8 +1151,12 @@ class _WalletViewState extends ConsumerState<WalletView> {
                           );
                         },
                       ),
-                    if (wallet is CoinControlInterface &&
-                        wallet is! SalviumWallet &&
+                    // A Zcash wallet has coin control for its transparent
+                    // coins, which it moves to Ironwood. Its sends spend
+                    // none of them.
+                    if (((wallet is CoinControlInterface &&
+                                wallet is! SalviumWallet) ||
+                            wallet.cryptoCurrency is Zcash) &&
                         ref.watch(
                           prefsChangeNotifierProvider.select(
                             (value) => value.enableCoinControl,
