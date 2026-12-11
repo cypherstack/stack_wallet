@@ -28,6 +28,7 @@ import '../../../../pages/send_view/send_form/address.dart';
 import '../../../../pages/send_view/sub_widgets/building_transaction_dialog.dart';
 import '../../../../pages/send_view/sub_widgets/multi_recipient.dart';
 import '../../../../pages/slatepack/slatepack_send_flow.dart';
+import '../../../../pages/slatepack/slatepack_recipient_field.dart';
 import '../../../../providers/providers.dart';
 import '../../../../providers/ui/fee_rate_type_state_provider.dart';
 import '../../../../providers/ui/preview_tx_button_state_provider.dart';
@@ -112,6 +113,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
 
   @override
   late TextEditingController sendToController;
+  final _slatepackRecipientController = TextEditingController();
   @override
   late TextEditingController cryptoAmountController;
   late TextEditingController baseAmountController;
@@ -129,6 +131,11 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
 
   late final bool usesSlatepacks;
   bool _creatingSlatepack = false;
+
+  String? get _directSendAddressHint {
+    final wallet = ref.read(pWallets).getWallet(walletId);
+    return wallet is SlatepackInterface ? wallet.directSendAddressHint : null;
+  }
 
   String? _note;
   String? _onChainNote;
@@ -229,8 +236,17 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     final nonce = nonceInput.value;
 
     final wallet = ref.read(pWallets).getWallet(walletId);
-    final isSlatepackSend =
-        wallet is SlatepackInterface && ref.read(pIsSlatepack(walletId));
+    final slatepackWallet = wallet is SlatepackInterface ? wallet : null;
+    final selectedSlatepack =
+        slatepackWallet != null && ref.read(pIsSlatepack(walletId));
+    // Slatepack mode hides the address field, so an address left in it must
+    // not choose the recipient.
+    final manualAddressRecipient = selectedSlatepack
+        ? null
+        : slatepackWallet?.manualSlatepackRecipientForAddress(
+            sendToAddress ?? "",
+          );
+    final isSlatepackSend = selectedSlatepack || manualAddressRecipient != null;
 
     if (isSlatepackSend) {
       FocusScope.of(context).unfocus();
@@ -239,14 +255,25 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
       if (_creatingSlatepack) return;
       _creatingSlatepack = true;
       try {
+        final slatepackRecipient = _slatepackRecipientController.text.trim();
         final created = await SlatepackSendFlow.run(
           context: context,
-          wallet: wallet,
+          wallet: slatepackWallet!,
           amount: amount,
-          message: "",
-          localNote: "",
+          recipientAddress:
+              manualAddressRecipient ??
+              (slatepackWallet.supportsSlatepackRecipient &&
+                      slatepackRecipient.isNotEmpty
+                  ? slatepackRecipient
+                  : null),
+          // Slatepack mode hides the note fields; an address-tab send keeps
+          // any note that came with the address.
+          message: selectedSlatepack ? "" : _onChainNote ?? "",
+          localNote: selectedSlatepack ? "" : _note ?? "",
           db: ref.read(mainDBProvider),
           format: ref.read(pAmountFormatter(wallet.cryptoCurrency)).format,
+          // As Send all fills it in.
+          sendAll: amount == wallet.info.cachedBalance.spendable,
         );
         if (created && mounted) clearSendForm();
       } finally {
@@ -254,7 +281,6 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
       }
       return;
     }
-
     String? openAlias;
     String? resolvedAddress;
     final application = coin.openAliasApplication;
@@ -699,6 +725,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     baseAmountController.text = "";
     memoController.text = "";
     nonceController.text = "";
+    _slatepackRecipientController.text = "";
     syncFeeAmount(null);
     clearAddress();
   }
@@ -955,6 +982,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     _feeAmount.dispose();
 
     sendToController.dispose();
+    _slatepackRecipientController.dispose();
     cryptoAmountController.dispose();
     baseAmountController.dispose();
     memoController.dispose();
@@ -1025,6 +1053,11 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
         ref.watch(pWallets).getWallet(walletId) is CoinControlInterface &&
         ref.watch(pWallets).getWallet(walletId) is! SalviumWallet &&
         (showPrivateBalance ? balType == BalanceType.public : true);
+    final isManualSlatepackCreation =
+        ref.watch(pIsSlatepack(widget.walletId)) ||
+        (wallet is SlatepackInterface &&
+            wallet.manualSlatepackRecipientForAddress(sendToAddress ?? "") !=
+                null);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1055,6 +1088,17 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                 height: 60, // Provide an explicit height to avoid infinite constraints
                 child: SlatepackMethodToggle(walletId: walletId),
               ),
+            ),
+          ),
+
+        if (usesSlatepacks &&
+            ref.watch(pIsSlatepack(widget.walletId)) &&
+            (wallet as SlatepackInterface).supportsSlatepackRecipient)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: SlatepackRecipientField(
+              controller: _slatepackRecipientController,
+              coin: coin,
             ),
           ),
 
@@ -1411,7 +1455,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
               ),
               decoration:
                   standardInputDecoration(
-                    "Enter ${coin.ticker} address",
+                    _directSendAddressHint ?? "Enter ${coin.ticker} address",
                     _addressFocusNode,
                     context,
                     desktopMed: true,
@@ -1707,7 +1751,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                 (!needsEthFee || ethFee != null);
             return PrimaryButton(
               buttonHeight: ButtonHeight.l,
-              label: isSlatepackMode && wallet is SlatepackInterface
+              label: isManualSlatepackCreation && wallet is SlatepackInterface
                   ? "Create ${wallet.slatepackTerms.noun}"
                   : "Preview send",
               enabled: enabled,

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grin_native/grin_native.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
+import 'package:stackwallet/pages/exchange_view/choose_address_from_stack_view.dart';
 import 'package:stackwallet/wallets/crypto_currency/coins/grin_checkpoints.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 
@@ -73,6 +74,32 @@ void main() {
       addressBackend: _ThrowingBackend(),
     );
     expect(throwing.validateAddress('grin1abc'), isFalse);
+  });
+
+  test('an exchange is never offered a Grin wallet address', () {
+    expect(exchangeAddressUnavailableReason(main), contains('Slatepack'));
+    expect(
+      exchangeAddressUnavailableReason(Bitcoin(CryptoCurrencyNetwork.main)),
+      isNull,
+    );
+  });
+
+  test('a swap fills in a wallet address only for its own coin, and never '
+      'a Grin one', () {
+    final btc = Bitcoin(CryptoCurrencyNetwork.main);
+    expect(
+      canFillExchangeAddressFromWallet(walletCoin: btc, ticker: 'btc'),
+      isTrue,
+    );
+    // A swap started from a Grin wallet with no GRIN listing has Bitcoin.
+    expect(
+      canFillExchangeAddressFromWallet(walletCoin: main, ticker: 'BTC'),
+      isFalse,
+    );
+    expect(
+      canFillExchangeAddressFromWallet(walletCoin: main, ticker: 'GRIN'),
+      isFalse,
+    );
   });
 
   test('isSlatepack', () {

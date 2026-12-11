@@ -77,6 +77,49 @@ Future<void> showSlatepackOkDialog({
   }
 }
 
+/// Asks whether to go ahead, on mobile and desktop, without popping
+/// [DesktopHomeView] off the root navigator. True only for [confirmLabel].
+Future<bool> showSlatepackConfirmDialog({
+  required BuildContext context,
+  required String title,
+  required String message,
+  String confirmLabel = "Continue",
+}) async {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final route = DialogRoute<bool>(
+    context: context,
+    themes: InheritedTheme.capture(from: context, to: navigator.context),
+    builder: (dialogContext) {
+      final colors = Theme.of(dialogContext).extension<StackColors>()!;
+      return StackDialog(
+        title: title,
+        message: message,
+        width: Util.isDesktop ? 400 : null,
+        leftButton: TextButton(
+          style: colors.getSecondaryEnabledButtonStyle(dialogContext),
+          onPressed: () => Navigator.of(dialogContext).pop(false),
+          child: Text(
+            "Cancel",
+            style: STextStyles.button(dialogContext)
+                .copyWith(color: colors.accentColorDark),
+          ),
+        ),
+        rightButton: TextButton(
+          style: colors.getPrimaryEnabledButtonStyle(dialogContext),
+          onPressed: () => Navigator.of(dialogContext).pop(true),
+          child: Text(confirmLabel, style: STextStyles.button(dialogContext)),
+        ),
+      );
+    },
+  );
+  final result = await navigator.push(route);
+  await route.completed;
+  if (navigator.mounted) {
+    await WidgetsBinding.instance.endOfFrame;
+  }
+  return result ?? false;
+}
+
 /// Shows a slatepack screen as a dialog: a [DesktopDialog] on desktop, a
 /// bottom sheet style [StackDialogBase] on mobile.
 Future<T?> showSlatepackPopup<T>({

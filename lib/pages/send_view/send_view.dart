@@ -55,6 +55,7 @@ import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
 import '../../wallets/wallet/impl/salvium_wallet.dart';
+import '../../wallets/wallet/wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -78,6 +79,7 @@ import '../../widgets/stack_text_field.dart';
 import '../../widgets/textfield_icon_button.dart';
 import '../address_book_views/address_book_view.dart';
 import '../coin_control/coin_control_view.dart';
+import '../slatepack/slatepack_recipient_field.dart';
 import '../slatepack/slatepack_send_flow.dart';
 import 'confirm_transaction_view.dart';
 import 'send_form/address.dart';
@@ -119,6 +121,7 @@ class _SendViewState extends ConsumerState<SendView>
 
   @override
   late TextEditingController sendToController;
+  final _slatepackRecipientController = TextEditingController();
   @override
   late TextEditingController cryptoAmountController;
   late TextEditingController baseAmountController;
@@ -327,9 +330,17 @@ class _SendViewState extends ConsumerState<SendView>
   Future<void> _previewTransaction() async {
     if (_creatingSlatepack) return;
     var lockedSlatepack = false;
-    final earlyWallet = ref.read(pWallets).getWallet(walletId);
-    final earlySlatepack =
-        earlyWallet is SlatepackInterface && ref.read(pIsSlatepack(walletId));
+    // A Grin address on the Address tab is also a Slatepack recipient, so it
+    // takes the same manual flow as the Slatepack tab.
+    bool usesSlatepackFlow(Wallet wallet) =>
+        wallet is SlatepackInterface &&
+        (ref.read(pIsSlatepack(walletId)) ||
+            wallet.manualSlatepackRecipientForAddress(sendToAddress ?? "") !=
+                null);
+
+    final earlySlatepack = usesSlatepackFlow(
+      ref.read(pWallets).getWallet(walletId),
+    );
     if (earlySlatepack) {
       _creatingSlatepack = true;
       lockedSlatepack = true;
@@ -340,21 +351,34 @@ class _SendViewState extends ConsumerState<SendView>
       await Future<void>.delayed(const Duration(milliseconds: 100));
       if (!mounted) return;
       final wallet = ref.read(pWallets).getWallet(walletId);
-      final isSlatepackSend =
-          wallet is SlatepackInterface && ref.read(pIsSlatepack(walletId));
+      final isSlatepackSend = usesSlatepackFlow(wallet);
       if (isSlatepackSend != earlySlatepack) return;
-      if (isSlatepackSend) {
+      if (isSlatepackSend && wallet is SlatepackInterface) {
         if (modalRouteOfUnwatched(context)?.isCurrent != true) return;
         final Amount? amount = ref.read(pSendAmount);
         if (amount == null || amount <= Amount.zero) return;
+        // Slatepack mode hides the address field, so an address left in it
+        // must not choose the recipient.
+        final manualAddressRecipient = ref.read(pIsSlatepack(walletId))
+            ? null
+            : wallet.manualSlatepackRecipientForAddress(sendToAddress ?? "");
+        final slatepackRecipient = _slatepackRecipientController.text.trim();
         final created = await SlatepackSendFlow.run(
           context: context,
           wallet: wallet,
           amount: amount,
+          recipientAddress:
+              manualAddressRecipient ??
+              (wallet.supportsSlatepackRecipient &&
+                      slatepackRecipient.isNotEmpty
+                  ? slatepackRecipient
+                  : null),
           message: onChainNoteController.text,
           localNote: noteController.text,
           db: ref.read(mainDBProvider),
           format: ref.read(pAmountFormatter(wallet.cryptoCurrency)).format,
+          // As Send all fills it in.
+          sendAll: amount == ref.read(pWalletBalance(walletId)).spendable,
         );
         if (created && mounted) clearSendForm();
         return;
@@ -747,6 +771,7 @@ class _SendViewState extends ConsumerState<SendView>
     onChainNoteController.text = "";
     feeController.text = "";
     memoController.text = "";
+    _slatepackRecipientController.text = "";
     clearAddress();
   }
 
@@ -876,6 +901,7 @@ class _SendViewState extends ConsumerState<SendView>
     cryptoAmountController.removeListener(onCryptoAmountChanged);
 
     sendToController.dispose();
+    _slatepackRecipientController.dispose();
     cryptoAmountController.dispose();
     baseAmountController.dispose();
     noteController.dispose();
@@ -964,6 +990,12 @@ class _SendViewState extends ConsumerState<SendView>
     final isSlatepackMode =
         _slatepackWallet != null && ref.watch(pIsSlatepack(widget.walletId));
     final slateNoun = _slatepackWallet?.slatepackTerms.noun;
+    final isManualSlatepackCreation =
+        isSlatepackMode ||
+        _slatepackWallet?.manualSlatepackRecipientForAddress(
+              sendToAddress ?? "",
+            ) !=
+            null;
     // Preserve the existing mobile UI: Epic exposes its on-chain note field;
     // MWC only exposed that field on desktop before this refactor.
     final showOnChainNote = coin is Epiccash;
@@ -1134,6 +1166,16 @@ class _SendViewState extends ConsumerState<SendView>
                               const SizedBox(height: 16),
                             ],
 
+                            if (isSlatepackMode &&
+                                _slatepackWallet!
+                                    .supportsSlatepackRecipient) ...[
+                              SlatepackRecipientField(
+                                controller: _slatepackRecipientController,
+                                coin: coin,
+                              ),
+                              const SizedBox(height: 16),
+                            ],
+
                             if (!isSlatepackMode)
                               Row(
                                 mainAxisAlignment:
@@ -1220,7 +1262,9 @@ class _SendViewState extends ConsumerState<SendView>
                                   style: STextStyles.field(context),
                                   decoration:
                                       standardInputDecoration(
-                                        "Enter ${coin.ticker} address",
+                                        _slatepackWallet
+                                                ?.directSendAddressHint ??
+                                            "Enter ${coin.ticker} address",
                                         _addressFocusNode,
                                         context,
                                       ).copyWith(
@@ -1885,7 +1929,7 @@ class _SendViewState extends ConsumerState<SendView>
                               ),
                             ),
                             const SizedBox(height: 12),
-                            if (hasFees)
+                            if (hasFees && !isManualSlatepackCreation)
                               Text(
                                 coin is Xelis || coin is Grin || hasCustomFee
                                     ? "Transaction fee"
@@ -1893,8 +1937,10 @@ class _SendViewState extends ConsumerState<SendView>
                                 style: STextStyles.smallMed12(context),
                                 textAlign: TextAlign.left,
                               ),
-                            if (hasFees) const SizedBox(height: 8),
-                            if (coin is Xelis || coin is Grin)
+                            if (hasFees && !isManualSlatepackCreation)
+                              const SizedBox(height: 8),
+                            if (!isManualSlatepackCreation &&
+                                (coin is Xelis || coin is Grin))
                               Padding(
                                 padding: const EdgeInsets.all(12),
                                 child: Text(
@@ -1902,7 +1948,7 @@ class _SendViewState extends ConsumerState<SendView>
                                   style: STextStyles.itemSubtitle(context),
                                 ),
                               )
-                            else if (hasFees)
+                            else if (hasFees && !isManualSlatepackCreation)
                               Stack(
                                 children: [
                                   TextField(
@@ -2062,7 +2108,8 @@ class _SendViewState extends ConsumerState<SendView>
                                               context,
                                             ),
                                   child: Text(
-                                    isSlatepackMode && slateNoun != null
+                                    isManualSlatepackCreation &&
+                                            slateNoun != null
                                         ? "Create $slateNoun"
                                         : "Preview",
                                     style: STextStyles.button(context),
