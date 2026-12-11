@@ -494,9 +494,9 @@ abstract final class SlatepackImportFlow {
     );
     if (confirmed != true || !context.mounted) return false;
 
-    // Finalizing a send signs the payment, so Grin asks for the same unlock
-    // as a send or an invoice payment. Finalizing an invoice receives.
-    if (!invoice && wallet.cryptoCurrency is Grin) {
+    // Finalizing a send signs the payment, so it asks for the same unlock as
+    // a send or an invoice payment. Finalizing an invoice receives.
+    if (!invoice) {
       final unlocked = await authenticateSlatepackSpend(
         context,
         coin: wallet.cryptoCurrency,
