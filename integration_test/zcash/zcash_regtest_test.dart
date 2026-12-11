@@ -553,6 +553,17 @@ void main() {
       expect(bobIncoming.height, sentAt);
       expect(received(bobIncoming), zec(amount));
 
+      // The memo: Alice has it on file with her send. Bob reads it from the
+      // transaction, which the node hands him. Neither row in the database
+      // holds it, and the payment to Alice had none.
+      expect(await alice.memoOf(sendTxid, minedHeight: sentAt), 'for bob');
+      expect(await bob.memoOf(sendTxid, minedHeight: sentAt), 'for bob');
+      expect(await alice.memoOf(funding.txid, minedHeight: fundedAt), isNull);
+      // The rows as the database holds them once the memos were read.
+      for (final tx in [await row(alice, sendTxid), await row(bob, sendTxid)]) {
+        expect('$tx', isNot(contains('for bob')));
+      }
+
       // Bob can spend what he received, once it is below the anchor.
       await chain.mine(zcashAnchorDepth);
       await sync(alice);
@@ -598,6 +609,10 @@ void main() {
       expect(sent(restoredSend), zec(amount + paidFee));
       expect(ZcashStackStateMapper.isFeeUnknown(restoredSend), isTrue);
       expect(fee(restoredSend), zec(0));
+      // The memo of the send, which was on file with it, it reads from the
+      // chain: the output paid to Bob is encrypted to the outgoing viewing
+      // key of the wallet that paid it.
+      expect(await restored.memoOf(sendTxid, minedHeight: sentAt), 'for bob');
 
       // Pay a Sapling address, which is proven with the Sapling parameters.
       final bobSapling =
@@ -610,16 +625,28 @@ void main() {
       expect(bobSapling, startsWith('zregtestsapling1'));
       final bobBefore = bob.info.cachedBalance;
       final toSapling = await alice.prepareSend(
-        txData: payment(bobSapling, zec(amount ~/ 4)),
+        txData: payment(bobSapling, zec(amount ~/ 4), memo: 'sapling for bob'),
       );
       final saplingTxid = (await alice.confirmSend(txData: toSapling)).txid!;
       await chain.waitForMempool(saplingTxid);
       await chain.mine(1);
+      final saplingAt = await chain.height();
       await sync(bob);
       // Sapling funds count towards the total. A send spends Ironwood notes.
       expect(bob.info.cachedBalance.total, bobBefore.total + zec(amount ~/ 4));
       expect(bob.info.cachedBalance.spendable, bobBefore.spendable);
       expect(received(await row(bob, saplingTxid)), zec(amount ~/ 4));
+      // Bob reads the memo with his Sapling key, and the restored wallet
+      // reads the memo of what it paid, which is encrypted to its Sapling
+      // outgoing viewing key.
+      expect(
+        await bob.memoOf(saplingTxid, minedHeight: saplingAt),
+        'sapling for bob',
+      );
+      expect(
+        await restored.memoOf(saplingTxid, minedHeight: saplingAt),
+        'sapling for bob',
+      );
 
       // Bob moves the Sapling funds to Ironwood, where a send can spend
       // them, once they are below the anchor of a move.
