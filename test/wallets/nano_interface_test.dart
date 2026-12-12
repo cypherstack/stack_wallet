@@ -31,6 +31,37 @@ void main() {
     );
   });
 
+  test('Nano receive state builds on the account_info frontier balance', () {
+    // the frontier is an unconfirmed receive of 10 on top of a confirmed 5:
+    // account_info reports the balance at that frontier, 15
+    final state = parseNanoReceiveState({
+      'frontier': 'frontier',
+      'representative': 'representative',
+      'balance': '15',
+      'confirmed_balance': '5',
+    }, BigInt.from(3));
+
+    expect(state.frontier, 'frontier');
+    expect(state.representative, 'representative');
+    expect(state.balanceAfterReceive, BigInt.from(18));
+    expect(
+      () => parseNanoReceiveState({'frontier': 'frontier'}, BigInt.one),
+      throwsA(
+        predicate((e) => e.toString().contains('Invalid account_info balance')),
+      ),
+    );
+  });
+
+  test('Nano receive state opens an account that is not found', () {
+    final state = parseNanoReceiveState({
+      'error': 'Account not found',
+    }, BigInt.from(7));
+
+    expect(state.frontier, isNull);
+    expect(state.representative, isNull);
+    expect(state.balanceAfterReceive, BigInt.from(7));
+  });
+
   test('Nano history paging keeps every page', () {
     final first = mergeNanoHistoryPage({
       'history': [
