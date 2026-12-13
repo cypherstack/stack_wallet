@@ -15,16 +15,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../providers/desktop/current_desktop_menu_item.dart';
 import '../providers/global/active_wallet_provider.dart';
-import '../providers/global/auto_swb_service_provider.dart';
 import '../providers/global/notifications_provider.dart';
 import '../providers/global/prefs_provider.dart';
-import '../providers/global/wallets_provider.dart';
-import '../providers/ui/transaction_filter_provider.dart';
 import '../providers/ui/unread_notifications_provider.dart';
 import '../route_generator.dart';
 import '../themes/stack_colors.dart';
-import '../utilities/enums/backup_frequency_type.dart';
 import '../utilities/idle_monitor.dart';
+import '../utilities/logout_wallet.dart';
 import '../utilities/prefs.dart';
 import '../widgets/background.dart';
 import '../widgets/onetime_popups/native_library_warning_dialog.dart';
@@ -180,24 +177,9 @@ class _DesktopHomeViewState extends ConsumerState<DesktopHomeView> {
         ref.read(prevDesktopMenuItemProvider.state).state == newKey) {
       Navigator.of(myStackViewNavKey.currentContext!)
           .popUntil(ModalRoute.withName(MyStackView.routeName));
-      if (ref.read(currentWalletIdProvider.state).state != null) {
-        final wallet = ref
-            .read(pWallets)
-            .getWallet(ref.read(currentWalletIdProvider)!);
-
-        if (wallet.shouldAutoSync) {
-          wallet.shouldAutoSync = false;
-        }
-        ref.read(transactionFilterProvider.state).state = null;
-        if (ref.read(prefsChangeNotifierProvider).isAutoBackupEnabled &&
-            ref.read(prefsChangeNotifierProvider).backupFrequencyType ==
-                BackupFrequencyType.afterClosingAWallet) {
-          ref.read(autoSWBServiceProvider).doBackup();
-        }
-
-        // ref.read(managerProvider.notifier).isActiveWallet = false;
-        // TODO: call exit here?
-        // wallet.exit(); ??
+      final walletId = ref.read(currentWalletIdProvider);
+      if (walletId != null) {
+        logoutWallet(ref, walletId);
       }
     }
     ref.read(prevDesktopMenuItemProvider.state).state = newKey;

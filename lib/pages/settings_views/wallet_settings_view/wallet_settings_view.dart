@@ -23,7 +23,6 @@ import '../../../models/keys/view_only_wallet_data.dart';
 import '../../../models/mwcmqs_config_model.dart';
 import '../../../notifications/show_flush_bar.dart';
 import '../../../providers/global/wallets_provider.dart';
-import '../../../providers/ui/transaction_filter_provider.dart';
 import '../../../route_generator.dart';
 import '../../../services/event_bus/events/global/node_connection_status_changed_event.dart';
 import '../../../services/event_bus/events/global/wallet_sync_status_changed_event.dart';
@@ -31,6 +30,7 @@ import '../../../services/event_bus/global_event_bus.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/assets.dart';
 import '../../../utilities/if_not_already.dart';
+import '../../../utilities/logout_wallet.dart';
 import '../../../utilities/show_loading.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
@@ -369,6 +369,7 @@ class _WalletSettingsViewState extends ConsumerState<WalletSettingsView> {
           title: Text("Settings", style: STextStyles.navBarTitle(context)),
         ),
         body: _WalletSettingsViewBody(
+          walletId: walletId,
           children: [
             SettingsListButton(
               iconAssetName: Assets.svg.addressBook,
@@ -559,8 +560,12 @@ class _WalletSettingsViewState extends ConsumerState<WalletSettingsView> {
 }
 
 class _WalletSettingsViewBody extends StatelessWidget {
-  const _WalletSettingsViewBody({super.key, required this.children});
+  const _WalletSettingsViewBody({
+    required this.walletId,
+    required this.children,
+  });
 
+  final String walletId;
   final List<Widget> children;
 
   @override
@@ -592,10 +597,7 @@ class _WalletSettingsViewBody extends StatelessWidget {
                           builder: (_, ref, __) {
                             return TextButton(
                               onPressed: () {
-                                ref
-                                        .read(transactionFilterProvider.state)
-                                        .state =
-                                    null;
+                                logoutWallet(ref, walletId);
 
                                 Navigator.of(context).popUntil(
                                   ModalRoute.withName(HomeView.routeName),

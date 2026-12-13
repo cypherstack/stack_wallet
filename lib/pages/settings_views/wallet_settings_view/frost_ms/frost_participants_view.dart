@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
-import '../../../../pages_desktop_specific/my_stack_view/exit_to_my_stack_button.dart';
+import '../../../../pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/logout_to_my_stack_button.dart';
 import '../../../../providers/db/main_db_provider.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/assets.dart';
@@ -38,10 +38,10 @@ class FrostParticipantsView extends ConsumerWidget {
       condition: Util.isDesktop,
       builder: (child) => DesktopScaffold(
         background: Theme.of(context).extension<StackColors>()!.background,
-        appBar: const DesktopAppBar(
+        appBar: DesktopAppBar(
           isCompactHeight: false,
-          leading: AppBarBackButton(),
-          trailing: ExitToMyStackButton(),
+          leading: const AppBarBackButton(),
+          trailing: LogoutToMyStackButton(walletId: walletId),
         ),
         body: SizedBox(width: 480, child: child),
       ),
