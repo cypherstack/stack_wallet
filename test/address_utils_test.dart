@@ -226,9 +226,25 @@ void main() {
     }
   });
 
-  test("a line break in a message is part of the request", () {
-    const text = "bitcoin:$firoAddress?message=Rent\nMay&amount=2";
-    final request = requestFor(bitcoin, text);
+  test("a line after a request that ends in its message is left out", () {
+    for (final later in [
+      "Thanks!",
+      "see https://shop.example/?ref=1&amount=500",
+    ]) {
+      final request = requestFor(
+        bitcoin,
+        "bitcoin:$btcAddress?amount=2&message=Rent\n$later",
+      );
+
+      expect((request?.message, request?.amount), ("Rent", "2"), reason: later);
+    }
+  });
+
+  test("a line break written in a message is part of it", () {
+    final request = requestFor(
+      bitcoin,
+      "bitcoin:$btcAddress?message=Rent%0AMay&amount=2",
+    );
 
     expect((request?.message, request?.amount), ("Rent\nMay", "2"));
   });
