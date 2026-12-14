@@ -59,8 +59,10 @@ The two Rust versions (Xelis and the DNSSEC resolver) and the Xcode version that
 builds need are set at the top of `flake.nix`. The shell exports them as `STACK_RUST_VERSION`, `STACK_DNSSEC_RUST_VERSION` and
 `STACK_XCODE_VERSION`, which `make` reads. `make toolchain` shows them. Flutter and Go come
 from the pinned nixpkgs: change its revision in `flake.nix`, then run `nix flake lock`.
-`flutter --version` in the shell shows its Flutter; upstream CI's is in the `Dockerfile`, and
-the two can differ.
+The shell selects the Flutter major/minor release from the app's constraint in
+`scripts/app_config/templates/pubspec.template.yaml`. The nixpkgs revision fixes the patch
+release. Run `flutter --version` in the shell to see both the Flutter and Dart versions.
+The CI image pins its Flutter version in the `Dockerfile`.
 
 ## Reproducibility
 

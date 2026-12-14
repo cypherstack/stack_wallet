@@ -6,7 +6,7 @@
     # versions. To bump it, edit the rev below and run `nix flake lock`
     # (`--update-input` cannot move a rev-pinned URL), then re-test
     # `make build-macos` and `make build-linux`.
-    nixpkgs.url = "github:NixOS/nixpkgs/b1b875982b17dabde9b4a37f3e229e74913e6db3";
+    nixpkgs.url = "github:NixOS/nixpkgs/5845f98838c97f955775009bea141c8e442b692c";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
@@ -15,6 +15,21 @@
       let
         pkgs = import nixpkgs { inherit system; };
         lib = pkgs.lib;
+        # flutter_test pins Dart packages to the SDK. Use the app's Flutter
+        # major/minor line, with the patch release fixed by flake.lock.
+        flutterSeries =
+          let
+            pubspec = builtins.readFile ./scripts/app_config/templates/pubspec.template.yaml;
+            # Match the version constraint, skipping the separate flutter SDK dependency.
+            parseLine = line:
+              builtins.match " +flutter:[ \t]+[\"']?\\^([0-9]+)\\.([0-9]+)\\.[0-9]+[\"']?[[:space:]]*"
+                (builtins.head (lib.splitString "#" line));
+          in lib.findFirst (series: series != null) null (map parseLine (lib.splitString "\n" pubspec));
+        flutterSdk = if flutterSeries == null then
+          throw "Expected a Flutter constraint of the form ^x.y.z in pubspec.template.yaml"
+        else
+          pkgs.flutterPackages."v${lib.concatStringsSep "_" flutterSeries}"
+            or (throw "Update the nixpkgs pin to provide Flutter ${lib.concatStringsSep "." flutterSeries}");
         # The versions this repository builds with. This is the only place they are
         # written down: the dev shell installs the Rust toolchains and exports all of
         # them as STACK_* variables, which the Makefile reads. Flutter and Go come from
@@ -25,7 +40,7 @@
         clangMajor = lib.versions.major pkgs.llvmPackages.clang.version;
 
         commonPackages = with pkgs; [
-          flutter
+          flutterSdk
           go
           rustup
           sccache
@@ -74,7 +89,7 @@
         # Google's Android SDK programs (NDK, CMake, Ninja, aapt2) are built for generic
         # Linux. NixOS has no loader at the usual path, so `make build-android` runs the
         # APK build inside this FHS environment there.
-        packages = lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        packages = { flutter-sdk = flutterSdk; } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
           android-fhs = pkgs.buildFHSEnv {
             name = "stack-android-fhs";
             targetPkgs = p: with p; [ zlib stdenv.cc.cc.lib ncurses5 libxcrypt-legacy which ];

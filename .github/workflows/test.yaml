@@ -328,3 +328,10 @@ jobs:
             git checkout -q build_316
             if make require-version VERSION=0.0.0 BUILD_NUM=300 >/dev/null 2>&1; then echo 'at build_316, BUILD_NUM=300 must be refused' >&2; exit 1; fi
           )
+      - name: Resolve Stack Wallet dependencies with the flake's Flutter SDK
+        run: |
+          NIX_INSTALL_YES=1 make bootstrap-nix
+          . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+          printf 'yes\n' | nix --extra-experimental-features 'nix-command flakes' shell .#flutter-sdk \
+            --command bash scripts/build_app.sh -v 0.0.1 -b 1 -p linux -a stack_wallet -d -i
+          git diff --exit-code -- pubspec.lock
