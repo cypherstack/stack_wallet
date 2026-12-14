@@ -54,7 +54,7 @@ void main() {
   });
 
   group("payment requests", () {
-    allCases.test("a scanned payment request fills the address and the "
+    coinCases.test("a scanned payment request fills the address and the "
         "amount", (f) async {
       await f.scan("${f.request}?amount=2");
       expect(f.address, f.view.address);
@@ -63,7 +63,10 @@ void main() {
 
     [mobileEthToken].test("a scanned payment request may follow a line "
         "break", (f) async {
-      await f.scan("\nethereum:$ethAddress?amount=2");
+      await f.scan(
+        "\nethereum:${testEthContract.address}/transfer?address=$ethAddress"
+        "&uint256=2e6",
+      );
       expect(f.address, ethAddress);
       expect(f.amount, "2");
     });
@@ -571,5 +574,136 @@ void main() {
       f,
       "This payment request has a payment ID, which this wallet cannot send",
     );
+  });
+
+  group("an EIP-681 payment request", () {
+    final contract = testEthContract.address;
+    final transfer = "ethereum:$contract/transfer?address=$ethAddress";
+
+    onEthereum.test("for ether fills in its value", (f) async {
+      await f.scan("ethereum:$ethAddress?value=2.014e18");
+      expect(f.address, ethAddress);
+      expect(f.amount, "2.014");
+    });
+
+    for (final (what, query) in [
+      ("with an amount", "&uint256=1e6"),
+      ("without an amount", ""),
+    ]) {
+      onEthereum.test("for a token $what is refused", (f) async {
+        await f.scan("$transfer$query");
+        _expectRefused(f, "This payment request is for a token, not ETH");
+      });
+    }
+
+    onEthereum.test("for another network is refused", (f) async {
+      await f.scan("ethereum:$ethAddress@137?value=1e18");
+      _expectRefused(
+        f,
+        "This payment request is for another network (chain ID 137)",
+      );
+    });
+
+    for (final (how, enter) in [
+      ...(_entries),
+      ("typed", (SendForm form, String text) => form.type(text)),
+    ]) {
+      ethTokenCases.test("for the token $how fills in its amount in the "
+          "token's decimals", (f) async {
+        await enter(f, "$transfer&uint256=2.5e6");
+        expect(f.address, ethAddress);
+        expect(f.amount, "2.5");
+      });
+    }
+
+    ethTokenCases.test("for the token names it in any case", (f) async {
+      await f.scan(
+        "ethereum:0x${contract.substring(2).toUpperCase()}/transfer"
+        "?address=$ethAddress&uint256=1e6",
+      );
+      expect(f.amount, "1");
+    });
+
+    ethTokenCases.test("for ether with an amount is refused on a token's "
+        "screen", (f) async {
+      await f.scan("ethereum:$ethAddress?value=1e18");
+      _expectRefused(f, "This payment request is for ETH, not USDT");
+    });
+
+    ethTokenCases.test("for another token is refused", (f) async {
+      await f.scan(
+        "ethereum:0x${"1" * 40}/transfer?address=$ethAddress&uint256=1",
+      );
+      _expectRefused(f, "This payment request is for another token, not USDT");
+    });
+  });
+
+  group("a Solana Pay payment request", () {
+    final mint = testSolContract.address;
+
+    for (final (what, query) in [
+      ("with an amount", "amount=1&"),
+      ("without an amount", ""),
+    ]) {
+      onSolana.test("for a token $what is refused", (f) async {
+        await f.scan("solana:$solAddress?${query}spl-token=$mint");
+        _expectRefused(f, "This payment request is for a token, not SOL");
+      });
+    }
+
+    for (final (how, enter) in [
+      ...(_entries),
+      ("typed", (SendForm form, String text) => form.type(text)),
+    ]) {
+      solTokenCases.test("for the token $how fills in its amount", (f) async {
+        await enter(f, splRequest);
+        expect(f.address, solAddress);
+        expect(f.amount, "2");
+      });
+    }
+
+    onSolana.test("with a reference is refused", (f) async {
+      await f.scan(
+        "solana:$solAddress?amount=1"
+        "&reference=82ZJ7nbGpixjeDCmEhUcmwXYfvurzAgGdtSMuHnUgyny",
+      );
+      _expectRefused(
+        f,
+        "This payment request needs a reference, which this wallet cannot "
+        "add",
+      );
+    });
+
+    solTokenCases.test("for SOL with an amount is refused on a token's "
+        "screen", (f) async {
+      await f.scan("solana:$solAddress?amount=1");
+      _expectRefused(f, "This payment request is for SOL, not USDT");
+    });
+
+    solTokenCases.test("for another token is refused", (f) async {
+      await f.scan("solana:$solAddress?amount=1&spl-token=$solAddress");
+      _expectRefused(f, "This payment request is for another token, not USDT");
+    });
+  });
+
+  group("a SEP-0007 payment request", () {
+    onStellar.test("fills in its address, amount and memo", (f) async {
+      await f.scan(
+        "web+stellar:pay?destination=${f.view.address}&amount=1.5"
+        "&memo=Order-123&memo_type=MEMO_TEXT",
+      );
+      expect(f.address, f.view.address);
+      expect(f.amount, "1.5");
+      expect(f.memo, "Order-123");
+    });
+
+    onStellar.test("for the test network is refused on the main "
+        "network", (f) async {
+      await f.scan(
+        "web+stellar:pay?destination=${f.view.address}&amount=1"
+        "&network_passphrase=Test%20SDF%20Network%20%3B%20September%202015",
+      );
+      _expectRefused(f, "This payment request is for another network");
+    });
   });
 }

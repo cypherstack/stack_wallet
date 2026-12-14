@@ -17,7 +17,11 @@ import 'logger.dart';
 import 'payment_uri/payment_uri.dart';
 
 export 'payment_uri/payment_uri.dart'
-    show PaymentRequestRead, PaymentUriData, PaymentUriRecipient;
+    show
+        PaymentRequestRead,
+        PaymentUriData,
+        PaymentUriRecipient,
+        PaymentUriToken;
 
 class AddressUtils {
   static String condenseAddress(String address) {
@@ -184,9 +188,23 @@ class AddressUtils {
     required String address,
     String? amount,
     String? message,
+    CryptoCurrencyNetwork network = CryptoCurrencyNetwork.main,
+  }) => PaymentUriFormat.forScheme(scheme).buildPayment(
+    scheme,
+    address,
+    amount: amount,
+    message: message,
+    network: network,
+  );
+
+  static String buildTokenPaymentUriString({
+    required String scheme,
+    required String address,
+    required PaymentUriToken token,
+    String? amount,
   }) =>
       PaymentUriFormat.forScheme(scheme)
-          .buildPayment(scheme, address, amount: amount, message: message);
+          .buildTokenPayment(scheme, address, token: token, amount: amount);
 
   /// returns empty if bad data
   static Map<String, dynamic> decodeQRSeedData(String data) {
