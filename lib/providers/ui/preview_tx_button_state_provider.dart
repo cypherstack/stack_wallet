@@ -10,12 +10,9 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../utilities/amount/amount.dart';
 import '../../utilities/enums/slatepack_method.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../global/wallets_provider.dart';
-
-final pSendAmount = StateProvider.autoDispose<Amount?>((_) => null);
 
 final pOpReturnData = StateProvider.autoDispose<String?>((_) => null);
 
