@@ -20,13 +20,15 @@ class SolanaPayUriFormat extends GenericUriFormat {
       );
     }
     final values = parsed.queryParametersAll;
-    // The wallet must add each reference to the transfer, by which the
-    // payee finds the payment; this wallet cannot.
-    if (values.containsKey("reference")) {
-      throw const PaymentUriRefusal(
-        "This payment request needs a reference, which this wallet cannot "
-        "add",
-      );
+    // The keys the transfer must hold, by which the payee finds the payment:
+    // each is 32 bytes in base58.
+    final references = values["reference"] ?? const <String>[];
+    for (final reference in references) {
+      try {
+        Ed25519HDPublicKey.fromBase58(reference);
+      } catch (_) {
+        throw FormatException("Invalid Solana Pay reference: $reference");
+      }
     }
     // Each parameter this wallet reads is given at most once.
     for (final key in ["amount", "label", "message", "memo", "spl-token"]) {
@@ -39,18 +41,15 @@ class SolanaPayUriFormat extends GenericUriFormat {
       uri,
       allowMultipleRecipients: allowMultipleRecipients,
     );
-    // The mint of the token to pay, or none for SOL.
-    final mints = values["spl-token"];
-    if (mints == null) {
-      return request;
-    }
     return PaymentUriData(
       scheme: request.scheme,
       recipients: request.recipients,
       message: request.message,
       paymentId: request.paymentId,
       additionalParams: request.additionalParams,
-      token: mints.single,
+      // The mint of the token to pay, or none for SOL.
+      token: values["spl-token"]?.single,
+      references: references,
     );
   }
 

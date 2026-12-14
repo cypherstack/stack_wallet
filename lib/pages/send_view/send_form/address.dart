@@ -47,6 +47,9 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// Why the payment request in the address field is not used.
   String? requestRefusal;
 
+  /// The Solana Pay references of the payment request applied.
+  List<String> requestReferences = const [];
+
   String? get sendToAddress => _addressValue;
 
   // Clearing and retyping an alias passes through other text, which drops the
@@ -264,6 +267,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
       // firo-qt treats message as the spark memo when paying a spark address
       _applyRequestMemo(_memoOf(paymentData));
+      requestReferences = paymentData.references;
 
       if (paymentData.hasAmount) {
         final amount = paymentData.amountFor(coin.fractionDigits);
@@ -374,6 +378,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   void dropPaymentRequest() {
+    requestReferences = const [];
     _setOpReturnData(null);
     applyRequestNote(null);
     _dropRequestMemo();
@@ -544,6 +549,9 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// Why the payment request in the address field is not used.
   String? requestRefusal;
 
+  /// The Solana Pay references of the payment request applied.
+  List<String> requestReferences = const [];
+
   bool _isValid(String? address) => coin.validateAddress(address ?? "");
 
   Future<void> pasteAddress() async {
@@ -591,6 +599,7 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     if (request == null) {
       return false;
     }
+    requestReferences = request.references;
     _applyRequestMemo(memo);
     final address = request.address.trim();
     this.address = address;
@@ -625,6 +634,7 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   void _useFirstLine(String text) {
+    requestReferences = const [];
     _applyRequestMemo(null);
     final content = AddressUtils.firstLine(text);
     sendToController.text = content;
@@ -644,6 +654,7 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       return;
     }
     _applyRequestMemo(null);
+    requestReferences = const [];
     address = text.trim();
     updatePreviewButtonState();
     setState(() => addressToggleFlag = text.isNotEmpty);
@@ -651,6 +662,7 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
   void clearAddress() {
     requestRefusal = null;
+    requestReferences = const [];
     _applyRequestMemo(null);
     sendToController.text = "";
     address = "";

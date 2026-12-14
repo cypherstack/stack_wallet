@@ -662,16 +662,26 @@ void main() {
       });
     }
 
-    onSolana.test("with a reference is refused", (f) async {
-      await f.scan(
-        "solana:$solAddress?amount=1"
-        "&reference=82ZJ7nbGpixjeDCmEhUcmwXYfvurzAgGdtSMuHnUgyny",
-      );
-      _expectRefused(
-        f,
-        "This payment request needs a reference, which this wallet cannot "
-        "add",
-      );
+    final funded = SendViews(
+      coinCases,
+      wallet: FakeSolanaWallet.new,
+      balance: testBalance("10", 9),
+    );
+    const reference = "82ZJ7nbGpixjeDCmEhUcmwXYfvurzAgGdtSMuHnUgyny";
+
+    funded.test("with a reference sends it with the payment", (f) async {
+      await f.scan("solana:$solAddress?amount=1&reference=$reference");
+      await f.preview();
+      expect(f.fake.prepared?.solanaReferences, [reference]);
+    });
+
+    funded.test("with a reference leaves it for an address typed "
+        "after it", (f) async {
+      await f.scan("solana:$solAddress?amount=1&reference=$reference");
+      await f.type("mvines9iiHiQTysrwkJjGf2gb9Ex9jXJX8ns3qwf2kN");
+      await f.typeAmount("1");
+      await f.preview();
+      expect(f.fake.prepared?.solanaReferences, isEmpty);
     });
 
     solTokenCases.test("for SOL with an amount is refused on a token's "

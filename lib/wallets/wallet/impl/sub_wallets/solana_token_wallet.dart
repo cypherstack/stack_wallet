@@ -209,14 +209,17 @@ class SolanaTokenWallet extends Wallet {
         }
       }
 
-      final instruction = TokenInstruction.transferChecked(
-        source: senderTokenAccountKey,
-        destination: recipientTokenAccountKey,
-        mint: mintPubkey,
-        owner: keyPair.publicKey,
-        decimals: tokenDecimals,
-        amount: txData.amount!.raw.toInt(),
-        tokenProgram: tokenProgram,
+      final instruction = withSolanaPayReferences(
+        TokenInstruction.transferChecked(
+          source: senderTokenAccountKey,
+          destination: recipientTokenAccountKey,
+          mint: mintPubkey,
+          owner: keyPair.publicKey,
+          decimals: tokenDecimals,
+          amount: txData.amount!.raw.toInt(),
+          tokenProgram: tokenProgram,
+        ),
+        txData.solanaReferences,
       );
 
       final instructions = [
@@ -310,11 +313,7 @@ class SolanaTokenWallet extends Wallet {
 
       // Create message.
       final message = Message(
-        instructions: [
-          if (txData.memo != null)
-            MemoInstruction(signers: const [], memo: txData.memo!),
-          ...instructions,
-        ],
+        instructions: _withMemo(instructions, txData.memo),
       );
 
       // Sign and broadcast tx.
@@ -868,6 +867,27 @@ class SolanaTokenWallet extends Wallet {
     return ataBase58;
   }
 
+  /// [instructions] with [memo] just before the token transfer, as Solana
+  /// Pay asks.
+  static List<Instruction> _withMemo(
+    List<Instruction> instructions,
+    String? memo,
+  ) {
+    if (memo == null) {
+      return instructions;
+    }
+    final transfer = instructions.lastIndexWhere((instruction) {
+      final programId = instruction.programId.toBase58();
+      return programId == TokenProgram.programId ||
+          programId == Token2022Program.programId;
+    });
+    return [
+      ...instructions.take(transfer),
+      MemoInstruction(signers: const [], memo: memo),
+      ...instructions.skip(transfer),
+    ];
+  }
+
   Future<int?> _getEstimatedTokenTransferFee({
     required Ed25519HDPublicKey ownerPublicKey,
     required RpcClient rpcClient,
@@ -880,12 +900,7 @@ class SolanaTokenWallet extends Wallet {
 
       // Compile the message with the blockhash.
       final compiledMessage =
-          Message(
-            instructions: [
-              if (memo != null) MemoInstruction(signers: const [], memo: memo),
-              ...instructions,
-            ],
-          ).compile(
+          Message(instructions: _withMemo(instructions, memo)).compile(
             recentBlockhash: latestBlockhash.value.blockhash,
             feePayer: ownerPublicKey,
           );

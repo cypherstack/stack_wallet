@@ -44,14 +44,18 @@ void main() {
     });
   }
 
-  test("a request with a reference is refused", () {
-    const uri =
-        "solana:$recipient?amount=1&reference=82ZJ7nbGpixjeDCmEhUcmwXYfvurzAgGdtSMuHnUgyny";
-    expect(read(uri), isNull);
-    expect(
-      PaymentUriFormat.readOrRefuse(uri).refusal,
-      "This payment request needs a reference, which this wallet cannot add",
+  test("a request gives its references in their order", () {
+    const first = "82ZJ7nbGpixjeDCmEhUcmwXYfvurzAgGdtSMuHnUgyny";
+    const second = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+    final request = read(
+      "solana:$recipient?amount=1&reference=$first&reference=$second",
     );
+
+    expect(request?.references, [first, second]);
+  });
+
+  test("a request with a reference that is not 32 bytes is invalid", () {
+    expect(read("solana:$recipient?amount=1&reference=abc"), isNull);
   });
 
   test("a request for a token is written with its mint", () {

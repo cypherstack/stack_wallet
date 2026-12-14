@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'package:solana/solana.dart' show Ed25519HDPublicKey;
+
 import '../../app_config.dart';
 import '../amount/amount.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
@@ -455,6 +457,9 @@ class PaymentUriData {
   /// The network the request is for, when it names one.
   final CryptoCurrencyNetwork? network;
 
+  /// The keys a Solana Pay transfer must hold, by which the payee finds it.
+  final List<String> references;
+
   String get address => recipients.first.address;
   String? get amount => recipients.first.amount;
   String? get label => recipients.first.label;
@@ -494,6 +499,7 @@ class PaymentUriData {
     required this.additionalParams,
     this.token,
     this.network,
+    this.references = const [],
   });
 
   @override
@@ -506,6 +512,7 @@ class PaymentUriData {
       "paymentId: $paymentId, "
       "additionalParams: $additionalParams, "
       "token: $token, "
-      "network: $network"
+      "network: $network, "
+      "references: $references"
       " }";
 }

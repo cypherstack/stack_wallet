@@ -83,6 +83,10 @@ class TxData {
   // Solana token-specific.
   final List<Instruction>? solInstructions;
 
+  /// The Solana Pay references of the request paid, which the transfer must
+  /// hold.
+  final List<String>? solanaReferences;
+
   // wownero and monero specific
   final CsPendingTransaction? pendingTransaction;
 
@@ -154,6 +158,7 @@ class TxData {
     this.nonce,
     this.chainId,
     this.solInstructions,
+    this.solanaReferences,
     this.pendingTransaction,
     this.pendingSalviumTransaction,
     this.tezosOperationsList,
@@ -303,6 +308,7 @@ class TxData {
     int? nonce,
     BigInt? chainId,
     List<Instruction>? solInstructions,
+    List<String>? solanaReferences,
     CsPendingTransaction? pendingTransaction,
     CsPendingTransaction? pendingSalviumTransaction,
     int? jMintValue,
@@ -358,6 +364,7 @@ class TxData {
       nonce: nonce ?? this.nonce,
       chainId: chainId ?? this.chainId,
       solInstructions: solInstructions ?? this.solInstructions,
+      solanaReferences: solanaReferences ?? this.solanaReferences,
       pendingTransaction: pendingTransaction ?? this.pendingTransaction,
       xelisPreparedTransaction:
           xelisPreparedTransaction ?? this.xelisPreparedTransaction,
@@ -408,6 +415,7 @@ class TxData {
       'nonce: $nonce, '
       'chainId: $chainId, '
       'solInstructions: $solInstructions, '
+      'solanaReferences: $solanaReferences, '
       'pendingTransaction: $pendingTransaction, '
       'pendingSalviumTransaction: $pendingSalviumTransaction, '
       'tezosOperationsList: $tezosOperationsList, '

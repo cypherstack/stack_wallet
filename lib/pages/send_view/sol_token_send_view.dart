@@ -362,6 +362,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
             ),
           ],
           memo: memoController.text.isEmpty ? null : memoController.text,
+          solanaReferences: requestReferences,
           feeRateType: ref.read(pFeeRateType),
           note: noteController.text,
         ),

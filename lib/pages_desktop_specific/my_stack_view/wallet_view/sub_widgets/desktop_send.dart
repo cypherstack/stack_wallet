@@ -565,6 +565,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                 ],
             openAlias: openAlias,
             memo: memo,
+            solanaReferences: requestReferences,
             feeRateType: feeRateType,
             satsPerVByte: satsPerVByte,
             nonce: wallet.cryptoCurrency is Ethereum ? nonce : null,

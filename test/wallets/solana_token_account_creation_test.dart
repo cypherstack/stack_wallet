@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mockito/mockito.dart';
 import 'package:isar_community/isar.dart';
-import 'package:solana/encoder.dart' show SignedTx;
+import 'package:solana/encoder.dart' show Instruction, SignedTx;
 import 'package:solana/solana.dart';
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/isar/models/isar_models.dart';
@@ -315,11 +315,23 @@ void main() {
         final signedInstructions = sentTransaction!
             .decompileMessage()
             .instructions;
-        expect(signedInstructions.first.programId, MemoProgram.id);
-        expect(signedInstructions, hasLength(sending.length + 1));
-        for (var i = 0; i < sending.length; i++) {
-          final expected = sending[i];
-          final actual = signedInstructions[i + 1];
+        // The memo comes just before the transfer, as Solana Pay asks.
+        final transfer = sending.lastIndexWhere(
+          (e) => e.programId.toBase58() == program,
+        );
+        final expectedOrder = <Instruction?>[
+          ...sending.take(transfer),
+          null,
+          ...sending.skip(transfer),
+        ];
+        expect(signedInstructions, hasLength(expectedOrder.length));
+        for (var i = 0; i < expectedOrder.length; i++) {
+          final expected = expectedOrder[i];
+          final actual = signedInstructions[i];
+          if (expected == null) {
+            expect(actual.programId, MemoProgram.id);
+            continue;
+          }
           expect(actual.programId, expected.programId);
           expect(actual.data.toList(), expected.data.toList());
           expect(

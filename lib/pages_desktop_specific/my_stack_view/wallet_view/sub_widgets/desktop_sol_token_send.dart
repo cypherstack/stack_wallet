@@ -280,6 +280,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
             ),
           ],
           memo: memo,
+          solanaReferences: requestReferences,
         ),
       );
 

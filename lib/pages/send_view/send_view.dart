@@ -636,6 +636,7 @@ class _SendViewState extends ConsumerState<SendView>
                 ],
             openAlias: openAlias,
             memo: memo,
+            solanaReferences: requestReferences,
             feeRateType: feeRateType,
             satsPerVByte: satsPerVByte,
             ethEIP1559Fee: _ethFee.value,
