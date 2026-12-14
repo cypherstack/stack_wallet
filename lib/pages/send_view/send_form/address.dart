@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:cs_openalias/cs_openalias.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -59,6 +61,32 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   String? get optionalMemo => hasOptionalMemo && memoController.text.isNotEmpty
       ? memoController.text
       : null;
+
+  /// A Spark memo holds at most 31 bytes, without control characters, as in
+  /// Firo-QT.
+  static const sparkMemoBytes = 31;
+  static final _controlCharacters = RegExp(r"[\x00-\x1F\x7F]");
+
+  /// [memo] without what the memo of this coin cannot hold.
+  String sanitizedMemo(String memo) =>
+      coin is Firo ? memo.replaceAll(_controlCharacters, "") : memo;
+
+  late final memoFormatters = <TextInputFormatter>[
+    if (coin is Firo) ...[
+      FilteringTextInputFormatter.deny(_controlCharacters),
+      Utf8ByteLengthLimitingTextInputFormatter(sparkMemoBytes),
+    ],
+  ];
+
+  /// A memo set by a payment request or a paste can be longer than a typed
+  /// one.
+  bool get isSparkMemoTooLong =>
+      coin is Firo &&
+      isValidSparkAddress &&
+      utf8.encode(memoController.text).length > sparkMemoBytes;
+
+  static const sparkMemoTooLongMessage =
+      "Memo exceeds the $sparkMemoBytes byte limit";
 
   String? _requestMemo;
 
@@ -355,7 +383,10 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   String? _memoOf(PaymentUriData request) {
     if (coin is Firo) {
       // firo-qt treats message as the spark memo when paying a spark address
-      return isValidSparkAddress ? request.message : null;
+      final message = request.message;
+      return isValidSparkAddress && message != null
+          ? sanitizedMemo(message)
+          : null;
     }
     final memo = request.additionalParams["memo"];
     return hasOptionalMemo && memo != null && memo.isNotEmpty ? memo : null;
@@ -444,7 +475,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     );
     final isPrivateFiro = _watchIsPrivateFiro();
 
-    if (watchIsOpReturnRefused()) {
+    if (watchIsOpReturnRefused() || isSparkMemoTooLong) {
       return false;
     }
     if (ref.watch(pIsSlatepack(walletId))) {

@@ -472,4 +472,104 @@ void main() {
       });
     }
   });
+
+  group("a BIP 21 payment request", () {
+    for (final (why, query, reason) in [
+      (
+        "a required parameter it does not read",
+        "amount=1&req-ext=1",
+        "This payment request needs \"ext\", which this wallet does not "
+            "support",
+      ),
+      (
+        "a proof of payment",
+        "amount=1&req-pop=app%3a",
+        "This payment request asks for a proof of payment, which this "
+            "wallet cannot give",
+      ),
+    ]) {
+      coinCases.test("is refused for $why", (f) async {
+        await f.type("bitcoin:$btcAddress?$query");
+        _expectRefused(f, reason);
+      });
+    }
+
+    coinCases.test("is refused for a payment by Lightning alone", (f) async {
+      await f.paste("bitcoin:?lightning=lnbc420bogusinvoice");
+      _expectRefused(
+        f,
+        "This payment request has no address: it is paid by means this "
+        "wallet does not support, such as Lightning",
+      );
+    });
+
+    coinCases.test("fills in an amount it requires", (f) async {
+      await f.type("bitcoin:$btcAddress?req-amount=0.5");
+      expect((f.address, f.amount), (btcAddress, "0.5"));
+    });
+
+    coinCases.test("leaves its refusal for an address typed after "
+        "it", (f) async {
+      await f.type("bitcoin:$btcAddress?req-ext=1");
+      await f.type(btcAddress);
+      expect(find.textContaining("This payment request"), findsNothing);
+      expect(find.text("Invalid address"), findsNothing);
+    });
+  });
+
+  group("the Spark memo of a Firo payment request", () {
+    onFiro.test("drops the control characters of its message", (f) async {
+      await f.type("firo:$sparkAddress?message=Rent%0AMay%09");
+      expect(f.memo, "RentMay");
+    });
+
+    for (final (memo, isValid) in [
+      // 31 bytes.
+      ("${"\u00e9" * 15}a", true),
+      // 32 bytes in 16 characters.
+      ("\u00e9" * 16, false),
+    ]) {
+      onFiro.test("of ${memo.length} characters "
+          "${isValid ? "is" : "is not"} sent", (f) async {
+        await f.type(
+          "firo:$sparkAddress?amount=0.1"
+          "&message=${Uri.encodeQueryComponent(memo)}",
+        );
+
+        expect(f.memo, memo);
+        expect(f.previewEnabled, isValid);
+        expect(
+          find.text("Memo exceeds the 31 byte limit"),
+          isValid ? findsNothing : findsOneWidget,
+        );
+      });
+    }
+
+    onFiro.test("typed stops at 31 bytes", (f) async {
+      await f.type(sparkAddress);
+      await f.typeMemo("\u00e9" * 20);
+      expect(f.memo, "\u00e9" * 15);
+    });
+
+    for (final balance in ["Private balance", "Public balance"]) {
+      onFiro.test("is sent with the payment from the $balance", (f) async {
+        await sendFrom(f.tester, balance);
+        await f.scan("firo:$sparkAddress?amount=0.001&message=Rent%20May");
+        expect(f.memo, "Rent May");
+        await f.preview();
+        expect(f.fake.prepared?.sparkRecipients?.single.memo, "Rent May");
+      });
+    }
+  });
+
+  onMonero.test("a Monero payment request with a payment ID is "
+      "refused", (f) async {
+    await f.scan(
+      "monero:${f.view.address}?tx_amount=1&tx_payment_id=${"ab" * 32}",
+    );
+    _expectRefused(
+      f,
+      "This payment request has a payment ID, which this wallet cannot send",
+    );
+  });
 }

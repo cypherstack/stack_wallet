@@ -442,7 +442,13 @@ void main() {
     await tester.pump();
 
     expect(find.text("Send to"), findsOneWidget);
-    expect(find.text("Invalid address"), findsOneWidget);
+    expect(
+      find.text(
+        "This payment request pays several recipients, which cannot be sent "
+        "from here",
+      ),
+      findsOneWidget,
+    );
     expect(recipient()!.address, multiRecipientUri);
   });
 
