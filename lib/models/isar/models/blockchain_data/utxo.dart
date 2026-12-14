@@ -139,6 +139,7 @@ class UTXO {
 
   UTXO copyWith({
     Id? id,
+    bool replaceBlock = false,
     String? walletId,
     String? txid,
     int? vout,
@@ -162,9 +163,9 @@ class UTXO {
     isBlocked: isBlocked ?? this.isBlocked,
     blockedReason: blockedReason ?? this.blockedReason,
     isCoinbase: isCoinbase ?? this.isCoinbase,
-    blockHash: blockHash ?? this.blockHash,
-    blockHeight: blockHeight ?? this.blockHeight,
-    blockTime: blockTime ?? this.blockTime,
+    blockHash: replaceBlock ? blockHash : blockHash ?? this.blockHash,
+    blockHeight: replaceBlock ? blockHeight : blockHeight ?? this.blockHeight,
+    blockTime: replaceBlock ? blockTime : blockTime ?? this.blockTime,
     address: address ?? this.address,
     used: used ?? this.used,
     otherData: otherData ?? this.otherData,
@@ -203,7 +204,74 @@ class UTXO {
   int get hashCode => Object.hashAll([walletId, txid, vout]);
 }
 
+/// A local ord result is valid only for this outpoint in its confirming block.
+extension InscriptionCheck on UTXO {
+  String? get _inscriptionAnchor =>
+      blockHash == null || blockHash!.isEmpty || (blockHeight ?? 0) <= 0
+      ? null
+      : '$walletId/$txid:$vout@$blockHeight/$blockHash';
+
+  Map<String, dynamic>? get _metadata {
+    if (otherData == null) return {};
+    try {
+      final data = jsonDecode(otherData!);
+      return data is Map<String, dynamic> ? data : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  List<String>? get checkedInscriptionIds {
+    final check = _metadata?[UTXOOtherDataKeys.inscriptionCheck];
+    if (check case [final String anchor, final List<dynamic> ids]
+        when anchor == _inscriptionAnchor && ids.every((id) => id is String)) {
+      return ids.cast<String>();
+    }
+    return null;
+  }
+
+  UTXO withInscriptionCheck(List<String> ids) {
+    final anchor = _inscriptionAnchor;
+    final data = _metadata;
+    if (anchor == null || data == null) return this;
+    data[UTXOOtherDataKeys.inscriptionCheck] = [anchor, ids];
+    return copyWith(otherData: jsonEncode(data));
+  }
+
+  bool get hasStoredInscriptionCheck =>
+      otherData != null &&
+      _metadata?.containsKey(UTXOOtherDataKeys.inscriptionCheck) == true;
+
+  /// Retain local evidence when a sync replaces other metadata. An incoming
+  /// unconfirmed output must drop the old check.
+  String? otherDataAfterRefresh(UTXO incoming) {
+    if (!hasStoredInscriptionCheck && !incoming.hasStoredInscriptionCheck) {
+      return incoming.otherData;
+    }
+    final oldData = _metadata;
+    final newData = incoming._metadata;
+    if (oldData == null) return otherData;
+    if (newData == null) return incoming.otherData;
+    final updated = {...oldData, ...newData}
+      ..remove(UTXOOtherDataKeys.inscriptionCheck);
+    final saved = _inscriptionAnchor == incoming._inscriptionAnchor
+        ? checkedInscriptionIds
+        : null;
+    final ids = saved?.isNotEmpty == true
+        ? saved
+        : incoming.checkedInscriptionIds ?? saved;
+    if (ids != null) {
+      updated[UTXOOtherDataKeys.inscriptionCheck] = [
+        incoming._inscriptionAnchor,
+        ids,
+      ];
+    }
+    return jsonEncode(updated);
+  }
+}
+
 abstract final class UTXOOtherDataKeys {
+  static const inscriptionCheck = "inscriptionCheck";
   static const keyImage = "keyImage";
   static const mwebPegoutMaturity = "mwebPegoutMaturity";
   static const spent = "spent";

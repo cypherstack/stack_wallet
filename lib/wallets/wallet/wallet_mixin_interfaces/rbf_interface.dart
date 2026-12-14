@@ -113,13 +113,7 @@ mixin RbfInterface<T extends ElectrumXCurrencyInterface>
     final noChange =
         recipients.map((e) => e.isChange).fold(false, (p, e) => p || e) ==
         false;
-    final otherAvailableUtxos = await mainDB
-        .getUTXOs(walletId)
-        .filter()
-        .isBlockedEqualTo(false)
-        .and()
-        .group((q) => q.usedIsNull().or().usedEqualTo(false))
-        .findAll();
+    final otherAvailableUtxos = await automaticInputCandidates();
 
     final height = await chainHeight;
     otherAvailableUtxos.removeWhere(
