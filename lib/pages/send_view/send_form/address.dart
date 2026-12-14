@@ -39,6 +39,17 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// Called when the form itself changes the amount to send.
   void syncFeeAmount(Amount? amount) {}
 
+  Amount? _sendAmount;
+  Amount? get sendAmount => _sendAmount;
+  bool get _hasAmount => _sendAmount != null && _sendAmount! > Amount.zero;
+
+  set sendAmount(Amount? value) {
+    final hadAmount = _hasAmount;
+    _sendAmount = value;
+    // Preview only needs to know whether the amount is positive.
+    if (hadAmount != _hasAmount) setState(() {});
+  }
+
   String? _addressValue;
   OpenAliasResolved? resolvedAlias;
 
@@ -143,7 +154,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   void addRecipientTapped() {
     final address = currentAlias?.address ?? sendToAddress ?? "";
     _setMultiRecipients([
-      (address: address, amount: ref.read(pSendAmount), label: null),
+      (address: address, amount: sendAmount, label: null),
       (address: "", amount: null, label: null),
     ]);
   }
@@ -215,7 +226,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     cryptoAmountController.text = amount == null
         ? ""
         : ref.read(pAmountFormatter(coin)).formatEditable(amount);
-    ref.read(pSendAmount.notifier).state = amount;
+    sendAmount = amount;
   }
 
   void _applyRequest(PaymentUriData paymentData) {
@@ -424,20 +435,16 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   bool watchIsPreviewEnabled() {
-    // The provider notifies at every assignment of the amount.
-    final hasAmount = ref.watch(
-      pSendAmount.select((amount) => amount != null && amount > Amount.zero),
-    );
     final isPrivateFiro = _watchIsPrivateFiro();
 
     if (watchIsOpReturnRefused()) {
       return false;
     }
     if (ref.watch(pIsSlatepack(walletId))) {
-      return hasAmount;
+      return _hasAmount;
     }
     return isValidAddress &&
-        hasAmount &&
+        _hasAmount &&
         !(isPrivateFiro && _isExchangeAddress);
   }
 

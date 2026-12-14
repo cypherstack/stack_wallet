@@ -14,7 +14,6 @@ import 'package:stackwallet/providers/global/locale_provider.dart';
 import 'package:stackwallet/providers/global/prefs_provider.dart';
 import 'package:stackwallet/providers/global/price_provider.dart';
 import 'package:stackwallet/providers/global/wallets_provider.dart';
-import 'package:stackwallet/providers/ui/preview_tx_button_state_provider.dart';
 import 'package:stackwallet/services/locale_service.dart';
 import 'package:stackwallet/services/price_service.dart';
 import 'package:stackwallet/themes/coin_icon_provider.dart';
@@ -31,6 +30,7 @@ import 'package:stackwallet/widgets/desktop/primary_button.dart';
 
 import '../../sample_data/theme_json.dart';
 import '../../wallets/support/xelis_test_fakes.dart';
+import 'support/send_view_cases.dart' show coinSendAmount;
 
 class _Locale extends LocaleService {
   String value = 'en_US';
@@ -145,7 +145,7 @@ void main() {
       final field = find.byKey(const Key('amountInputFieldCryptoTextFieldKey'));
       await tester.enterText(field, '1.25');
       await tester.pump(const Duration(milliseconds: 600));
-      final expected = container.read(pSendAmount);
+      final expected = coinSendAmount(tester);
       expect(
         expected,
         Amount(
@@ -155,7 +155,7 @@ void main() {
       );
       locale.change('de_DE');
       await tester.pump(const Duration(milliseconds: 600));
-      final actual = container.read(pSendAmount);
+      final actual = coinSendAmount(tester);
       final text = tester.widget<TextField>(field).controller!.text;
       expect(text, '1,25');
       await tester.pumpWidget(const SizedBox.shrink());
