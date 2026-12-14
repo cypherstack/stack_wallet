@@ -226,6 +226,18 @@ void main() {
     }
   });
 
+  test("a parameter named scheme leaves the scheme of a request", () {
+    const query = "?scheme=litecoin&amount=1";
+    final request = requestFor(bitcoin, "bitcoin:$btcAddress$query");
+    expect((request?.scheme, request?.address), ("bitcoin", btcAddress));
+
+    const cashAddr = "qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a";
+    expect(
+      AddressUtils.parsePaymentUri("bitcoincash:$cashAddr$query")?.address,
+      "bitcoincash:$cashAddr",
+    );
+  });
+
   test("a line after a request that ends in its message is left out", () {
     for (final later in [
       "Thanks!",

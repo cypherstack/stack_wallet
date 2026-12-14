@@ -150,12 +150,8 @@ class _RecipientState extends ConsumerState<Recipient> {
 
       addressController.text = paymentData.address.trim();
 
-      if (paymentData.amount != null) {
-        final amount = Amount.tryParseCanonicalAmount(
-          paymentData.amount!,
-          fractionDigits: widget.coin.fractionDigits,
-          truncateOverprecision: true,
-        );
+      if (paymentData.hasAmount) {
+        final amount = paymentData.amountFor(widget.coin.fractionDigits);
         if (amount != null) {
           amountController.text = ref
               .read(pAmountFormatter(widget.coin))
