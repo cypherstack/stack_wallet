@@ -58,8 +58,8 @@ void main() {
           ? 'rejects unsupported sender token program'
           : scenario.failed
           ? 'on-chain token failure is reported to the confirmation caller'
-          : 'recipient account uses $program '
-                '(exists: ${scenario.recipientExists})',
+          : 'checks the destination with $program '
+                '(funded recipient wallet: ${scenario.recipientExists})',
       () async {
         final keyPair = await Ed25519HDKeyPair.fromSeedWithHdPath(
           seed: List.filled(32, 1),
@@ -83,11 +83,21 @@ void main() {
           seed: List.filled(32, 2),
           hdPath: "m/44'/501'/0'/0'",
         );
+        final recipient = await Ed25519HDKeyPair.fromSeedWithHdPath(
+          seed: List.filled(32, 3),
+          hdPath: "m/44'/501'/0'/0'",
+        );
+        final mint = Ed25519HDPublicKey(List.filled(32, 4));
+        final source = Ed25519HDPublicKey(List.filled(32, 5));
+        final nonce = await Ed25519HDKeyPair.fromSeedWithHdPath(
+          seed: List.filled(32, 6),
+          hdPath: "m/44'/501'/0'/0'",
+        );
         final expectedAddress = (await Ed25519HDPublicKey.findProgramAddress(
           seeds: [
-            Ed25519HDPublicKey.fromBase58(SystemProgram.programId).bytes,
+            recipient.publicKey.bytes,
             Ed25519HDPublicKey.fromBase58(program).bytes,
-            Ed25519HDPublicKey.fromBase58(Token2022Program.programId).bytes,
+            mint.bytes,
           ],
           programId: AssociatedTokenAccountProgram.id,
         )).toBase58();
@@ -103,7 +113,7 @@ void main() {
           final params = body['params'] as List;
           final isMintLookup =
               body['method'] == 'getAccountInfo' &&
-              params.first == Token2022Program.programId;
+              params.first == mint.toBase58();
           if (isMintLookup) {
             mintLookupCount++;
           }
@@ -160,17 +170,28 @@ void main() {
             'getTokenAccountsByOwner' =>
               params.first == keyPair.address
                   ? <Map<String, Object>>[
-                      {'pubkey': TokenProgram.programId, 'account': account},
+                      {'pubkey': source.toBase58(), 'account': account},
                     ]
                   : <Map<String, Object>>[
                       {'pubkey': decoy.address, 'account': account},
                     ],
+            'getAccountInfo' when params.first == nonce.address => {
+              ...account,
+              'owner': SystemProgram.programId,
+              'data': [
+                base64Encode(
+                  List.filled(params[1]['dataSlice']['length'] as int, 0),
+                ),
+                'base64',
+              ],
+            },
+            'getAccountInfo' when params.first == recipient.address =>
+              scenario.recipientExists
+                  ? {...account, 'owner': SystemProgram.programId}
+                  : null,
             'getAccountInfo' =>
-              (params.first == TokenProgram.programId ||
-                      params.first == Token2022Program.programId ||
-                      params.first == decoy.address ||
-                      (params.first == expectedAddress &&
-                          scenario.recipientExists))
+              (params.first == source.toBase58() ||
+                      params.first == decoy.address)
                   ? account
                   : null,
             'getLatestBlockhash' => {
@@ -226,7 +247,7 @@ void main() {
         final wallet = _TokenWallet(
           _ParentWallet(client, keyPair),
           SolContract(
-            address: Token2022Program.programId,
+            address: mint.toBase58(),
             name: 'Test token',
             symbol: 'TEST',
             decimals: 6,
@@ -234,11 +255,11 @@ void main() {
           db,
         );
         final amount = Amount(rawValue: BigInt.one, fractionDigits: 6);
-        final prepared = wallet.prepareSend(
+        Future<TxData> prepare(String address) => wallet.prepareSend(
           txData: TxData(
             recipients: [
               TxRecipient(
-                address: SystemProgram.programId,
+                address: address,
                 amount: amount,
                 isChange: false,
                 addressType: AddressType.solana,
@@ -247,6 +268,16 @@ void main() {
             memo: 'token memo',
           ),
         );
+        if (program != SystemProgram.programId &&
+            !scenario.recipientExists &&
+            !scenario.failed) {
+          // A token account can have an on-curve address. An ATA is off-curve.
+          await expectLater(prepare(decoy.address), throwsArgumentError);
+          await expectLater(prepare(expectedAddress), throwsArgumentError);
+          await expectLater(prepare(nonce.address), throwsArgumentError);
+          expect(sentTransaction, isNull);
+        }
+        final prepared = prepare(recipient.address);
         if (program == SystemProgram.programId) {
           await expectLater(
             prepared,
@@ -271,13 +302,15 @@ void main() {
           expectedAddress,
           reason: 'A node-reported account must never choose the destination',
         );
-        if (scenario.recipientExists) {
-          expect(result.solInstructions, hasLength(1));
-        } else {
-          final creation = result.solInstructions!.first;
-          expect(creation.accounts[5].pubKey.toBase58(), program);
-          expect(creation.accounts[1].pubKey.toBase58(), expectedAddress);
-        }
+        final creation = result.solInstructions!.first;
+        expect(creation.programId, AssociatedTokenAccountProgram.id);
+        expect(creation.data.toList(), [1], reason: 'CreateIdempotent');
+        expect(creation.accounts[0].pubKey, keyPair.publicKey);
+        expect(creation.accounts[1].pubKey.toBase58(), expectedAddress);
+        expect(creation.accounts[2].pubKey, recipient.publicKey);
+        expect(creation.accounts[3].pubKey, mint);
+        expect(creation.accounts[4].pubKey.toBase58(), SystemProgram.programId);
+        expect(creation.accounts[5].pubKey.toBase58(), program);
         // A trailing instruction must not change which program the pending
         // record derives the recipient account from.
         final sending = scenario.recipientExists
@@ -315,11 +348,13 @@ void main() {
         final signedInstructions = sentTransaction!
             .decompileMessage()
             .instructions;
-        expect(signedInstructions.first.programId, MemoProgram.id);
-        expect(signedInstructions, hasLength(sending.length + 1));
+        expect(signedInstructions[1].programId, MemoProgram.id);
+        expect(utf8.decode(signedInstructions[1].data.toList()), 'token memo');
+        expect(signedInstructions[2].programId.toBase58(), program);
+        expect(signedInstructions, hasLength(sending.length));
         for (var i = 0; i < sending.length; i++) {
           final expected = sending[i];
-          final actual = signedInstructions[i + 1];
+          final actual = signedInstructions[i];
           expect(actual.programId, expected.programId);
           expect(actual.data.toList(), expected.data.toList());
           expect(
@@ -337,7 +372,7 @@ void main() {
                 .single
                 .addresses,
             [
-              signedInstructions[result.solInstructions!.length]
+              signedInstructions[result.solInstructions!.length - 1]
                   .accounts[2]
                   .pubKey
                   .toBase58(),
