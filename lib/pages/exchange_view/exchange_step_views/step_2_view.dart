@@ -101,64 +101,44 @@ class _Step2ViewState extends ConsumerState<Step2View> {
     final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
     if (!mounted || qrResult.rawContent == null) return;
 
-    final paymentData = AddressUtils.parsePaymentUri(
+    final read = AddressUtils.addressIn(
       qrResult.rawContent!,
-      logging: Logging.instance,
+      coin: AppConfig.getCryptoCurrencyForTicker(model.sendTicker),
     );
-
+    _refundController.text = read.address;
+    model.refundAddress = _refundController.text;
+    final paymentData = read.request;
     if (paymentData != null) {
-      // auto fill address
-      _refundController.text = paymentData.address;
-      model.refundAddress = _refundController.text;
       _setRefundMemo(paymentData.memo);
-
-      setState(() {
-        enableNext =
-            _toController.text.isNotEmpty && _refundController.text.isNotEmpty;
-      });
-    } else {
-      _refundController.text = qrResult.rawContent!;
-      model.refundAddress = _refundController.text;
-
-      setState(() {
-        enableNext =
-            _toController.text.isNotEmpty && _refundController.text.isNotEmpty;
-      });
     }
+
+    setState(() {
+      enableNext =
+          _toController.text.isNotEmpty && _refundController.text.isNotEmpty;
+    });
   }
 
   void _onToQrTapped() async {
     final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
     if (!mounted || qrResult.rawContent == null) return;
 
-    final paymentData = AddressUtils.parsePaymentUri(
+    final read = AddressUtils.addressIn(
       qrResult.rawContent!,
-      logging: Logging.instance,
+      coin: AppConfig.getCryptoCurrencyForTicker(model.receiveTicker),
     );
-
+    _toController.text = read.address;
+    model.recipientAddress = _toController.text;
+    final paymentData = read.request;
     if (paymentData != null) {
-      // auto fill address
-      _toController.text = paymentData.address;
-      model.recipientAddress = _toController.text;
       _setRecipientMemo(paymentData.memo);
-
-      setState(() {
-        enableNext =
-            _toController.text.isNotEmpty &&
-            (_refundController.text.isNotEmpty ||
-                !ref.read(efExchangeProvider).supportsRefundAddress);
-      });
-    } else {
-      _toController.text = qrResult.rawContent!;
-      model.recipientAddress = _toController.text;
-
-      setState(() {
-        enableNext =
-            _toController.text.isNotEmpty &&
-            (_refundController.text.isNotEmpty ||
-                !ref.read(efExchangeProvider).supportsRefundAddress);
-      });
     }
+
+    setState(() {
+      enableNext =
+          _toController.text.isNotEmpty &&
+          (_refundController.text.isNotEmpty ||
+              !ref.read(efExchangeProvider).supportsRefundAddress);
+    });
   }
 
   @override
@@ -430,23 +410,23 @@ class _Step2ViewState extends ConsumerState<Step2View> {
                                                               .text!
                                                               .trim();
 
-                                                          final paymentData =
-                                                              AddressUtils.parsePaymentUri(
+                                                          final read =
+                                                              AddressUtils.addressIn(
                                                                 content,
-                                                                logging: Logging
-                                                                    .instance,
+                                                                coin: AppConfig.getCryptoCurrencyForTicker(
+                                                                  model
+                                                                      .receiveTicker,
+                                                                ),
                                                               );
+                                                          _toController.text =
+                                                              read.address;
+                                                          final paymentData =
+                                                              read.request;
                                                           if (paymentData !=
                                                               null) {
-                                                            _toController.text =
-                                                                paymentData
-                                                                    .address;
                                                             _setRecipientMemo(
                                                               paymentData.memo,
                                                             );
-                                                          } else {
-                                                            _toController.text =
-                                                                content;
                                                           }
                                                           model.recipientAddress =
                                                               _toController

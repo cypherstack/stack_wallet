@@ -1515,7 +1515,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                   ),
             ),
           ),
-        if (watchIsAddressInvalid()) const InvalidAddressText(),
+        if (watchIsAddressInvalid()) InvalidAddressText(reason: requestRefusal),
         // OP_RETURN metadata info (green, public mode only, with tooltip)
         Builder(
           builder: (context) {

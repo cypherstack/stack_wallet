@@ -71,6 +71,13 @@ Future<void> _pickContact(
 void main() {
   late final String sparkAddress;
   final desktopCases = [desktopCoin, desktopEthToken, desktopSolToken];
+  // The address fields keep the line breaks of a paste on every platform.
+  final multiLineCases = [
+    ...desktopCases,
+    mobileCoin,
+    mobileEthToken,
+    mobileSolToken,
+  ];
   final invalid = find.text("Invalid address");
 
   setUpAll(() async {
@@ -168,7 +175,7 @@ void main() {
       );
     });
 
-    desktopCases.test("an address pasted from the keyboard over two lines "
+    multiLineCases.test("an address pasted from the keyboard over two lines "
         "keeps its first line", (f) async {
       final half = f.view.address.length ~/ 2;
       final firstLine = f.view.address.substring(0, half);
@@ -179,8 +186,8 @@ void main() {
       expect(f.previewEnabled, isFalse);
     });
 
-    desktopCases.test("an address pasted from the keyboard with a line break "
-        "at its end is valid", (f) async {
+    multiLineCases.test("an address pasted from the keyboard with a line "
+        "break at its end is valid", (f) async {
       await f.type("${f.view.address}\n");
       await f.typeAmount("0.001");
       expect(f.address, f.view.address);
@@ -188,7 +195,7 @@ void main() {
       expect(f.previewEnabled, isTrue);
     });
 
-    desktopCases.test("Enter ends the editing of the address", (f) async {
+    multiLineCases.test("Enter ends the editing of the address", (f) async {
       await f.tester.showKeyboard(find.byKey(f.view.addressField));
       // The desktop engines add a line break on Enter for the newline
       // action alone.
@@ -196,18 +203,6 @@ void main() {
         f.tester.testTextInput.setClientArgs!["inputAction"],
         "TextInputAction.done",
       );
-    });
-
-    [mobileCoin, mobileEthToken, mobileSolToken].test("an address pasted "
-        "from the keyboard over two lines is joined", (f) async {
-      final half = f.view.address.length ~/ 2;
-      await f.type(
-        "${f.view.address.substring(0, half)}\n"
-        "${f.view.address.substring(half)}",
-      );
-      await f.typeAmount("0.001");
-      expect(f.address, f.view.address);
-      expect(f.previewEnabled, isTrue);
     });
 
     for (final view in coinCases) {
@@ -579,5 +574,31 @@ void main() {
       await f.preview();
       expect(f.fake.prepared?.memo, isNull);
     });
+  });
+
+  // An Epic Cash wallet sends to a listener at an HTTP address, which is no
+  // payment request.
+  group("an Epic Cash HTTP address", () {
+    for (final address in [
+      "http://192.168.1.10:3415",
+      "https://epic.example.com:3415",
+      "http://192.168.1.10:3415/v2/foreign",
+    ]) {
+      for (final (how, enter) in <(String, Future<void> Function(SendForm))>[
+        ("typed", (f) => f.type(address)),
+        ("pasted", (f) => f.paste(address)),
+        ("scanned", (f) => f.scan(address)),
+      ]) {
+        onEpicCash.test("$how is sent to as it is: $address", (f) async {
+          await enter(f);
+          await f.typeAmount("0.5");
+          expect(f.address, address);
+          expect(find.text("Invalid address"), findsNothing);
+          expect(f.previewEnabled, isTrue);
+          await f.preview();
+          expect(f.fake.prepared?.recipients?.single.address, address);
+        });
+      }
+    }
   });
 }

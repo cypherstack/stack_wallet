@@ -711,29 +711,18 @@ class _BuyFormState extends ConsumerState<BuyForm> {
     final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
     if (!mounted || qrResult.rawContent == null) return;
 
-    final paymentData = AddressUtils.parsePaymentUri(
+    final ticker = selectedCrypto?.ticker;
+    _address = AddressUtils.addressIn(
       qrResult.rawContent!,
-      logging: Logging.instance,
-    );
+      coin: ticker == null
+          ? null
+          : AppConfig.getCryptoCurrencyForTicker(ticker),
+    ).address;
+    _receiveAddressController.text = _address!;
 
-    if (paymentData != null) {
-      // auto fill address
-      _address = paymentData.address;
-      _receiveAddressController.text = _address!;
-
-      setState(() {
-        _addressToggleFlag = _receiveAddressController.text.isNotEmpty;
-      });
-
-      // now check for non standard encoded basic address
-    } else {
-      _address = qrResult.rawContent;
-      _receiveAddressController.text = _address ?? "";
-
-      setState(() {
-        _addressToggleFlag = _receiveAddressController.text.isNotEmpty;
-      });
-    }
+    setState(() {
+      _addressToggleFlag = _receiveAddressController.text.isNotEmpty;
+    });
   }
 
   @override

@@ -435,18 +435,21 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
                                         .getData(Clipboard.kTextPlain);
                                     if (data?.text != null &&
                                         data!.text!.isNotEmpty) {
-                                      final content = data.text!.trim();
-                                      final paymentData =
-                                          AddressUtils.parsePaymentUri(
-                                            content,
-                                            logging: Logging.instance,
-                                          );
+                                      final read = AddressUtils.addressIn(
+                                        data.text!,
+                                        coin:
+                                            AppConfig.getCryptoCurrencyForTicker(
+                                              ref
+                                                  .read(
+                                                    desktopExchangeModelProvider,
+                                                  )!
+                                                  .receiveTicker,
+                                            ),
+                                      );
+                                      _toController.text = read.address;
+                                      final paymentData = read.request;
                                       if (paymentData != null) {
-                                        _toController.text =
-                                            paymentData.address;
                                         _setRecipientMemo(paymentData.memo);
-                                      } else {
-                                        _toController.text = content;
                                       }
                                       ref
                                           .read(desktopExchangeModelProvider)!
@@ -625,19 +628,20 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
                                           );
                                       if (data?.text != null &&
                                           data!.text!.isNotEmpty) {
-                                        final content = data.text!.trim();
-
-                                        final paymentData =
-                                            AddressUtils.parsePaymentUri(
-                                              content,
-                                              logging: Logging.instance,
-                                            );
+                                        final read = AddressUtils.addressIn(
+                                          data.text!,
+                                          coin: AppConfig.getCryptoCurrencyForTicker(
+                                            ref
+                                                .read(
+                                                  desktopExchangeModelProvider,
+                                                )!
+                                                .sendTicker,
+                                          ),
+                                        );
+                                        _refundController.text = read.address;
+                                        final paymentData = read.request;
                                         if (paymentData != null) {
-                                          _refundController.text =
-                                              paymentData.address;
                                           _setRefundMemo(paymentData.memo);
-                                        } else {
-                                          _refundController.text = content;
                                         }
                                         ref
                                             .read(desktopExchangeModelProvider)!

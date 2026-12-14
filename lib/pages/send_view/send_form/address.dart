@@ -42,6 +42,9 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   String? _addressValue;
   OpenAliasResolved? resolvedAlias;
 
+  /// Why the payment request in the address field is not used.
+  String? requestRefusal;
+
   String? get sendToAddress => _addressValue;
 
   // Clearing and retyping an alias passes through other text, which drops the
@@ -232,7 +235,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       applyRequestNote(paymentData.message ?? paymentData.label);
 
       // firo-qt treats message as the spark memo when paying a spark address
-      _applyRequestMemo(isValidSparkAddress ? paymentData.message : null);
+      _applyRequestMemo(_memoOf(paymentData));
 
       if (paymentData.hasAmount) {
         final amount = paymentData.amountFor(coin.fractionDigits);
@@ -273,13 +276,17 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       ? AddressUtils().formatEpicCashAddress(address)
       : address;
 
-  PaymentUriData? _requestIn(String text, {bool isTyped = false}) =>
-      AddressUtils.paymentRequestFor(
-        coin,
-        text,
-        allowMultipleRecipients: supportsMultiRecipient,
-        isTyped: isTyped,
-      );
+  PaymentUriData? _requestIn(String text, {bool isTyped = false}) {
+    final read = AddressUtils.readPaymentRequest(
+      coin,
+      text,
+      decimals: coin.fractionDigits,
+      allowMultipleRecipients: supportsMultiRecipient,
+      isTyped: isTyped,
+    );
+    requestRefusal = read.refusal;
+    return read.request;
+  }
 
   Future<void> pasteAddress() async {
     final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
@@ -331,6 +338,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
   void clearAddress() {
     _clearRecipientForms();
+    requestRefusal = null;
     sendToController.text = "";
     sendToAddress = "";
     dropPaymentRequest();
@@ -341,6 +349,16 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     _setOpReturnData(null);
     applyRequestNote(null);
     _dropRequestMemo();
+  }
+
+  /// The memo [request] asks to send, which the memo field shows.
+  String? _memoOf(PaymentUriData request) {
+    if (coin is Firo) {
+      // firo-qt treats message as the spark memo when paying a spark address
+      return isValidSparkAddress ? request.message : null;
+    }
+    final memo = request.additionalParams["memo"];
+    return hasOptionalMemo && memo != null && memo.isNotEmpty ? memo : null;
   }
 
   void _applyRequestMemo(String? memo) {
@@ -473,6 +491,15 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// Null while the token wallet is not loaded.
   int? get tokenDecimals;
 
+  /// The contract or mint of the token, and its symbol.
+  String get tokenAddress;
+  String get tokenSymbol;
+
+  /// The memo field of a view that sends a memo with the token.
+  TextEditingController? get memoController => null;
+
+  String? _requestMemo;
+
   /// Shows [amount] as the amount to send, or none for the amount of a payment
   /// request that cannot be read.
   void showRequestAmount(Amount? amount);
@@ -483,12 +510,17 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   bool addressToggleFlag = false;
   String? address;
 
+  /// Why the payment request in the address field is not used.
+  String? requestRefusal;
+
   bool _isValid(String? address) => coin.validateAddress(address ?? "");
 
   Future<void> pasteAddress() async {
     final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
     if (data?.text != null && data!.text!.isNotEmpty) {
-      _useFirstLine(data.text!);
+      if (!_applyRequestIn(data.text!)) {
+        _useFirstLine(data.text!);
+      }
     }
   }
 
@@ -507,11 +539,28 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     }
   }
 
-  bool _applyRequestIn(String text) {
-    final request = AddressUtils.paymentRequestFor(coin, text);
+  bool _applyRequestIn(String text, {bool isTyped = false}) {
+    final read = AddressUtils.readPaymentRequest(
+      coin,
+      text,
+      token: tokenAddress,
+      tokenSymbol: tokenSymbol,
+      decimals: tokenDecimals,
+      isTyped: isTyped,
+    );
+    requestRefusal = read.refusal;
+    final request = read.request;
+    // The memo a request asks to send is refused where none can be sent.
+    final memo = request?.additionalParams["memo"];
+    if (memo != null && memo.isNotEmpty && memoController == null) {
+      requestRefusal =
+          "This payment request has a memo, which cannot be sent from here";
+      return false;
+    }
     if (request == null) {
       return false;
     }
+    _applyRequestMemo(memo);
     final address = request.address.trim();
     this.address = address;
     sendToController.text = address;
@@ -527,7 +576,25 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     return true;
   }
 
+  /// Shows [memo] in the memo field, or drops the memo a request set there.
+  void _applyRequestMemo(String? memo) {
+    final field = memoController;
+    if (field == null) {
+      return;
+    }
+    if (memo == null || memo.isEmpty) {
+      if (field.text == _requestMemo) {
+        field.text = "";
+      }
+      _requestMemo = null;
+      return;
+    }
+    field.text = memo;
+    _requestMemo = memo;
+  }
+
   void _useFirstLine(String text) {
+    _applyRequestMemo(null);
     final content = AddressUtils.firstLine(text);
     sendToController.text = content;
     address = content;
@@ -536,17 +603,24 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   void onAddressChanged(String text) {
+    // A payment request may be typed or pasted from the keyboard.
+    if (_applyRequestIn(text, isTyped: true)) {
+      return;
+    }
     // A field of several lines takes the line breaks of a paste.
     if (text.contains("\n")) {
       _useFirstLine(text);
       return;
     }
+    _applyRequestMemo(null);
     address = text.trim();
     updatePreviewButtonState();
     setState(() => addressToggleFlag = text.isNotEmpty);
   }
 
   void clearAddress() {
+    requestRefusal = null;
+    _applyRequestMemo(null);
     sendToController.text = "";
     address = "";
     updatePreviewButtonState();

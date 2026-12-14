@@ -26,7 +26,6 @@ import '../../../utilities/address_utils.dart';
 import '../../../utilities/assets.dart';
 import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/constants.dart';
-import '../../../utilities/logger.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
@@ -67,13 +66,12 @@ class _NewContactAddressEntryFormState
     final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
     if (!mounted || qrResult.rawContent == null) return;
 
-    final paymentData = AddressUtils.parsePaymentUri(
-      qrResult.rawContent!,
-      logging: Logging.instance,
-    );
+    final coin = ref.read(addressEntryDataProvider(widget.id)).coin;
+    final read = AddressUtils.addressIn(qrResult.rawContent!, coin: coin);
+    final paymentData = read.request;
 
     if (paymentData != null) {
-      addressController.text = paymentData.address;
+      addressController.text = read.address;
       ref.read(addressEntryDataProvider(widget.id)).address =
           addressController.text.isEmpty ? null : addressController.text;
 
@@ -86,15 +84,9 @@ class _NewContactAddressEntryFormState
           : addressLabelController.text;
 
       // now check for non standard encoded basic address
-    } else if (ref.read(addressEntryDataProvider(widget.id)).coin != null) {
-      if (ref
-          .read(addressEntryDataProvider(widget.id))
-          .coin!
-          .validateAddress(qrResult.rawContent!)) {
-        addressController.text = qrResult.rawContent!;
-        ref.read(addressEntryDataProvider(widget.id)).address =
-            qrResult.rawContent;
-      }
+    } else if (coin != null && coin.validateAddress(read.address)) {
+      addressController.text = read.address;
+      ref.read(addressEntryDataProvider(widget.id)).address = read.address;
     }
   }
 

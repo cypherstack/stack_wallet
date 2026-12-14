@@ -28,16 +28,19 @@ class _FailingAmountFormatter extends AmountFormatter {
 final _entries = <(String, Future<void> Function(SendForm, String))>[
   ("scanned", (form, text) => form.scan(text)),
   ("pasted", (form, text) => form.paste(text)),
+  ("pasted from the keyboard", (form, text) => form.type(text)),
 ];
 
 const _opReturn = "amount=0.1&op_return=68656c6c6f";
 final _invalidRequest = contains(contains("Invalid payment URI"));
 const _litecoin = "litecoin:ltc1qg42tkwuuxefutzxezdkdel39gfstuap288mfea";
 
-/// A refused payment request fills no amount and stays in the address field.
-void _expectUnapplied(SendForm form) {
+/// A refused payment request fills no amount and stays in the address field
+/// with the [reason] it is refused.
+void _expectRefused(SendForm form, String reason) {
   expect(form.amount, "");
-  expect(find.text("Invalid address"), findsOneWidget);
+  expect(find.text(reason), findsOneWidget);
+  expect(find.text("Invalid address"), findsNothing);
 }
 
 void main() {
@@ -94,7 +97,7 @@ void main() {
     allCases.test("a scanned payment request for another coin is not "
         "applied", (f) async {
       await f.scan("$_litecoin?amount=2");
-      _expectUnapplied(f);
+      _expectRefused(f, "This payment request is for Litecoin");
     });
 
     coinCases.test("a payment request for another coin pasted from the "
@@ -331,11 +334,13 @@ void main() {
         expect(f.memo, "Rent");
       });
 
-      onFiro.test("to a Spark address leaves out the lines after its "
-          "message", (f) async {
-        await f.paste("firo:$sparkAddress?message=Rent\nThanks!");
-        expect(f.memo, "Rent");
-      });
+      for (final (how, enter) in _entries) {
+        onFiro.test("to a Spark address $how leaves out the lines after its "
+            "message", (f) async {
+          await enter(f, "firo:$sparkAddress?message=Rent\nThanks!");
+          expect(f.memo, "Rent");
+        });
+      }
 
       onSolana.test("stays as typed before a request without "
           "one", (f) async {
@@ -412,5 +417,59 @@ void main() {
         });
       });
     });
+  });
+
+  group("a payment request on any screen", () {
+    allCases.test("of a scheme of no coin is an invalid address", (f) async {
+      await f.scan("https://example.com/pay?amount=1");
+      expect(f.amount, "");
+      expect(find.text("Invalid address"), findsOneWidget);
+      expect(find.textContaining("This payment request"), findsNothing);
+    });
+
+    coinCases.test("with more decimals than the coin is refused", (f) async {
+      await f.scan("bitcoin:$btcAddress?amount=0.123456789");
+      _expectRefused(
+        f,
+        "The amount of this payment request has more decimals than BTC "
+        "allows",
+      );
+    });
+
+    onSolana.test("fills in the memo it asks for", (f) async {
+      await f.scan("solana:$solAddress?amount=1&memo=Order-123");
+      expect(f.memo, "Order-123");
+    });
+
+    onStellar.test("fills in the memo it asks for", (f) async {
+      await f.scan("stellar:${f.view.address}?amount=1&memo=Order-123");
+      expect(f.memo, "Order-123");
+    });
+
+    solTokenCases.test("fills in the memo it asks for on a token's "
+        "screen", (f) async {
+      await f.scan("$splRequest&memo=Order-123");
+      expect(f.memo, "Order-123");
+    });
+
+    ethTokenCases.test("with a memo is refused on a token's screen without "
+        "a memo field", (f) async {
+      await f.scan("ethereum:$ethAddress?memo=Order-123");
+      _expectRefused(
+        f,
+        "This payment request has a memo, which cannot be sent from here",
+      );
+    });
+
+    for (final (how, enter) in [
+      ...(_entries),
+      ("typed", (SendForm form, String text) => form.type(text)),
+    ]) {
+      ethTokenCases.test("$how on a token's screen gives its "
+          "address", (f) async {
+        await enter(f, "ethereum:$ethAddress");
+        expect(f.address, ethAddress);
+      });
+    }
   });
 }

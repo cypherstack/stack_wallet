@@ -1199,6 +1199,11 @@ class _SendViewState extends ConsumerState<SendView>
                                 ),
                                 child: TextField(
                                   key: const Key("sendViewAddressFieldKey"),
+                                  // A paste keeps its line breaks: its first line is read.
+                                  minLines: 1,
+                                  maxLines: 5,
+                                  keyboardType: TextInputType.text,
+                                  textInputAction: TextInputAction.done,
                                   controller: sendToController,
                                   readOnly: false,
                                   autocorrect: false,
@@ -1417,7 +1422,7 @@ class _SendViewState extends ConsumerState<SendView>
                                 ),
                               ),
                             if (watchIsAddressInvalid())
-                              const InvalidAddressText(),
+                              InvalidAddressText(reason: requestRefusal),
                             if (isFiro || isMwebEnabled)
                               const SizedBox(height: 12),
                             if (isFiro || isMwebEnabled)

@@ -124,6 +124,12 @@ class _TokenSendViewState extends ConsumerState<TokenSendView>
   int get tokenDecimals => tokenContract.decimals;
 
   @override
+  String get tokenAddress => tokenContract.address;
+
+  @override
+  String get tokenSymbol => tokenContract.symbol;
+
+  @override
   void showRequestAmount(Amount? amount) {
     if (amount != null) {
       cryptoAmountController.text = ref
@@ -661,6 +667,11 @@ class _TokenSendViewState extends ConsumerState<TokenSendView>
                               ),
                               child: TextField(
                                 key: const Key("tokenSendViewAddressFieldKey"),
+                                // A paste keeps its line breaks: its first line is read.
+                                minLines: 1,
+                                maxLines: 5,
+                                keyboardType: TextInputType.text,
+                                textInputAction: TextInputAction.done,
                                 controller: sendToController,
                                 readOnly: false,
                                 autocorrect: false,
@@ -746,7 +757,8 @@ class _TokenSendViewState extends ConsumerState<TokenSendView>
                                     ),
                               ),
                             ),
-                            if (isAddressInvalid) const InvalidAddressText(),
+                            if (isAddressInvalid)
+                              InvalidAddressText(reason: requestRefusal),
                             const SizedBox(height: 12),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,

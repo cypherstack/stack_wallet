@@ -439,6 +439,13 @@ class _DesktopTokenSendState extends ConsumerState<DesktopTokenSend>
       ref.read(pCurrentTokenWallet)!.tokenContract.decimals;
 
   @override
+  String get tokenAddress =>
+      ref.read(pCurrentTokenWallet)!.tokenContract.address;
+
+  @override
+  String get tokenSymbol => ref.read(pCurrentTokenWallet)!.tokenContract.symbol;
+
+  @override
   void showRequestAmount(Amount? amount) {
     if (amount != null) {
       cryptoAmountController.text = ref
@@ -930,7 +937,7 @@ class _DesktopTokenSendState extends ConsumerState<DesktopTokenSend>
                 ),
           ),
         ),
-        if (isAddressInvalid) const InvalidAddressText(),
+        if (isAddressInvalid) InvalidAddressText(reason: requestRefusal),
         const SizedBox(height: 20),
         DesktopSendFeeForm(
           walletId: walletId,

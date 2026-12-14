@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../../app_config.dart';
@@ -47,7 +49,7 @@ abstract class PaymentUriFormat {
         "mimblewimblecoin" ||
         "tezos" ||
         "xelis" => const NoSpecUriFormat(),
-        "xel" => const _XelisAddressPrefix(),
+        "xel" || "http" || "https" || "mailto" => const _NotARequest(),
         _ => const GenericUriFormat(),
       };
 
@@ -60,32 +62,57 @@ abstract class PaymentUriFormat {
     String uri, {
     Logging? logging,
     bool allowMultipleRecipients = false,
+  }) => readOrRefuse(
+    uri,
+    logging: logging,
+    allowMultipleRecipients: allowMultipleRecipients,
+  ).request;
+
+  /// As [read], with the reason a request is refused when it is one this
+  /// wallet cannot pay.
+  static PaymentRequestRead readOrRefuse(
+    String uri, {
+    Logging? logging,
+    bool allowMultipleRecipients = false,
   }) {
+    const none = (request: null, refusal: null);
     final parsed = Uri.tryParse(uri);
     // A plain address is passed here too.
     if (parsed == null || !parsed.hasScheme) {
-      return null;
+      return none;
     }
     final format = forScheme(parsed.scheme);
     if (!format.isRequest(parsed)) {
-      return null;
+      return none;
     }
     try {
-      return format.parse(
-        uri,
-        allowMultipleRecipients: allowMultipleRecipients,
+      return (
+        request: format.parse(
+          uri,
+          allowMultipleRecipients: allowMultipleRecipients,
+        ),
+        refusal: null,
       );
+    } on PaymentUriRefusal catch (e) {
+      if (kDebugMode) {
+        logging?.i("Refused payment URI: $uri", error: e);
+      }
+      return (request: null, refusal: e.reason);
     } catch (e, s) {
       if (kDebugMode) {
         logging?.i("Invalid payment URI: $uri", error: e, stackTrace: s);
       }
-      return null;
+      return none;
     }
   }
 
   /// Whether [uri] is a payment request, not an address that starts with
   /// what reads as a scheme.
   bool isRequest(Uri uri) => true;
+
+  /// Whether a request names the token it pays, so that one naming none pays
+  /// the chain's own coin.
+  bool get namesTokens => false;
 
   /// Reads [uri], a URI with a scheme of this format. Throws a
   /// [FormatException] when it is not a valid request.
@@ -101,6 +128,21 @@ abstract class PaymentUriFormat {
     String? amount,
     String? message,
   });
+}
+
+/// A payment request, or the reason it is refused when this wallet can read
+/// it but cannot pay it.
+typedef PaymentRequestRead = ({PaymentUriData? request, String? refusal});
+
+/// Thrown for a payment request this wallet cannot pay, with the [reason] to
+/// show.
+class PaymentUriRefusal implements Exception {
+  const PaymentUriRefusal(this.reason);
+
+  final String reason;
+
+  @override
+  String toString() => "PaymentUriRefusal: $reason";
 }
 
 /// The parameters read from and written to a request.
@@ -150,6 +192,9 @@ class GenericUriFormat extends PaymentUriFormat {
       ..._extraParams(parsed),
     };
     final address = params["address"]!.trim();
+    if (address.isEmpty) {
+      throw const FormatException("Payment URI without an address");
+    }
     final filteredParams = _filterParams(params);
 
     return PaymentUriData(
@@ -168,14 +213,33 @@ class GenericUriFormat extends PaymentUriFormat {
     );
   }
 
+  /// Older names of the parameters read, which are one parameter with them.
+  static const _aliases = {
+    "tx_amount": "amount",
+    "tx_description": "message",
+    "recipient_name": "label",
+  };
+
   /// The address of [uri] and the values of its query parameters.
   ({String address, Map<String, List<String>> values}) _readParts(
     String uri,
     Uri parsed,
-  ) => (
-    address: parsed.path,
-    values: parsed.queryParameters.map((key, value) => MapEntry(key, [value])),
-  );
+  ) {
+    final values = parsed.queryParametersAll;
+    // A parameter read may not be given twice, in any case or name.
+    final given = <String>{};
+    for (final MapEntry(:key, value: keyValues) in values.entries) {
+      final name = key.toLowerCase();
+      if (_recognizedParams.contains(name) &&
+          (keyValues.length > 1 || !given.add(_aliases[name] ?? name))) {
+        throw FormatException("Parameter given more than once: $name");
+      }
+    }
+    return (
+      address: parsed.path,
+      values: values.map((key, value) => MapEntry(key, [value.last])),
+    );
+  }
 
   /// Parameters [uri] holds outside its query.
   Map<String, String> _extraParams(Uri uri) => const {};
@@ -209,7 +273,7 @@ class GenericUriFormat extends PaymentUriFormat {
     }
 
     if (filteredParams.isNotEmpty) {
-      uriString += Uri(queryParameters: filteredParams).toString();
+      uriString += "?${_query(filteredParams)}";
     }
 
     return uriString;
@@ -226,6 +290,25 @@ class GenericUriFormat extends PaymentUriFormat {
     if (message != null && message.isNotEmpty) messageParam: message,
   });
 }
+
+/// [params] percent-encoded as RFC 3986 writes a query: a space as `%20`,
+/// as the `+` of HTML forms is a plus sign to RFC 3986 readers.
+String _query(Map<String, String> params) => [
+  for (final MapEntry(:key, :value) in params.entries)
+    "${_encodeQueryValue(key)}=${_encodeQueryValue(value)}",
+].join("&");
+
+/// Characters RFC 3986 allows in a query, left as they are: readers such as
+/// Firo-QT show `%2C` and the like as written. `+`, `&`, `=`, `#`, `%` and
+/// `;`, which a reader may take as a separator, are encoded.
+final _queryCharacter = RegExp(r"[A-Za-z0-9\-._~!$'()*,:@/?]");
+
+String _encodeQueryValue(String value) => [
+  for (final byte in utf8.encode(value))
+    byte < 0x80 && _queryCharacter.hasMatch(String.fromCharCode(byte))
+        ? String.fromCharCode(byte)
+        : "%${byte.toRadixString(16).toUpperCase().padLeft(2, "0")}",
+].join();
 
 /// Return only recognized parameters.
 Map<String, String> _filterParams(Map<String, String> params) {
@@ -314,7 +397,7 @@ class PaymentUriRecipient {
   bool get hasAmount => amount != null || amountInBaseUnits != null;
 
   /// The amount for an asset of [fractionDigits] decimals, or null when there
-  /// is none or it cannot be read.
+  /// is none, or it has more decimals than the asset.
   Amount? amountFor(int fractionDigits) {
     final baseUnits = amountInBaseUnits;
     if (baseUnits != null) {
@@ -326,7 +409,6 @@ class PaymentUriRecipient {
         : Amount.tryParseCanonicalAmount(
             amount,
             fractionDigits: fractionDigits,
-            truncateOverprecision: true,
           );
   }
 
@@ -348,6 +430,13 @@ class PaymentUriData {
   final String? message;
   final String? paymentId; // Specific to Monero.
   final Map<String, String> additionalParams;
+
+  /// The token the request pays, by its contract or mint, or null for the
+  /// chain's own coin when its format names tokens.
+  final String? token;
+
+  /// The network the request is for, when it names one.
+  final CryptoCurrencyNetwork? network;
 
   String get address => recipients.first.address;
   String? get amount => recipients.first.amount;
@@ -386,6 +475,8 @@ class PaymentUriData {
     this.message,
     this.paymentId,
     required this.additionalParams,
+    this.token,
+    this.network,
   });
 
   @override
@@ -396,6 +487,8 @@ class PaymentUriData {
       "scheme: $scheme, "
       "message: $message, "
       "paymentId: $paymentId, "
-      "additionalParams: $additionalParams"
+      "additionalParams: $additionalParams, "
+      "token: $token, "
+      "network: $network"
       " }";
 }

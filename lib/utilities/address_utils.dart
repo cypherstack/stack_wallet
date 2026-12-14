@@ -16,7 +16,8 @@ import '../wallets/crypto_currency/crypto_currency.dart';
 import 'logger.dart';
 import 'payment_uri/payment_uri.dart';
 
-export 'payment_uri/payment_uri.dart' show PaymentUriData, PaymentUriRecipient;
+export 'payment_uri/payment_uri.dart'
+    show PaymentRequestRead, PaymentUriData, PaymentUriRecipient;
 
 class AddressUtils {
   static String condenseAddress(String address) {
@@ -51,23 +52,124 @@ class AddressUtils {
     String text, {
     bool allowMultipleRecipients = false,
     bool isTyped = false,
+  }) => readPaymentRequest(
+    coin,
+    text,
+    allowMultipleRecipients: allowMultipleRecipients,
+    isTyped: isTyped,
+  ).request;
+
+  /// As [paymentRequestFor], with the reason a request is refused when it is
+  /// one [coin] cannot pay. [token] is the contract or mint of the token to
+  /// pay, of symbol [tokenSymbol], or null for the coin itself. [decimals]
+  /// are those of the asset to pay, which a request's amount cannot exceed.
+  static PaymentRequestRead readPaymentRequest(
+    CryptoCurrency coin,
+    String text, {
+    String? token,
+    String? tokenSymbol,
+    int? decimals,
+    bool allowMultipleRecipients = false,
+    bool isTyped = false,
   }) {
     final logging = isTyped ? null : Logging.instance;
-    final request = parsePaymentUri(
+    final read = PaymentUriFormat.readOrRefuse(
       firstLine(text),
       logging: logging,
       allowMultipleRecipients: allowMultipleRecipients,
     );
+    final request = read.request;
     if (request == null) {
-      return null;
+      return read;
     }
-    if (request.scheme != coin.uriScheme) {
+    final refusal = _refusal(
+      coin,
+      request,
+      token: token,
+      tokenSymbol: tokenSymbol,
+      decimals: decimals,
+    );
+    if (refusal != null) {
       if (kDebugMode) {
         logging?.d("Payment request left unapplied: $request");
       }
-      return null;
+      return (request: null, refusal: refusal.isEmpty ? null : refusal);
     }
-    return request;
+    return read;
+  }
+
+  /// Why [coin], or its [token], cannot pay [request]: empty for a request
+  /// for something this app does not know, null when it can pay it.
+  static String? _refusal(
+    CryptoCurrency coin,
+    PaymentUriData request, {
+    required String? token,
+    required String? tokenSymbol,
+    required int? decimals,
+  }) {
+    if (request.scheme != coin.uriScheme) {
+      // A scheme of no coin of the app, as `https`, is no payment request.
+      final other = request.coin;
+      return other == null
+          ? ""
+          : "This payment request is for ${other.prettyName}";
+    }
+    final network = request.network;
+    if (network != null && network != coin.network) {
+      return "This payment request is for another network";
+    }
+    final asset = tokenSymbol ?? coin.ticker;
+    if (request.scheme != null &&
+        PaymentUriFormat.forScheme(request.scheme!).namesTokens) {
+      final requested = request.token;
+      final isSameAsset = requested == null
+          ? token == null
+          : token != null && _isSameToken(coin, requested, token);
+      // A request with only an address, and no token, can be paid with any
+      // asset of its chain.
+      if (!isSameAsset && (requested != null || request.hasAmount)) {
+        if (token == null) {
+          return "This payment request is for a token, not ${coin.ticker}";
+        }
+        if (requested == null) {
+          return "This payment request is for ${coin.ticker}, not $asset";
+        }
+        return "This payment request is for another token, not $asset";
+      }
+    }
+    if (decimals != null &&
+        request.recipients.any(
+          (e) => e.hasAmount && e.amountFor(decimals) == null,
+        )) {
+      return "The amount of this payment request has more decimals than "
+          "$asset allows";
+    }
+    return null;
+  }
+
+  /// Ethereum addresses mix cases only as a checksum.
+  static bool _isSameToken(CryptoCurrency coin, String a, String b) =>
+      coin is Ethereum ? a.toLowerCase() == b.toLowerCase() : a == b;
+
+  /// The address [text] gives for [coin], or for any coin when it is null:
+  /// that of the payment request on its first line, else the first line, as
+  /// an Epic Cash or MimbleWimbleCoin address without the link it may be
+  /// written in.
+  static ({String address, PaymentUriData? request}) addressIn(
+    String text, {
+    CryptoCurrency? coin,
+  }) {
+    final line = firstLine(text);
+    final request = coin == null
+        ? parsePaymentUri(line, logging: Logging.instance)
+        : paymentRequestFor(coin, line);
+    final address = request?.address ?? line;
+    return (
+      address: coin is Epiccash || coin is Mimblewimblecoin
+          ? AddressUtils().formatEpicCashAddress(address)
+          : address,
+      request: request,
+    );
   }
 
   /// Builds a uri string with the given address and query parameters (if any)
