@@ -8,6 +8,7 @@ import '../../../../providers/global/secure_store_provider.dart';
 import '../../../../providers/global/wallets_provider.dart';
 import '../../../../route_generator.dart';
 import '../../../../themes/stack_colors.dart';
+import '../../../../utilities/logout_wallet.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
@@ -81,6 +82,7 @@ class _DeleteViewOnlyWalletKeysViewState
                   .extension<StackColors>()!
                   .getPrimaryEnabledButtonStyle(context),
               onPressed: () async {
+                clearCurrentWallet(ref);
                 await ref
                     .read(pWallets)
                     .deleteWallet(

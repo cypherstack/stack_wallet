@@ -23,6 +23,7 @@ import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/assets.dart';
 import '../../../../utilities/clipboard_interface.dart';
 import '../../../../utilities/logger.dart';
+import '../../../../utilities/logout_wallet.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../widgets/desktop/desktop_dialog.dart';
@@ -216,6 +217,7 @@ class _ConfirmDeleteState extends ConsumerState<ConfirmDelete> {
                     buttonHeight: ButtonHeight.xl,
                     label: "Continue",
                     onPressed: () async {
+                      clearCurrentWallet(ref);
                       try {
                         await ref
                             .read(pWallets)

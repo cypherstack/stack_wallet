@@ -23,6 +23,7 @@ import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/assets.dart';
 import '../../../../utilities/clipboard_interface.dart';
 import '../../../../utilities/constants.dart';
+import '../../../../utilities/logout_wallet.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
@@ -104,6 +105,7 @@ class _DeleteWalletRecoveryPhraseViewState
                 .extension<StackColors>()!
                 .getPrimaryEnabledButtonStyle(context),
             onPressed: () async {
+              clearCurrentWallet(ref);
               await ref
                   .read(pWallets)
                   .deleteWallet(
