@@ -81,10 +81,13 @@ class Sep7UriFormat extends GenericUriFormat {
       );
     }
 
-    // A request names its origin only with a signature, which this wallet
-    // does not check: the origin is not shown.
-    if (single("origin_domain") != null && single("signature") == null) {
-      throw const FormatException("SEP-0007 origin without a signature");
+    // A request naming its origin may be signed only once its signature is
+    // checked against the origin's key, which this wallet cannot do.
+    if (single("origin_domain") != null) {
+      throw const PaymentUriRefusal(
+        "This payment request is signed by its website, which this wallet "
+        "cannot check",
+      );
     }
 
     final passphrase = single("network_passphrase");

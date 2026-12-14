@@ -203,13 +203,9 @@ class GenericUriFormat extends PaymentUriFormat {
     final parts = _readParts(uri, parsed);
     final query = _parseQueryParameters(parts.values);
 
-    // A parameter named `address` replaces the address.
-    final params = <String, String>{
-      "address": parts.address,
-      ...query.params,
-      ..._extraParams(parsed),
-    };
-    final address = params["address"]!.trim();
+    final params = <String, String>{...query.params, ..._extraParams(parsed)};
+    // The recipient is the address the URI's path gives, never a parameter.
+    final address = parts.address.trim();
     if (address.isEmpty) {
       throw const FormatException("Payment URI without an address");
     }

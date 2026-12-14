@@ -378,14 +378,11 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
   }
 
   void clearSendForm() {
-    sendToController.text = "";
     cryptoAmountController.text = "";
     baseAmountController.text = "";
     memoController.text = "";
-    address = "";
-    addressToggleFlag = false;
     if (mounted) {
-      setState(() {});
+      clearAddress();
     }
   }
 
@@ -913,6 +910,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
                                     );
 
                                 if (entry != null) {
+                                  dropPaymentRequest();
                                   sendToController.text = entry.otherOrLabel;
 
                                   address = entry.address;

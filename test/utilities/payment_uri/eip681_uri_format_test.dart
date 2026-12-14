@@ -35,6 +35,7 @@ void main() {
     ("plain number", "ethereum:$address?value=1000000000000000000"),
     ("number with decimals", "ethereum:$address?value=1.000e18"),
     ("number without a whole part", "ethereum:$address?value=.1e19"),
+    ("number with trailing zeros", "ethereum:$address?value=10.0e17"),
   ]) {
     test("a request with a $form is read", () {
       expect(
@@ -53,6 +54,15 @@ void main() {
       expect((request?.amount, request?.message), ("1.5", "Rent"));
     },
   );
+
+  test("a request for the largest uint256 is read", () {
+    final max = (BigInt.one << 256) - BigInt.one;
+
+    expect(
+      read("ethereum:$address?value=$max")?.recipients.single.amountInBaseUnits,
+      max,
+    );
+  });
 
   test("a request without an amount gives its address", () {
     final request = read("ethereum:$address");
@@ -85,6 +95,17 @@ void main() {
     ("a value given twice", "ethereum:$address?value=1&value=1"),
     ("a transfer without a payee", "ethereum:$unicorn/transfer?uint256=1"),
     ("no address", "ethereum:?value=1"),
+    ("an amount above uint256", "ethereum:$address?value=${BigInt.one << 256}"),
+    ("an exponent above uint256", "ethereum:$address?value=1e78"),
+    ("an exponent too large to compute", "ethereum:$address?value=1e999999999"),
+    (
+      "an exponent beyond any integer",
+      "ethereum:$address?value=1e99999999999999999999",
+    ),
+    (
+      "a token amount above uint256",
+      "ethereum:$unicorn/transfer?address=$payee&uint256=2e77",
+    ),
   ]) {
     test("a request with $why is invalid", () {
       expect(read(uri), isNull, reason: uri);

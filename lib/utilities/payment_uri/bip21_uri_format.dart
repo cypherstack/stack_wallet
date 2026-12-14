@@ -54,16 +54,17 @@ class Bip21UriFormat extends GenericUriFormat {
           );
         }
       }
-      values.putIfAbsent(key, () => []).addAll(keyValues);
+      // An older name is the parameter it stands for: given with it, the
+      // parameter is given twice.
+      values
+          .putIfAbsent(GenericUriFormat._aliases[key] ?? key, () => [])
+          .addAll(keyValues);
     }
     for (final MapEntry(:key, value: keyValues) in values.entries) {
       if (keyValues.length > 1 && _single.contains(key)) {
         throw FormatException("Parameter given more than once: $key");
       }
     }
-    // Not a BIP 21 parameter: the address is the URI's path.
-    values.remove("address");
-
     final address = parsed.path;
     if (address.trim().isEmpty) {
       // BIP 321 leaves the address out of a request paid by other means,

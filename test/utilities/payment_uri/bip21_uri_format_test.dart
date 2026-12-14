@@ -91,6 +91,18 @@ void main() {
       ),
       ("with two messages", "bitcoin:$address?message=a&message=b"),
       (
+        "with an amount required and given under Monero's name",
+        "bitcoin:$address?req-amount=1&tx_amount=2",
+      ),
+      (
+        "with two messages under two names",
+        "bitcoin:$address?message=a&tx_description=b",
+      ),
+      (
+        "with two labels under two names",
+        "bitcoin:$address?label=a&recipient_name=b",
+      ),
+      (
         "with two proof of payment URIs",
         "bitcoin:$address?pop=callback%3a&req-pop=callback%3a",
       ),

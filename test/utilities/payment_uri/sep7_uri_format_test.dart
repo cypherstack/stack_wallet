@@ -24,17 +24,6 @@ void main() {
     expect(request?.network, CryptoCurrencyNetwork.main);
   });
 
-  test("a signed payment is read without its origin", () {
-    final request = read(
-      "$pay&amount=120.1234567&memo=skdjfasf&memo_type=MEMO_TEXT"
-      "&msg=pay%20me%20with%20lumens&origin_domain=someDomain.com"
-      "&signature=tbsLtlK%2FfouvRWk2UWFP47yHYeI1g1NEC%2FfEQvuXG6V8P%2BbeLx"
-      "plYbOVtTk1g94Wp97cHZ3pVJy%2FtZNYobl3Cw%3D%3D",
-    );
-
-    expect(request?.address, destination);
-  });
-
   test("a payment on the test network names it", () {
     final request = read(
       "$pay&network_passphrase=Test%20SDF%20Network%20%3B%20September%202015",
@@ -97,6 +86,21 @@ void main() {
       "$pay&network_passphrase=Other",
       "This payment request is for another network",
     ),
+    (
+      "a signature",
+      "$pay&amount=120.1234567&memo=skdjfasf&memo_type=MEMO_TEXT"
+          "&msg=pay%20me%20with%20lumens&origin_domain=someDomain.com"
+          "&signature=tbsLtlK%2FfouvRWk2UWFP47yHYeI1g1NEC%2FfEQvuXG6V8P%2BbeLx"
+          "plYbOVtTk1g94Wp97cHZ3pVJy%2FtZNYobl3Cw%3D%3D",
+      "This payment request is signed by its website, which this wallet "
+          "cannot check",
+    ),
+    (
+      "an origin without a signature",
+      "$pay&origin_domain=someDomain.com",
+      "This payment request is signed by its website, which this wallet "
+          "cannot check",
+    ),
   ]) {
     test("a request for $why is refused", () {
       expect(read(uri), isNull);
@@ -106,7 +110,6 @@ void main() {
 
   for (final (why, uri) in [
     ("without a destination", "web+stellar:pay?amount=1"),
-    ("with an origin but no signature", "$pay&origin_domain=someDomain.com"),
     ("with two amounts", "$pay&amount=1&amount=2"),
     ("of an unknown operation", "web+stellar:other?destination=$destination"),
   ]) {

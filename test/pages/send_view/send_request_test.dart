@@ -263,6 +263,17 @@ void main() {
         },
       );
 
+      onFiro.test("blocks the preview to a Spark address from the Public "
+          "balance", (f) async {
+        await sendFrom(f.tester, "Public balance");
+        await f.type("firo:$sparkAddress?$_opReturn");
+        expect(f.previewEnabled, isFalse);
+        expect(
+          find.textContaining("a payment to a Spark address cannot carry"),
+          findsOneWidget,
+        );
+      });
+
       coinCases.test("keeps the preview disabled outside Firo", (f) async {
         await f.type("bitcoin:$btcAddress?$_opReturn");
         expect(f.previewEnabled, isFalse);
@@ -457,7 +468,10 @@ void main() {
 
     ethTokenCases.test("with a memo is refused on a token's screen without "
         "a memo field", (f) async {
-      await f.scan("ethereum:$ethAddress?memo=Order-123");
+      await f.scan(
+        "ethereum:${testEthContract.address}/transfer?address=$ethAddress"
+        "&memo=Order-123",
+      );
       _expectRefused(
         f,
         "This payment request has a memo, which cannot be sent from here",
@@ -689,6 +703,17 @@ void main() {
       await f.scan("solana:$solAddress?amount=1");
       _expectRefused(f, "This payment request is for SOL, not USDT");
     });
+
+    for (final (what, query) in [
+      ("a memo", "memo=Order-1"),
+      ("a reference", "reference=$reference"),
+    ]) {
+      solTokenCases.test("for SOL with $what is refused on a token's "
+          "screen", (f) async {
+        await f.scan("solana:$solAddress?$query");
+        _expectRefused(f, "This payment request is for SOL, not USDT");
+      });
+    }
 
     solTokenCases.test("for another token is refused", (f) async {
       await f.scan("solana:$solAddress?amount=1&spl-token=$solAddress");

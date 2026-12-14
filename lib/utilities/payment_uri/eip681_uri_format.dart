@@ -106,7 +106,11 @@ class Eip681UriFormat extends GenericUriFormat {
 
   static final _number = RegExp(r"^\+?(\d*)(?:\.(\d+))?(?:[eE](\d+))?$");
 
-  /// The integer an EIP-681 `number` writes, as `2.014e18`.
+  /// The largest `value` or `uint256`.
+  static final _maxUint256 = (BigInt.one << 256) - BigInt.one;
+
+  /// The integer an EIP-681 `number` writes, as `2.014e18`, at most
+  /// [_maxUint256].
   static BigInt _integer(String number) {
     final match = _number.firstMatch(number.trim());
     final whole = match?.group(1) ?? "";
@@ -114,17 +118,31 @@ class Eip681UriFormat extends GenericUriFormat {
     if (match == null || whole.isEmpty && fraction.isEmpty) {
       throw FormatException("Invalid number: $number");
     }
-    final exponent = int.parse(match.group(3) ?? "0") - fraction.length;
-    final digits = BigInt.parse("$whole$fraction");
-    if (exponent >= 0) {
-      return digits * BigInt.from(10).pow(exponent);
+    final digits = "$whole$fraction".replaceFirst(RegExp(r"^0+"), "");
+    final significant = digits.replaceFirst(RegExp(r"0+$"), "");
+    if (significant.isEmpty) {
+      return BigInt.zero;
     }
-    final divisor = BigInt.from(10).pow(-exponent);
-    // Only integers are allowed.
-    if (digits % divisor != BigInt.zero) {
+    final exponent =
+        int.tryParse(match.group(3) ?? "0") ??
+        (throw FormatException("Number too large: $number"));
+    // A uint256 has at most 78 digits, which the number's digits and
+    // exponent give: checked before the power of ten is taken, which a large
+    // exponent makes too slow to compute.
+    if (exponent > 78 + fraction.length - digits.length) {
+      throw FormatException("Number too large: $number");
+    }
+    // The number is [significant] times ten to [power].
+    final power =
+        exponent - fraction.length + digits.length - significant.length;
+    if (power < 0) {
       throw FormatException("Not an integer: $number");
     }
-    return digits ~/ divisor;
+    final integer = BigInt.parse(significant) * BigInt.from(10).pow(power);
+    if (integer > _maxUint256) {
+      throw FormatException("Number too large: $number");
+    }
+    return integer;
   }
 
   /// EIP-681 has no note: it is not written.

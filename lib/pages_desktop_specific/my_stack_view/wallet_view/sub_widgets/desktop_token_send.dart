@@ -910,6 +910,7 @@ class _DesktopTokenSendState extends ConsumerState<DesktopTokenSend>
                                     );
 
                                 if (entry != null) {
+                                  dropPaymentRequest();
                                   sendToController.text = entry.otherOrLabel;
 
                                   address = entry.address;

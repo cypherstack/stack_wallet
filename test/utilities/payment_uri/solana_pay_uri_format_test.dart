@@ -54,6 +54,13 @@ void main() {
     expect(request?.references, [first, second]);
   });
 
+  test("a request pays its address, not an address parameter", () {
+    expect(
+      read("solana:$recipient?amount=1&address=$mint")?.address,
+      recipient,
+    );
+  });
+
   test("a request with a reference that is not 32 bytes is invalid", () {
     expect(read("solana:$recipient?amount=1&reference=abc"), isNull);
   });

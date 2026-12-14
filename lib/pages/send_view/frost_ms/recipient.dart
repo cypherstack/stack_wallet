@@ -140,7 +140,14 @@ class _RecipientState extends ConsumerState<Recipient> {
       isTyped: isTyped,
     );
     _requestRefusal = read.refusal;
-    final paymentData = read.request;
+    var paymentData = read.request;
+    // A recipient of several, or of a FROST payment, sends no OP_RETURN data.
+    if (paymentData?.additionalParams["op_return"] != null) {
+      _requestRefusal =
+          "The OP_RETURN data of this payment request cannot be sent from "
+          "here";
+      paymentData = null;
+    }
 
     if (paymentData != null) {
       if (paymentData.isMultiRecipient) {

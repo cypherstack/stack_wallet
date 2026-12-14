@@ -37,6 +37,13 @@ void main() {
         ]);
       });
 
+      test("pays its address, not an address parameter", () {
+        expect(
+          read("$scheme:$address?tx_amount=1&ADDRESS=$other")?.address,
+          address,
+        );
+      });
+
       test("ignores a parameter it does not know", () {
         expect(read("$scheme:$address?tx_amount=1&unknown=x")?.amount, "1");
       });

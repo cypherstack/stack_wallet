@@ -471,13 +471,17 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     if (ref.watch(pOpReturnData) == null) {
       return false;
     }
-    return coin is! Firo || _watchIsPrivateFiro();
+    return coin is! Firo || _watchIsPrivateFiro() || isValidSparkAddress;
   }
 
   String get opReturnRefusal {
     if (coin is! Firo) {
       return "The OP_RETURN data of this payment request cannot be sent from "
           "this wallet.";
+    }
+    if (isValidSparkAddress) {
+      return "Bridge data detected but a payment to a Spark address cannot "
+          "carry OP_RETURN data.";
     }
     return "Bridge data detected but Spark (private) transactions cannot carry "
         "OP_RETURN data. Switch to public balance to complete the bridge "
@@ -667,10 +671,15 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     setState(() => addressToggleFlag = text.isNotEmpty);
   }
 
-  void clearAddress() {
+  /// Drops what a payment request set, for an address set without one.
+  void dropPaymentRequest() {
     requestRefusal = null;
     requestReferences = const [];
     _applyRequestMemo(null);
+  }
+
+  void clearAddress() {
+    dropPaymentRequest();
     sendToController.text = "";
     address = "";
     updatePreviewButtonState();

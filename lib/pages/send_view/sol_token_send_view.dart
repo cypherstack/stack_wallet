@@ -434,16 +434,13 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
   }
 
   void clearSendForm() {
-    sendToController.text = "";
     memoController.text = "";
     cryptoAmountController.text = "";
     baseAmountController.text = "";
     noteController.text = "";
     feeController.text = "";
-    address = "";
-    addressToggleFlag = false;
     if (mounted) {
-      setState(() {});
+      clearAddress();
     }
   }
 
