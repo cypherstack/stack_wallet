@@ -129,25 +129,20 @@ XIP_PATH="${CACHE_DIR}/${FILE_NAME}"
 XIP_PART="${XIP_PATH}.part"
 
 finish_install() {
+    local tool="${TARGET_DIR}/Contents/Developer/usr/bin/xcodebuild"
     if [[ $ASSUME_YES -eq 1 ]]; then
-        # sudo runs this app's xcodebuild below: check that binary itself right before.
-        if ! /usr/bin/codesign --verify --strict -R='anchor apple' "${TARGET_DIR}/Contents/Developer/usr/bin/xcodebuild"; then
-            echo "[ERROR] ${TARGET_DIR}/Contents/Developer/usr/bin/xcodebuild is not signed by Apple. Not selecting it." >&2
-            exit 1
+        if [[ "$(env -u DEVELOPER_DIR /usr/bin/xcode-select -p 2>/dev/null || true)" != "${TARGET_DIR}/Contents/Developer" ]]; then
+            sudo /usr/bin/xcode-select -s "${TARGET_DIR}/Contents/Developer"
         fi
-        if [[ "$(xcode-select -p 2>/dev/null || true)" != "${TARGET_DIR}/Contents/Developer" ]]; then
-            sudo xcode-select -s "${TARGET_DIR}/Contents/Developer"
+        if ! "$tool" -license check >/dev/null 2>&1; then
+            sudo "$tool" -license accept
         fi
-        if ! xcodebuild -license check >/dev/null 2>&1; then
-            sudo xcodebuild -license accept
-        fi
-        if ! xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
-            sudo xcodebuild -runFirstLaunch
+        if ! "$tool" -checkFirstLaunchStatus >/dev/null 2>&1; then
+            sudo "$tool" -runFirstLaunch
         fi
         echo "[SUCCESS] Xcode ${XCODE_VERSION} (${BUILD_NUM}) installed and selected."
-        xcodebuild -version
+        "$tool" -version
     else
-        local tool="${TARGET_DIR}/Contents/Developer/usr/bin/xcodebuild"
         echo "[SUCCESS] ${TARGET_DIR} is Xcode ${XCODE_VERSION} (${BUILD_NUM}). Once, accept its license and set it up:"
         echo "  sudo \"${tool}\" -license        # read and accept"
         echo "  sudo \"${tool}\" -runFirstLaunch"
@@ -157,17 +152,8 @@ finish_install() {
     fi
 }
 
-# Apple's own signature (developer.apple.com downloads) or the Mac App Store's. Neither the check
-# nor reading version.plist runs anything from the bundle.
-XCODE_REQUIREMENT='identifier "com.apple.dt.Xcode" and (anchor apple or (anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.9] exists))'
-
 app_build() {
     /usr/bin/plutil -extract ProductBuildVersion raw -o - "$1/Contents/version.plist" 2>/dev/null
-}
-
-verify_apple_xcode() {
-    echo "Verifying that $1 is Apple's unmodified Xcode (this takes a moment)..."
-    /usr/bin/codesign --verify --strict -R="$XCODE_REQUIREMENT" "$1"
 }
 
 echo "================================================================="
@@ -188,7 +174,7 @@ if [[ -e "$TARGET_DIR" ]]; then
         exit 1
     fi
     if [[ "$CURRENT_BUILD" == "$BUILD_NUM" ]]; then
-        if ! verify_apple_xcode "$TARGET_DIR"; then
+        if ! bash "$SCRIPT_DIR/verify_xcode.sh" "$TARGET_DIR"; then
             echo "[ERROR] ${TARGET_DIR} is not Apple's unmodified Xcode." >&2
             echo "        Nothing was run or changed. Remove it yourself, or choose another path with -d." >&2
             exit 1
@@ -318,7 +304,7 @@ if [[ "$EXTRACTED_BUILD" != "$BUILD_NUM" ]]; then
     rm -rf "$EXTRACT_DIR"
     exit 1
 fi
-if ! verify_apple_xcode "${EXTRACT_DIR}/Xcode.app"; then
+if ! bash "$SCRIPT_DIR/verify_xcode.sh" "${EXTRACT_DIR}/Xcode.app"; then
     echo "[ERROR] The extracted app is not Apple's unmodified Xcode. Not installing." >&2
     rm -rf "$EXTRACT_DIR"
     exit 1
@@ -333,4 +319,8 @@ $SUDO xattr -dr com.apple.quarantine "$TARGET_DIR" 2>/dev/null || true
 rm -rf "$EXTRACT_DIR"
 
 # 6. Select and first-launch only with -y; otherwise print the commands.
+if [[ $ASSUME_YES -eq 1 ]]; then
+    # mv can copy between volumes. Verify the installed copy before using sudo.
+    bash "$SCRIPT_DIR/verify_xcode.sh" "$TARGET_DIR"
+fi
 finish_install

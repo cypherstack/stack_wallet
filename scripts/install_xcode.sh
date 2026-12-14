@@ -34,9 +34,8 @@ echo "Checking Xcode..."
 XCODE_APPS_DIR="${XCODE_APPS_DIR:-/Applications}"
 SELECTED_DEV="$(xcode-select -p 2>/dev/null || true)"
 
-JUST_SELECTED=0
 if [[ "$SELECTED_DEV" == /*.app/Contents/Developer && -x "$SELECTED_DEV/usr/bin/xcodebuild" ]]; then
-  echo "Xcode already configured: ${SELECTED_DEV%/Contents/Developer}"
+  XCODE_APP="${SELECTED_DEV%/Contents/Developer}"
 else
   if [[ -n "${XCODE_APP:-}" ]]; then
     if [[ ! -x "$XCODE_APP/Contents/Developer/usr/bin/xcodebuild" ]]; then
@@ -54,31 +53,30 @@ else
   - Mac App Store: search 'Xcode' and install, or run 'mas install 497799835' if you already have 'mas' set up
   - Or download the .xip directly from https://developer.apple.com/download/all/?q=xcode"
   fi
-  echo "Xcode found at $XCODE_APP. Setting xcode-select path..."
   case "$XCODE_APP" in
     *..*) die "[ERROR] Refusing to sudo-select an Xcode whose path contains '..': $XCODE_APP" ;;
     /Applications/*) ;;
     *) die "[ERROR] Refusing to sudo-select an Xcode outside /Applications (move it there): $XCODE_APP" ;;
   esac
-  # sudo runs this app's xcodebuild next: it must be Apple's.
-  /usr/bin/codesign --verify --strict -R='anchor apple' "$XCODE_APP/Contents/Developer/usr/bin/xcodebuild" \
-    || die "[ERROR] $XCODE_APP/Contents/Developer/usr/bin/xcodebuild is not signed by Apple. Not selecting it."
-  # A .xip or `xcodes` install is owned by the user, and
-  # tool/setup_xcode.dart installs with --no-superuser on purpose. xcode-select
-  # still needs root, so select it with sudo instead of refusing the bundle.
-  sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-  JUST_SELECTED=1
 fi
 
-# Check the licence and the first-launch setup only after changing the selection, so that
-# repeat runs do not ask for sudo. For a fresh install see also `dart tool/setup_xcode.dart`.
-if [[ "$JUST_SELECTED" = 1 ]]; then
-  if ! sudo xcodebuild -license check >/dev/null 2>&1; then
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
+bash "$SCRIPT_DIR/verify_xcode.sh" "$XCODE_APP" \
+  || die "[ERROR] Xcode signature verification failed for $XCODE_APP."
+
+if [[ "$SELECTED_DEV" == "$XCODE_APP/Contents/Developer" ]]; then
+  echo "Xcode already selected: $XCODE_APP"
+else
+  echo "Xcode found at $XCODE_APP. Setting xcode-select path..."
+  sudo /usr/bin/xcode-select -s "$XCODE_APP/Contents/Developer"
+  # Check the licence and first-launch setup after changing the selection.
+  tool="$XCODE_APP/Contents/Developer/usr/bin/xcodebuild"
+  if ! sudo "$tool" -license check >/dev/null 2>&1; then
     echo "Accepting the Xcode license..."
-    sudo xcodebuild -license accept
+    sudo "$tool" -license accept
   fi
-  if ! sudo xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1; then
+  if ! sudo "$tool" -checkFirstLaunchStatus >/dev/null 2>&1; then
     echo "Running Xcode first-launch setup..."
-    sudo xcodebuild -runFirstLaunch
+    sudo "$tool" -runFirstLaunch
   fi
 fi

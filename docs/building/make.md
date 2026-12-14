@@ -115,7 +115,7 @@ another checkout path alone changed 17.
 |---|---|
 | `bootstrap-nix` | installs Nix (macOS or Linux), if it is missing, with the official installer and enables `nix-command` and `flakes`. It asks before it runs the downloaded script; `NIX_INSTALL_YES=1` skips the question |
 | `bootstrap-macos` | `bootstrap-nix`, then `bootstrap-xcode` |
-| `bootstrap-xcode` | keeps a selected full Xcode. Otherwise it selects an installed one, accepts its licence and runs the first-launch setup (`sudo`) |
+| `bootstrap-xcode` | verifies Apple's Xcode signature and nested code. It keeps a selected full Xcode or selects a verified installation and completes licence and first-launch setup with `sudo` |
 | `bootstrap-xcode-download` | opt-in: downloads the Xcode pinned in `flake.nix` from archive.org and checks its SHA-1; only Apple's `xip` extracts it. Before installing, and before it runs or selects an Xcode that is already there, `codesign` must confirm Apple's unmodified Xcode of the pinned build. Needs 20 GB free, refuses to run in CI. `ARGS=-y` skips the question, replaces an Xcode of another build at the target path without asking, **and** selects the new one, accepts its licence and runs the first-launch setup |
 | `check-reqs`, `check-reqs-macos`, `check-sdk-macos`, `diagnose-env-macos` | check the shell, tools, Rust toolchains, Xcode and SDK; print the environment |
 
