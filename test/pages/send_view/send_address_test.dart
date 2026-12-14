@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -206,6 +208,42 @@ void main() {
     });
 
     for (final view in coinCases) {
+      testWithoutAnimation("returning from a second send previews the first "
+          "form's amount ($view)", (tester) async {
+        final wallet = FakeBitcoinWallet();
+        await view.pump(tester, wallet: wallet, balance: testBalance("1", 8));
+        await enterField(tester, view.addressField, btcAddress);
+        await enterField(tester, view.cryptoAmountField, "0.001");
+
+        final navigator = Navigator.of(
+          tester.element(find.byKey(view.addressField)),
+        );
+        unawaited(
+          navigator.push(
+            MaterialPageRoute<void>(
+              builder: (_) => view.desktop
+                  ? Scaffold(
+                      body: SingleChildScrollView(child: view.view(wallet)),
+                    )
+                  : view.view(wallet),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await enterField(tester, view.addressField, btcAddress);
+        final emptyFormEnabled = view.previewEnabled(tester);
+        await enterField(tester, view.cryptoAmountField, "0.002");
+        navigator.pop();
+        await tester.pumpAndSettle();
+
+        await view.preview(tester);
+        expect(
+          wallet.prepared?.recipients?.single.amount.raw,
+          BigInt.from(100000),
+        );
+        expect(emptyFormEnabled, isFalse);
+      });
+
       testWithoutAnimation("a valid address in one send form leaves the "
           "preview of another disabled ($view)", (tester) async {
         final wallet = FakeBitcoinWallet();

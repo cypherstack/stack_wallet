@@ -142,7 +142,6 @@ class _SendViewState extends ConsumerState<SendView>
   SlatepackInterface? _slatepackWallet;
   bool _creatingSlatepack = false;
 
-  Amount? _cachedAmountToSend;
   @override
   void applyRequestNote(String? note) {
     if (note != null) {
@@ -194,10 +193,9 @@ class _SendViewState extends ConsumerState<SendView>
                   .toDecimal(scaleOnInfinitePrecision: coin.fractionDigits)
                   .toAmount(fractionDigits: coin.fractionDigits);
       }
-      if (_cachedAmountToSend != null && _cachedAmountToSend == amount) {
+      if (sendAmount == amount) {
         return;
       }
-      _cachedAmountToSend = amount;
 
       final amountString = ref
           .read(pAmountFormatter(coin))
@@ -208,12 +206,11 @@ class _SendViewState extends ConsumerState<SendView>
       _cryptoAmountChangeLock = false;
     } else {
       amount = null;
-      _cachedAmountToSend = null;
       _cryptoAmountChangeLock = true;
       cryptoAmountController.text = "";
       _cryptoAmountChangeLock = false;
     }
-    ref.read(pSendAmount.notifier).state = amount;
+    sendAmount = amount;
     _syncFeeAmount(amount);
   }
 
@@ -242,10 +239,9 @@ class _SendViewState extends ConsumerState<SendView>
       final Amount? amount;
       if (cryptoAmount != null) {
         amount = cryptoAmount;
-        if (_cachedAmountToSend != null && _cachedAmountToSend == amount) {
+        if (sendAmount == amount) {
           return;
         }
-        _cachedAmountToSend = amount;
 
         final price = ref
             .read(priceAnd24hChangeNotifierProvider)
@@ -263,11 +259,10 @@ class _SendViewState extends ConsumerState<SendView>
         }
       } else {
         amount = null;
-        _cachedAmountToSend = null;
         baseAmountController.text = "";
       }
 
-      ref.read(pSendAmount.notifier).state = amount;
+      sendAmount = amount;
       _syncFeeAmount(amount);
     }
   }
@@ -344,7 +339,7 @@ class _SendViewState extends ConsumerState<SendView>
       if (isSlatepackSend != earlySlatepack) return;
       if (isSlatepackSend) {
         if (modalRouteOfUnwatched(context)?.isCurrent != true) return;
-        final Amount? amount = ref.read(pSendAmount);
+        final Amount? amount = sendAmount;
         if (amount == null || amount <= Amount.zero) return;
         final created = await SlatepackSendFlow.run(
           context: context,
@@ -378,7 +373,7 @@ class _SendViewState extends ConsumerState<SendView>
     }
     late final recipientAddress = resolvedAddress ?? sendToAddress!;
 
-    final Amount amount = ref.read(pSendAmount)!;
+    final Amount amount = sendAmount!;
     final Amount availableBalance;
     if (isFiro || ref.read(pWalletInfo(walletId)).isMwebEnabled) {
       switch (ref.read(publicPrivateBalanceStateProvider.state).state) {
@@ -910,7 +905,7 @@ class _SendViewState extends ConsumerState<SendView>
     );
     // Keep the amount, rather than the number typed, when the unit changes.
     ref.listen<AmountFormatter>(pAmountFormatter(coin), (previous, next) {
-      final amount = ref.read(pSendAmount);
+      final amount = sendAmount;
       if (previous?.unit != next.unit && amount != null) {
         // Only the display changes, so keep the send all intent.
         final xelisSendAll = _xelisSendAll;
@@ -1741,10 +1736,8 @@ class _SendViewState extends ConsumerState<SendView>
                                               .read(pWalletBalance(walletId))
                                               .spendable;
 
-                                          Amount? amount;
-                                          if (ref.read(pSendAmount) != null) {
-                                            amount = ref.read(pSendAmount)!;
-
+                                          var amount = sendAmount;
+                                          if (amount != null) {
                                             if (spendable == amount) {
                                               // this is now a send all
                                             } else {

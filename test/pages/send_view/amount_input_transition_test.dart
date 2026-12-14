@@ -13,7 +13,6 @@ import 'package:stackwallet/providers/global/locale_provider.dart';
 import 'package:stackwallet/providers/global/prefs_provider.dart';
 import 'package:stackwallet/providers/global/price_provider.dart';
 import 'package:stackwallet/providers/global/wallets_provider.dart';
-import 'package:stackwallet/providers/ui/preview_tx_button_state_provider.dart';
 import 'package:stackwallet/services/locale_service.dart';
 import 'package:stackwallet/services/price_service.dart';
 import 'package:stackwallet/themes/coin_icon_provider.dart';
@@ -32,6 +31,7 @@ import 'package:stackwallet/widgets/desktop/primary_button.dart';
 import '../../sample_data/theme_json.dart';
 import '../../wallets/support/xelis_test_fakes.dart';
 import 'support/fake_wallets.dart' show TestWalletInfo;
+import 'support/send_view_cases.dart' show coinSendAmount;
 
 class _Locale extends LocaleService {
   String value = 'en_US';
@@ -90,7 +90,7 @@ class _CaptureWallet extends TestWallet {
 
 void main() {
   const walletId = 'review-wallet';
-  Future<ProviderContainer> mount(
+  Future<void> mount(
     WidgetTester tester,
     bool desktop,
     _CaptureWallet wallet,
@@ -165,7 +165,6 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     });
-    return container;
   }
 
   for (final desktop in [false, true]) {
@@ -175,19 +174,13 @@ void main() {
         (tester) async {
           final prefs = _Prefs();
           final locale = _Locale();
-          final container = await mount(
-            tester,
-            desktop,
-            _CaptureWallet(),
-            prefs,
-            locale,
-          );
+          await mount(tester, desktop, _CaptureWallet(), prefs, locale);
           final field = find.byKey(
             const Key('amountInputFieldCryptoTextFieldKey'),
           );
           await tester.enterText(field, '1.2501');
           await tester.pump(const Duration(milliseconds: 600));
-          final expected = container.read(pSendAmount);
+          final expected = coinSendAmount(tester);
           if (unitFirst) {
             prefs.changeUnit(AmountUnit.milli);
             locale.change('de_DE');
@@ -196,7 +189,7 @@ void main() {
             prefs.changeUnit(AmountUnit.milli);
           }
           await tester.pump(const Duration(milliseconds: 600));
-          expect(container.read(pSendAmount), expected);
+          expect(coinSendAmount(tester), expected);
           expect(tester.widget<TextField>(field).controller!.text, '1250,1');
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.pumpAndSettle();
@@ -207,7 +200,7 @@ void main() {
       final prefs = _Prefs();
       final locale = _Locale();
       final wallet = _CaptureWallet();
-      final container = await mount(tester, desktop, wallet, prefs, locale);
+      await mount(tester, desktop, wallet, prefs, locale);
       final sendAll = find.textContaining('Send all', findRichText: true);
       if (sendAll.evaluate().isEmpty) {
         expect(find.textContaining('Send all'), findsOneWidget);
@@ -218,12 +211,12 @@ void main() {
       await tester.ensureVisible(sendAllActual);
       await tester.tap(sendAllActual);
       await tester.pump();
-      expect(container.read(pSendAmount)!.decimal, Decimal.fromInt(10));
+      expect(coinSendAmount(tester)!.decimal, Decimal.fromInt(10));
       final fiat = find.byKey(const Key('amountInputFieldFiatTextFieldKey'));
       expect(fiat, findsOneWidget);
       await tester.enterText(fiat, '1');
       await tester.pump(const Duration(milliseconds: 600));
-      expect(container.read(pSendAmount)!.decimal, Decimal.one);
+      expect(coinSendAmount(tester)!.decimal, Decimal.one);
       final address = find.byKey(const Key('sendViewAddressFieldKey'));
       await tester.enterText(address, 'some-address');
       await tester.pump();

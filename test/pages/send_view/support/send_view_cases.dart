@@ -9,12 +9,14 @@ import 'package:stackwallet/models/send_view_auto_fill_data.dart';
 import 'package:stackwallet/pages/namecoin_names/sub_widgets/transfer_option_widget.dart';
 import 'package:stackwallet/pages/send_view/confirm_transaction_view.dart';
 import 'package:stackwallet/pages/send_view/frost_ms/recipient.dart';
+import 'package:stackwallet/pages/send_view/send_form/address.dart';
 import 'package:stackwallet/pages/send_view/send_view.dart';
 import 'package:stackwallet/pages/send_view/sol_token_send_view.dart';
 import 'package:stackwallet/pages/send_view/token_send_view.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_send.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_sol_token_send.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_token_send.dart';
+import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/clipboard_interface.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/widgets/fee_slider.dart';
@@ -130,6 +132,12 @@ class SendViewCase {
   @override
   String toString() => name;
 }
+
+Amount? coinSendAmount(WidgetTester tester) => tester
+    .state<CoinSendAddress<ConsumerStatefulWidget>>(
+      find.byWidgetPredicate((w) => w is SendView || w is DesktopSend),
+    )
+    .sendAmount;
 
 const _cryptoAmountField = Key("amountInputFieldCryptoTextFieldKey");
 const memoField = Key("sendViewMemoFieldKey");

@@ -133,7 +133,6 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
   String? _note;
   String? _onChainNote;
 
-  Amount? _cachedAmountToSend;
   @override
   void applyRequestNote(String? note) => _note = note;
 
@@ -234,7 +233,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
 
     if (isSlatepackSend) {
       FocusScope.of(context).unfocus();
-      final Amount? amount = ref.read(pSendAmount);
+      final Amount? amount = sendAmount;
       if (amount == null || amount <= Amount.zero) return;
       if (_creatingSlatepack) return;
       _creatingSlatepack = true;
@@ -270,7 +269,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     }
     late final recipientAddress = resolvedAddress ?? sendToAddress!;
 
-    final Amount amount = ref.read(pSendAmount)!;
+    final Amount amount = sendAmount!;
     final Amount availableBalance;
     if (coin is Firo || ref.read(pWalletInfo(walletId)).isMwebEnabled) {
       switch (ref.read(publicPrivateBalanceStateProvider.state).state) {
@@ -736,11 +735,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
       final Amount? amount;
       if (cryptoAmount != null) {
         amount = cryptoAmount;
-        if (_cachedAmountToSend != null && _cachedAmountToSend == amount) {
+        if (sendAmount == amount) {
           return;
         }
-
-        _cachedAmountToSend = amount;
 
         final price = ref
             .read(priceAnd24hChangeNotifierProvider)
@@ -760,11 +757,10 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
         }
       } else {
         amount = null;
-        _cachedAmountToSend = null;
         baseAmountController.text = "";
       }
 
-      ref.read(pSendAmount.notifier).state = amount;
+      sendAmount = amount;
       _feeAmount.typed(amount);
     }
   }
@@ -808,10 +804,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                   .toDecimal(scaleOnInfinitePrecision: coin.fractionDigits)
                   .toAmount(fractionDigits: coin.fractionDigits);
       }
-      if (_cachedAmountToSend != null && _cachedAmountToSend == amount) {
+      if (sendAmount == amount) {
         return;
       }
-      _cachedAmountToSend = amount;
 
       final amountString = ref
           .read(pAmountFormatter(coin))
@@ -822,7 +817,6 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
       _cryptoAmountChangeLock = false;
     } else {
       amount = null;
-      _cachedAmountToSend = null;
       _cryptoAmountChangeLock = true;
       cryptoAmountController.text = "";
       _cryptoAmountChangeLock = false;
@@ -832,7 +826,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     //       Format.decimalAmountToSatoshis(
     //           _amountToSend!));
     // });
-    ref.read(pSendAmount.notifier).state = amount;
+    sendAmount = amount;
     _feeAmount.typed(amount);
   }
 
@@ -877,7 +871,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
   }
 
   void _showDesktopCoinControl() async {
-    final amount = ref.read(pSendAmount);
+    final amount = sendAmount;
     await showDialog<void>(
       context: context,
       builder: (context) => DesktopCoinControlUseDialog(
@@ -925,7 +919,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (hasAmount) {
           _cryptoAmountChanged();
-          syncFeeAmount(ref.read(pSendAmount));
+          syncFeeAmount(sendAmount);
         }
       });
     }
@@ -936,13 +930,13 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
 
     _cryptoFocus.addListener(() {
       if (!_cryptoFocus.hasFocus && !_baseFocus.hasFocus) {
-        syncFeeAmount(ref.read(pSendAmount));
+        syncFeeAmount(sendAmount);
       }
     });
 
     _baseFocus.addListener(() {
       if (!_cryptoFocus.hasFocus && !_baseFocus.hasFocus) {
-        syncFeeAmount(ref.read(pSendAmount));
+        syncFeeAmount(sendAmount);
       }
     });
 
@@ -982,7 +976,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     );
     // Keep the amount, rather than the number typed, when the unit changes.
     ref.listen<AmountFormatter>(pAmountFormatter(coin), (previous, next) {
-      final amount = ref.read(pSendAmount);
+      final amount = sendAmount;
       if (previous?.unit != next.unit && amount != null) {
         // Only the display changes, so keep the send all intent.
         final xelisSendAll = _xelisSendAll;
