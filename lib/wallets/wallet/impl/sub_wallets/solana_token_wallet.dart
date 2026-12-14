@@ -12,7 +12,7 @@ import 'dart:convert';
 
 import 'package:isar_community/isar.dart';
 import 'package:solana/dto.dart' hide Instruction;
-import 'package:solana/encoder.dart' show Instruction;
+import 'package:solana/encoder.dart' show ByteArray, Instruction;
 import 'package:solana/solana.dart' hide Wallet;
 
 import '../../../../models/balance.dart';
@@ -99,15 +99,32 @@ class SolanaTokenWallet extends Wallet {
         throw ArgumentError("Recipient address cannot be empty");
       }
 
-      try {
-        Ed25519HDPublicKey.fromBase58(recipientAddress);
-      } catch (e) {
-        throw ArgumentError("Invalid recipient address: $recipientAddress");
+      if (!cryptoCurrency.validateAddress(recipientAddress)) {
+        throw ArgumentError("Enter an on-curve Solana wallet address.");
       }
 
       final rpcClient = parentSolanaWallet.getRpcClient();
       if (rpcClient == null) {
         throw Exception("RPC client not initialized");
+      }
+
+      // A fresh wallet has no account. A funded wallet has empty system
+      // account data. One byte is enough to distinguish a nonce account.
+      final recipientAccount = (await rpcClient.getAccountInfo(
+        recipientAddress,
+        encoding: Encoding.base64,
+        dataSlice: const DataSlice(offset: 0, length: 1),
+        commitment: Commitment.confirmed,
+      )).value;
+      final accountData = recipientAccount?.data;
+      if (recipientAccount != null &&
+          (recipientAccount.owner != SystemProgram.programId ||
+              recipientAccount.executable ||
+              accountData is! BinaryAccountData ||
+              accountData.data.isNotEmpty)) {
+        throw ArgumentError(
+          "This is a program account. Enter the recipient's wallet address.",
+        );
       }
 
       final keyPair = await parentSolanaWallet.getKeyPair();
@@ -171,43 +188,13 @@ class SolanaTokenWallet extends Wallet {
           ? TokenProgramType.token2022Program
           : TokenProgramType.tokenProgram;
 
-      final recipientAccountInfo = await rpcClient.getAccountInfo(
-        recipientTokenAccount,
-        encoding: Encoding.jsonParsed,
+      final createAccount = AssociatedTokenAccountInstruction.createAccount(
+        funder: keyPair.publicKey,
+        address: recipientTokenAccountKey,
+        owner: Ed25519HDPublicKey.fromBase58(recipientAddress),
+        mint: mintPubkey,
+        tokenProgramId: Ed25519HDPublicKey.fromBase58(tokenProgramId),
       );
-
-      AssociatedTokenAccountInstruction? createAccountInstruction;
-      if (recipientAccountInfo.value == null) {
-        createAccountInstruction =
-            AssociatedTokenAccountInstruction.createAccount(
-              funder: keyPair.publicKey,
-              address: recipientTokenAccountKey,
-              owner: Ed25519HDPublicKey.fromBase58(recipientAddress),
-              mint: mintPubkey,
-              tokenProgramId: Ed25519HDPublicKey.fromBase58(tokenProgramId),
-            );
-      } else {
-        try {
-          final accountData = recipientAccountInfo.value!;
-
-          // Verify account is owned by token program (not System Program).
-          if (accountData.owner == '11111111111111111111111111111111') {
-            throw Exception(
-              "Recipient token account $recipientTokenAccount is owned by the System Program, "
-              "not a token program. The account may not be a valid token account.",
-            );
-          }
-        } catch (e) {
-          if (e.toString().contains("does not exist") ||
-              e.toString().contains("not owned by")) {
-            rethrow;
-          }
-          throw Exception(
-            "Failed to validate recipient token account: $e. "
-            "Ensure the recipient has initialized their token account.",
-          );
-        }
-      }
 
       final instruction = TokenInstruction.transferChecked(
         source: senderTokenAccountKey,
@@ -220,7 +207,15 @@ class SolanaTokenWallet extends Wallet {
       );
 
       final instructions = [
-        if (createAccountInstruction != null) createAccountInstruction,
+        // CreateIdempotent uses the same accounts as Create. It checks the
+        // mint and current owner on-chain if the destination already exists.
+        Instruction(
+          programId: createAccount.programId,
+          accounts: createAccount.accounts,
+          data: ByteArray.u8(1),
+        ),
+        if (txData.memo != null)
+          MemoInstruction(signers: const [], memo: txData.memo!),
         instruction,
       ];
 
@@ -229,7 +224,6 @@ class SolanaTokenWallet extends Wallet {
             ownerPublicKey: keyPair.publicKey,
             rpcClient: rpcClient,
             instructions: instructions,
-            memo: txData.memo,
           ) ??
           5000;
 
@@ -309,13 +303,7 @@ class SolanaTokenWallet extends Wallet {
       );
 
       // Create message.
-      final message = Message(
-        instructions: [
-          if (txData.memo != null)
-            MemoInstruction(signers: const [], memo: txData.memo!),
-          ...instructions,
-        ],
-      );
+      final message = Message(instructions: instructions);
 
       // Sign and broadcast tx.
       final txid = await rpcClient.signAndSendTransaction(message, [keyPair]);
@@ -872,23 +860,16 @@ class SolanaTokenWallet extends Wallet {
     required Ed25519HDPublicKey ownerPublicKey,
     required RpcClient rpcClient,
     required List<Instruction> instructions,
-    required String? memo,
   }) async {
     try {
       // Get latest blockhash for message compilation.
       final latestBlockhash = await rpcClient.getLatestBlockhash();
 
       // Compile the message with the blockhash.
-      final compiledMessage =
-          Message(
-            instructions: [
-              if (memo != null) MemoInstruction(signers: const [], memo: memo),
-              ...instructions,
-            ],
-          ).compile(
-            recentBlockhash: latestBlockhash.value.blockhash,
-            feePayer: ownerPublicKey,
-          );
+      final compiledMessage = Message(instructions: instructions).compile(
+        recentBlockhash: latestBlockhash.value.blockhash,
+        feePayer: ownerPublicKey,
+      );
 
       // Get the fee for this compiled message.
       final feeEstimate = await rpcClient.getFeeForMessage(
