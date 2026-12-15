@@ -53,6 +53,10 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   String? _addressValue;
   OpenAliasResolved? resolvedAlias;
 
+  /// The OP_RETURN data of the payment request applied.
+  String? get opReturnData => _opReturnData;
+  String? _opReturnData;
+
   String? get sendToAddress => _addressValue;
 
   // Clearing and retyping an alias passes through other text, which drops the
@@ -375,10 +379,9 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   void _setOpReturnData(String? data) {
-    if (!mounted) {
-      return;
+    if (mounted && data != _opReturnData) {
+      setState(() => _opReturnData = data);
     }
-    ref.read(pOpReturnData.notifier).state = data;
   }
 
   void setAddressValidity(String address) {
@@ -418,7 +421,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
   /// The public balance of Firo sends the OP_RETURN data of a payment request.
   bool watchIsOpReturnRefused() {
-    if (ref.watch(pOpReturnData) == null) {
+    if (_opReturnData == null) {
       return false;
     }
     return coin is! Firo || _watchIsPrivateFiro();
