@@ -202,14 +202,17 @@ class SolanaTokenWallet extends Wallet {
         tokenProgramId: Ed25519HDPublicKey.fromBase58(tokenProgramId),
       );
 
-      final instruction = TokenInstruction.transferChecked(
-        source: senderTokenAccountKey,
-        destination: recipientTokenAccountKey,
-        mint: mintPubkey,
-        owner: keyPair.publicKey,
-        decimals: tokenDecimals,
-        amount: txData.amount!.raw.toInt(),
-        tokenProgram: tokenProgram,
+      final instruction = withSolanaPayReferences(
+        TokenInstruction.transferChecked(
+          source: senderTokenAccountKey,
+          destination: recipientTokenAccountKey,
+          mint: mintPubkey,
+          owner: keyPair.publicKey,
+          decimals: tokenDecimals,
+          amount: txData.amount!.raw.toInt(),
+          tokenProgram: tokenProgram,
+        ),
+        txData.solanaReferences,
       );
 
       final instructions = [
