@@ -24,10 +24,10 @@ class _FailingAmountFormatter extends AmountFormatter {
   String formatEditable(Amount amount) => throw StateError("no format");
 }
 
-/// The ways a text reaches the address field besides its paste button.
+/// The ways a text reaches the address field with its line breaks.
 final _entries = <(String, Future<void> Function(SendForm, String))>[
   ("scanned", (form, text) => form.scan(text)),
-  ("pasted from the keyboard", (form, text) => form.type(text)),
+  ("pasted", (form, text) => form.paste(text)),
 ];
 
 const _opReturn = "amount=0.1&op_return=68656c6c6f";
@@ -79,9 +79,13 @@ void main() {
     });
 
     for (final (how, enter) in _entries) {
-      coinCases.test("a payment request $how keeps the parameters after a "
-          "line break of its message", (f) async {
-        await enter(f, "bitcoin:$btcAddress?message=Rent\nMay&amount=2");
+      coinCases.test("a payment request $how leaves out the lines after "
+          "its message", (f) async {
+        await enter(
+          f,
+          "bitcoin:$btcAddress?amount=2&message=Rent\n"
+          "see https://shop.example/?ref=1&amount=500",
+        );
         expect(f.address, btcAddress);
         expect(f.amount, "2");
       });
@@ -327,6 +331,12 @@ void main() {
         expect(f.memo, "Rent");
       });
 
+      onFiro.test("to a Spark address leaves out the lines after its "
+          "message", (f) async {
+        await f.paste("firo:$sparkAddress?message=Rent\nThanks!");
+        expect(f.memo, "Rent");
+      });
+
       onSolana.test("stays as typed before a request without "
           "one", (f) async {
         await f.typeMemo("Gift");
@@ -362,6 +372,13 @@ void main() {
       funded.test("is its message before its "
           "label", (f) async {
         await f.type("bitcoin:$btcAddress?amount=0.001&label=Bob&message=Rent");
+        await f.preview();
+        expect(noteSent(f.tester), "Rent");
+      });
+
+      funded.test("leaves out the lines after a pasted "
+          "request", (f) async {
+        await f.paste("bitcoin:$btcAddress?amount=0.001&message=Rent\nThanks!");
         await f.preview();
         expect(noteSent(f.tester), "Rent");
       });
