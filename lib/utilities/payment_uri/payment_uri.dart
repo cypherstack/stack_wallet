@@ -42,8 +42,8 @@ abstract class PaymentUriFormat {
         "salvium" => const SalviumUriFormat(),
         "ethereum" => const Eip681UriFormat(),
         "solana" => const SolanaPayUriFormat(),
-        "stellar" => const Sep7UriFormat(),
-        "cardano" => const Cip13UriFormat(),
+        "stellar" || "web+stellar" => const Sep7UriFormat(),
+        "cardano" || "web+cardano" => const Cip13UriFormat(),
         "nano" || "ban" => const NanoUriFormat(),
         "epic" ||
         "mimblewimblecoin" ||
@@ -110,6 +110,13 @@ abstract class PaymentUriFormat {
   /// what reads as a scheme.
   bool isRequest(Uri uri) => true;
 
+  /// Whether a request names the token it pays, so that one naming none pays
+  /// the chain's own coin.
+  bool get namesTokens => false;
+
+  /// Whether a request is written with its note.
+  bool get writesMessage => true;
+
   /// Reads [uri], a URI with a scheme of this format. Throws a
   /// [FormatException] when it is not a valid request.
   PaymentUriData parse(String uri, {required bool allowMultipleRecipients});
@@ -117,14 +124,27 @@ abstract class PaymentUriFormat {
   /// Writes a request to [address] with [params].
   String build(String scheme, String address, Map<String, String> params);
 
-  /// Writes a request to [address] for [amount] with [message].
+  /// Writes a request to [address] for [amount] with [message], on
+  /// [network].
   String buildPayment(
     String scheme,
     String address, {
     String? amount,
     String? message,
+    CryptoCurrencyNetwork network = CryptoCurrencyNetwork.main,
   });
+
+  /// Writes a request to [address] for [amount] of [token], in whole units.
+  String buildTokenPayment(
+    String scheme,
+    String address, {
+    required PaymentUriToken token,
+    String? amount,
+  }) => throw UnsupportedError("$runtimeType writes no token requests");
 }
+
+/// A token a payment request is for: its contract or mint, and its decimals.
+typedef PaymentUriToken = ({String address, int decimals});
 
 /// A payment request, or the reason it is refused when this wallet can read
 /// it but cannot pay it.
@@ -181,13 +201,9 @@ class GenericUriFormat extends PaymentUriFormat {
     final parts = _readParts(uri, parsed);
     final query = _parseQueryParameters(parts.values);
 
-    // A parameter named `address` replaces the address.
-    final params = <String, String>{
-      "address": parts.address,
-      ...query.params,
-      ..._extraParams(parsed),
-    };
-    final address = params["address"]!.trim();
+    final params = <String, String>{...query.params, ..._extraParams(parsed)};
+    // The recipient is the address the URI's path gives, never a parameter.
+    final address = parts.address.trim();
     if (address.isEmpty) {
       throw const FormatException("Payment URI without an address");
     }
@@ -281,6 +297,7 @@ class GenericUriFormat extends PaymentUriFormat {
     String address, {
     String? amount,
     String? message,
+    CryptoCurrencyNetwork network = CryptoCurrencyNetwork.main,
   }) => build(scheme, address, {
     if (amount != null && amount.isNotEmpty) amountParam: amount,
     if (message != null && message.isNotEmpty) messageParam: message,
@@ -427,6 +444,13 @@ class PaymentUriData {
   final String? paymentId; // Specific to Monero.
   final Map<String, String> additionalParams;
 
+  /// The token the request pays, by its contract or mint, or null for the
+  /// chain's own coin when its format names tokens.
+  final String? token;
+
+  /// The network the request is for, when it names one.
+  final CryptoCurrencyNetwork? network;
+
   String get address => recipients.first.address;
   String? get amount => recipients.first.amount;
   String? get label => recipients.first.label;
@@ -464,6 +488,8 @@ class PaymentUriData {
     this.message,
     this.paymentId,
     required this.additionalParams,
+    this.token,
+    this.network,
   });
 
   @override
@@ -474,6 +500,8 @@ class PaymentUriData {
       "scheme: $scheme, "
       "message: $message, "
       "paymentId: $paymentId, "
-      "additionalParams: $additionalParams"
+      "additionalParams: $additionalParams, "
+      "token: $token, "
+      "network: $network"
       " }";
 }

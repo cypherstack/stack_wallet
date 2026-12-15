@@ -16,17 +16,25 @@ class MoneroUriFormat extends GenericUriFormat {
     Uri parsed,
   ) {
     // Monero addresses can contain '?' which Uri.parse interprets as query
-    // start.
+    // start. A description may follow a `#` without a query.
     final start = parsed.scheme.length + 1;
-    final addressEnd = uri.indexOf('?', start);
+    final addressEnd = uri.indexOf(RegExp("[?#]"), start);
+    // Monero URIs may list a value per recipient, separated by `;`. Split
+    // the still percent-encoded query before decoding each value, so that a
+    // `%3B` within a name is a `;` in it, not a separator.
+    final values = _splitQueryLists(parsed.query);
+    // Monero's wallet stopped sending long payment IDs: an integrated
+    // address holds the ID instead.
+    if (values.containsKey("tx_payment_id")) {
+      throw const PaymentUriRefusal(
+        "This payment request has a payment ID, which this wallet cannot send",
+      );
+    }
     return (
       address: addressEnd != -1
           ? uri.substring(start, addressEnd)
           : uri.substring(start),
-      // Monero URIs may list a value per recipient, separated by `;`. Split
-      // the still percent-encoded query before decoding each value, so that
-      // a `%3B` within a name is a `;` in it, not a separator.
-      values: _splitQueryLists(parsed.query),
+      values: values,
     );
   }
 
@@ -59,10 +67,21 @@ class MoneroUriFormat extends GenericUriFormat {
     return recipients;
   }
 
+  /// Monero's name of each parameter older Stack Wallet versions wrote under
+  /// another.
+  static const _moneroNames = {
+    "amount": "tx_amount",
+    "message": "tx_description",
+    "label": "recipient_name",
+  };
+
   /// Splits a still percent-encoded [query] (as `Uri.query` returns it) into
-  /// its parameters, each with its `;` separated values decoded one by one.
+  /// its parameters, keyed in lower case, each with its `;` separated values
+  /// decoded one by one. Monero's wallet refuses a parameter given twice,
+  /// and a parameter and its older name are one parameter.
   static Map<String, List<String>> _splitQueryLists(String query) {
     final Map<String, List<String>> result = {};
+    final given = <String>{};
     for (final pair in query.split('&')) {
       final split = pair.indexOf('=');
       final key = split < 0 ? pair : pair.substring(0, split);
@@ -70,7 +89,11 @@ class MoneroUriFormat extends GenericUriFormat {
         continue;
       }
       final value = split < 0 ? '' : pair.substring(split + 1);
-      result[Uri.decodeQueryComponent(key)] = [
+      final decodedKey = Uri.decodeQueryComponent(key).toLowerCase();
+      if (!given.add(_moneroNames[decodedKey] ?? decodedKey)) {
+        throw FormatException("Parameter given more than once: $decodedKey");
+      }
+      result[decodedKey] = [
         for (final e in value.split(';')) Uri.decodeQueryComponent(e),
       ];
     }
@@ -127,20 +150,13 @@ class MoneroUriFormat extends GenericUriFormat {
   }
 }
 
-/// Monero's URI scheme with the `wownero` scheme. Requests are written with
-/// Monero's parameter names and read as in [GenericUriFormat].
-class WowneroUriFormat extends GenericUriFormat {
+/// Monero's URI scheme with the `wownero` scheme.
+class WowneroUriFormat extends MoneroUriFormat {
   const WowneroUriFormat();
-
-  @override
-  String get amountParam => "tx_amount";
-
-  @override
-  String get messageParam => "tx_description";
 }
 
 /// Monero's URI scheme with the `salvium` scheme, which Salvium's wallets
-/// write and read. Requests are written and read as in [GenericUriFormat].
-class SalviumUriFormat extends GenericUriFormat {
+/// write and read.
+class SalviumUriFormat extends MoneroUriFormat {
   const SalviumUriFormat();
 }

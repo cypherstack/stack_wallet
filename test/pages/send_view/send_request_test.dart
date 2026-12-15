@@ -55,8 +55,8 @@ void main() {
   });
 
   group("payment requests", () {
-    allCases.test("a scanned payment request fills the address and the "
-        "amount", (f) async {
+    [...coinCases, ...solTokenCases].test("a scanned payment request "
+        "fills the address and the amount", (f) async {
       await f.scan("${f.request}?amount=2");
       expect(f.address, f.view.address);
       expect(f.amount, "2");
@@ -64,7 +64,10 @@ void main() {
 
     [mobileEthToken].test("a scanned payment request may follow a line "
         "break", (f) async {
-      await f.scan("\nethereum:$ethAddress?amount=2");
+      await f.scan(
+        "\nethereum:${testEthContract.address}/transfer?address=$ethAddress"
+        "&uint256=2e6",
+      );
       expect(f.address, ethAddress);
       expect(f.amount, "2");
     });
@@ -466,7 +469,10 @@ void main() {
 
     ethTokenCases.test("with a memo is refused on a token's screen without "
         "a memo field", (f) async {
-      await f.scan("ethereum:$ethAddress?memo=Order-123");
+      await f.scan(
+        "ethereum:${testEthContract.address}/transfer?address=$ethAddress"
+        "&memo=Order-123",
+      );
       _expectRefused(
         f,
         "This payment request has a memo, which cannot be sent from here",
@@ -485,7 +491,84 @@ void main() {
     }
   });
 
+  group("a BIP 21 payment request", () {
+    for (final (why, query, reason) in [
+      (
+        "a required parameter it does not read",
+        "amount=1&req-ext=1",
+        "This payment request needs \"ext\", which this wallet does not "
+            "support",
+      ),
+      (
+        "a proof of payment",
+        "amount=1&req-pop=app%3a",
+        "This payment request asks for a proof of payment, which this "
+            "wallet cannot give",
+      ),
+    ]) {
+      coinCases.test("is refused for $why", (f) async {
+        await f.type("bitcoin:$btcAddress?$query");
+        _expectRefused(f, reason);
+      });
+    }
+
+    coinCases.test("is refused for a payment by Lightning alone", (f) async {
+      await f.paste("bitcoin:?lightning=lnbc420bogusinvoice");
+      _expectRefused(
+        f,
+        "This payment request has no address: it is paid by means this "
+        "wallet does not support, such as Lightning",
+      );
+    });
+
+    coinCases.test("fills in an amount it requires", (f) async {
+      await f.type("bitcoin:$btcAddress?req-amount=0.5");
+      expect((f.address, f.amount), (btcAddress, "0.5"));
+    });
+
+    coinCases.test("leaves its refusal for an address typed after "
+        "it", (f) async {
+      await f.type("bitcoin:$btcAddress?req-ext=1");
+      await f.type(btcAddress);
+      expect(find.textContaining("This payment request"), findsNothing);
+      expect(find.text("Invalid address"), findsNothing);
+    });
+  });
+
   group("the Spark memo of a Firo payment request", () {
+    onFiro.test("drops the control characters of its message", (f) async {
+      await f.type("firo:$sparkAddress?message=Rent%0AMay%09");
+      expect(f.memo, "RentMay");
+    });
+
+    for (final (memo, isValid) in [
+      // 31 bytes.
+      ("${"\u00e9" * 15}a", true),
+      // 32 bytes in 16 characters.
+      ("\u00e9" * 16, false),
+    ]) {
+      onFiro.test("of ${memo.length} characters "
+          "${isValid ? "is" : "is not"} sent", (f) async {
+        await f.type(
+          "firo:$sparkAddress?amount=0.1"
+          "&message=${Uri.encodeQueryComponent(memo)}",
+        );
+
+        expect(f.memo, memo);
+        expect(f.previewEnabled, isValid);
+        expect(
+          find.text("Memo exceeds the 31 byte limit"),
+          isValid ? findsNothing : findsOneWidget,
+        );
+      });
+    }
+
+    onFiro.test("typed stops at 31 bytes", (f) async {
+      await f.type(sparkAddress);
+      await f.typeMemo("\u00e9" * 20);
+      expect(f.memo, "\u00e9" * 15);
+    });
+
     for (final balance in ["Private balance", "Public balance"]) {
       onFiro.test("is sent with the payment from the $balance", (f) async {
         await sendFrom(f.tester, balance);
@@ -495,6 +578,103 @@ void main() {
         expect(f.fake.prepared?.sparkRecipients?.single.memo, "Rent May");
       });
     }
+  });
+
+  onMonero.test("a Monero payment request with a payment ID is "
+      "refused", (f) async {
+    await f.scan(
+      "monero:${f.view.address}?tx_amount=1&tx_payment_id=${"ab" * 32}",
+    );
+    _expectRefused(
+      f,
+      "This payment request has a payment ID, which this wallet cannot send",
+    );
+  });
+
+  group("an EIP-681 payment request", () {
+    final contract = testEthContract.address;
+    final transfer = "ethereum:$contract/transfer?address=$ethAddress";
+
+    onEthereum.test("for ether fills in its value", (f) async {
+      await f.scan("ethereum:$ethAddress?value=2.014e18");
+      expect(f.address, ethAddress);
+      expect(f.amount, "2.014");
+    });
+
+    for (final (what, query) in [
+      ("with an amount", "&uint256=1e6"),
+      ("without an amount", ""),
+    ]) {
+      onEthereum.test("for a token $what is refused", (f) async {
+        await f.scan("$transfer$query");
+        _expectRefused(f, "This payment request is for a token, not ETH");
+      });
+    }
+
+    onEthereum.test("for another network is refused", (f) async {
+      await f.scan("ethereum:$ethAddress@137?value=1e18");
+      _expectRefused(
+        f,
+        "This payment request is for another network (chain ID 137)",
+      );
+    });
+
+    for (final (how, enter) in [
+      ...(_entries),
+      ("typed", (SendForm form, String text) => form.type(text)),
+    ]) {
+      ethTokenCases.test("for the token $how fills in its amount in the "
+          "token's decimals", (f) async {
+        await enter(f, "$transfer&uint256=2.5e6");
+        expect(f.address, ethAddress);
+        expect(f.amount, "2.5");
+      });
+    }
+
+    ethTokenCases.test("for the token names it in any case", (f) async {
+      await f.scan(
+        "ethereum:0x${contract.substring(2).toUpperCase()}/transfer"
+        "?address=$ethAddress&uint256=1e6",
+      );
+      expect(f.amount, "1");
+    });
+
+    ethTokenCases.test("for ether with an amount is refused on a token's "
+        "screen", (f) async {
+      await f.scan("ethereum:$ethAddress?value=1e18");
+      _expectRefused(f, "This payment request is for ETH, not USDT");
+    });
+
+    ethTokenCases.test("for another token is refused", (f) async {
+      await f.scan(
+        "ethereum:0x${"1" * 40}/transfer?address=$ethAddress&uint256=1",
+      );
+      _expectRefused(f, "This payment request is for another token, not USDT");
+    });
+  });
+
+  group("a Stellar memo", () {
+    onStellar.test("over 28 bytes in a payment request blocks the "
+        "preview", (f) async {
+      await f.scan("stellar:$xlmAddress?amount=1&memo=${"a" * 29}");
+
+      expect(f.memo, "a" * 29);
+      expect(f.previewEnabled, isFalse);
+      expect(find.text("Memo exceeds the 28 byte limit"), findsOneWidget);
+    });
+
+    onStellar.test("of 28 bytes in a payment request is sent", (f) async {
+      await f.scan("stellar:$xlmAddress?amount=1&memo=${"a" * 28}");
+
+      expect(f.previewEnabled, isTrue);
+      expect(find.text("Memo exceeds the 28 byte limit"), findsNothing);
+    });
+
+    onStellar.test("typed stops at 28 bytes", (f) async {
+      await f.type(xlmAddress);
+      await f.typeMemo("\u00e9" * 20);
+      expect(f.memo, "\u00e9" * 14);
+    });
   });
 
   group("the note of a payment request on a desktop token screen", () {
@@ -543,6 +723,27 @@ void main() {
       await f.preview();
 
       expect(note(f), "");
+    });
+  });
+
+  group("a SEP-0007 payment request", () {
+    onStellar.test("fills in its address, amount and memo", (f) async {
+      await f.scan(
+        "web+stellar:pay?destination=${f.view.address}&amount=1.5"
+        "&memo=Order-123&memo_type=MEMO_TEXT",
+      );
+      expect(f.address, f.view.address);
+      expect(f.amount, "1.5");
+      expect(f.memo, "Order-123");
+    });
+
+    onStellar.test("for the test network is refused on the main "
+        "network", (f) async {
+      await f.scan(
+        "web+stellar:pay?destination=${f.view.address}&amount=1"
+        "&network_passphrase=Test%20SDF%20Network%20%3B%20September%202015",
+      );
+      _expectRefused(f, "This payment request is for another network");
     });
   });
 }

@@ -133,6 +133,9 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
   int? get tokenDecimals => ref.read(pCurrentSolanaTokenWallet)?.tokenDecimals;
 
   @override
+  String get tokenAddress => tokenMint;
+
+  @override
   String get tokenSymbol =>
       ref.read(pCurrentSolanaTokenWallet)?.tokenSymbol ?? "this token";
 

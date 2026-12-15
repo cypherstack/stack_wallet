@@ -17,7 +17,11 @@ import 'logger.dart';
 import 'payment_uri/payment_uri.dart';
 
 export 'payment_uri/payment_uri.dart'
-    show PaymentRequestRead, PaymentUriData, PaymentUriRecipient;
+    show
+        PaymentRequestRead,
+        PaymentUriData,
+        PaymentUriRecipient,
+        PaymentUriToken;
 
 class AddressUtils {
   static String condenseAddress(String address) {
@@ -60,12 +64,13 @@ class AddressUtils {
   ).request;
 
   /// As [paymentRequestFor], with the reason a request is refused when it is
-  /// one [coin] cannot pay. [tokenSymbol] is the symbol of the token to pay,
-  /// or null for the coin itself. [decimals] are those of the asset to pay,
-  /// which a request's amount cannot exceed.
+  /// one [coin] cannot pay. [token] is the contract or mint of the token to
+  /// pay, of symbol [tokenSymbol], or null for the coin itself. [decimals]
+  /// are those of the asset to pay, which a request's amount cannot exceed.
   static PaymentRequestRead readPaymentRequest(
     CryptoCurrency coin,
     String text, {
+    String? token,
     String? tokenSymbol,
     int? decimals,
     bool allowMultipleRecipients = false,
@@ -84,7 +89,13 @@ class AddressUtils {
     // A scheme of no coin of the app, as `https`, is no payment request.
     final isOfApp = request.scheme == coin.uriScheme || request.coin != null;
     final refusal = isOfApp
-        ? _refusal(coin, request, tokenSymbol: tokenSymbol, decimals: decimals)
+        ? _refusal(
+            coin,
+            request,
+            token: token,
+            tokenSymbol: tokenSymbol,
+            decimals: decimals,
+          )
         : null;
     if (!isOfApp || refusal != null) {
       if (kDebugMode) {
@@ -95,18 +106,43 @@ class AddressUtils {
     return read;
   }
 
-  /// Why [coin] cannot pay [request] for a coin of the app, or null when it
-  /// can.
+  /// Why [coin], or its [token], cannot pay [request] for a coin of the app,
+  /// or null when it can.
   static String? _refusal(
     CryptoCurrency coin,
     PaymentUriData request, {
+    required String? token,
     required String? tokenSymbol,
     required int? decimals,
   }) {
     if (request.scheme != coin.uriScheme) {
       return "This payment request is for ${request.coin!.prettyName}";
     }
+    final network = request.network;
+    if (network != null && network != coin.network) {
+      return "This payment request is for another network";
+    }
     final asset = tokenSymbol ?? coin.ticker;
+    if (request.scheme != null &&
+        PaymentUriFormat.forScheme(request.scheme!).namesTokens) {
+      final requested = request.token;
+      final isSameAsset = requested == null
+          ? token == null
+          : token != null && _isSameToken(coin, requested, token);
+      // A request with only an address, and no token, can be paid with any
+      // asset of its chain. One with an amount or a memo is a payment of the
+      // chain's coin.
+      final paysCoin = request.hasAmount || request.memo != null;
+      if (!isSameAsset && (requested != null || paysCoin)) {
+        if (token == null) {
+          return "This payment request is for a token, not ${coin.ticker}";
+        }
+        if (requested == null) {
+          return "This payment request is for ${coin.ticker}, not $asset";
+        }
+        return "This payment request is for another token, not $asset";
+      }
+    }
     if (decimals != null &&
         request.recipients.any(
           (e) => e.hasAmount && e.amountFor(decimals) == null,
@@ -116,6 +152,10 @@ class AddressUtils {
     }
     return null;
   }
+
+  /// Ethereum addresses mix cases only as a checksum.
+  static bool _isSameToken(CryptoCurrency coin, String a, String b) =>
+      coin is Ethereum ? a.toLowerCase() == b.toLowerCase() : a == b;
 
   /// Builds a uri string with the given address and query parameters (if any)
   static String buildUriString(
@@ -129,9 +169,23 @@ class AddressUtils {
     required String address,
     String? amount,
     String? message,
+    CryptoCurrencyNetwork network = CryptoCurrencyNetwork.main,
+  }) => PaymentUriFormat.forScheme(scheme).buildPayment(
+    scheme,
+    address,
+    amount: amount,
+    message: message,
+    network: network,
+  );
+
+  static String buildTokenPaymentUriString({
+    required String scheme,
+    required String address,
+    required PaymentUriToken token,
+    String? amount,
   }) =>
       PaymentUriFormat.forScheme(scheme)
-          .buildPayment(scheme, address, amount: amount, message: message);
+          .buildTokenPayment(scheme, address, token: token, amount: amount);
 
   /// returns empty if bad data
   static Map<String, dynamic> decodeQRSeedData(String data) {

@@ -457,6 +457,9 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
   int get tokenDecimals => ref.read(pCurrentSolanaTokenWallet)!.tokenDecimals;
 
   @override
+  String get tokenAddress => ref.read(pCurrentSolanaTokenWallet)!.tokenMint;
+
+  @override
   String get tokenSymbol => ref.read(pCurrentSolanaTokenWallet)!.tokenSymbol;
 
   @override

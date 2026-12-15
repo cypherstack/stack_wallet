@@ -1307,7 +1307,7 @@ class _SendViewState extends ConsumerState<SendView>
                                 ),
                                 child: TextField(
                                   key: const Key("sendViewMemoFieldKey"),
-                                  maxLength: (coin is Firo) ? 31 : null,
+                                  inputFormatters: memoFormatters,
                                   controller: memoController,
                                   readOnly: false,
                                   autocorrect: false,
@@ -1374,8 +1374,11 @@ class _SendViewState extends ConsumerState<SendView>
                                                                 .trim();
 
                                                             memoController
-                                                                .text = content
-                                                                .trim();
+                                                                    .text =
+                                                                sanitizedMemo(
+                                                                  content
+                                                                      .trim(),
+                                                                );
 
                                                             setState(() {});
                                                           }
@@ -1390,6 +1393,8 @@ class _SendViewState extends ConsumerState<SendView>
                                       ),
                                 ),
                               ),
+                            if (isMemoTooLong)
+                              FieldErrorText(memoTooLongMessage),
                             if (opReturnData != null &&
                                 sendToAddress != null &&
                                 sendToAddress!.isNotEmpty &&
