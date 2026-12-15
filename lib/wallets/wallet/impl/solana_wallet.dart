@@ -216,14 +216,8 @@ class SolanaWallet extends Bip39Wallet<Solana> {
         recipientAccount.address,
       );
       final message = Message(
+        // Solana Pay asks for the transfer last, the memo just before it.
         instructions: [
-          if (txData.memo != null)
-            MemoInstruction(signers: const [], memo: txData.memo!),
-          SystemInstruction.transfer(
-            fundingAccount: keyPair.publicKey,
-            recipientAccount: recipientPubKey,
-            lamports: txData.amount!.raw.toInt(),
-          ),
           ComputeBudgetInstruction.setComputeUnitPrice(
             microLamports: txData.fee!.raw.toInt() - 5000,
           ),
@@ -232,6 +226,13 @@ class SolanaWallet extends Bip39Wallet<Solana> {
           // 1000000 is the multiplication number to turn the compute unit price of microLamports to lamports.
           // These instructions also help the user to not pay more than the shown fee.
           // See: https://solanacookbook.com/references/basic-transactions.html#how-to-change-compute-budget-fee-priority-for-a-transaction
+          if (txData.memo != null)
+            MemoInstruction(signers: const [], memo: txData.memo!),
+          SystemInstruction.transfer(
+            fundingAccount: keyPair.publicKey,
+            recipientAccount: recipientPubKey,
+            lamports: txData.amount!.raw.toInt(),
+          ),
         ],
       );
 
