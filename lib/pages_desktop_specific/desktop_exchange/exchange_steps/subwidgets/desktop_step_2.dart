@@ -15,6 +15,7 @@ import 'package:tuple/tuple.dart';
 
 import '../../../../app_config.dart';
 import '../../../../models/contact_address_entry.dart';
+import '../../../../pages/exchange_view/choose_address_from_stack_view.dart';
 import '../../../../providers/providers.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/address_utils.dart';
@@ -273,23 +274,32 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
     }
 
     final tuple = ref.read(exchangeSendFromWalletIdStateProvider.state).state;
+    bool canFill(String ticker) => canFillExchangeAddressFromWallet(
+      walletCoin: ref.read(pWallets).getWallet(tuple!.item1).info.coin,
+      ticker: ticker,
+    );
     if (tuple != null) {
-      if (ref.read(desktopExchangeModelProvider)!.receiveTicker.toLowerCase() ==
-          tuple.item2.ticker.toLowerCase()) {
-        _toController.text = ref
-            .read(pWallets)
-            .getWallet(tuple.item1)
-            .info
-            .cachedReceivingAddress;
+      final receiveTicker = ref
+          .read(desktopExchangeModelProvider)!
+          .receiveTicker;
+      if (receiveTicker.toLowerCase() == tuple.item2.ticker.toLowerCase()) {
+        if (canFill(receiveTicker)) {
+          _toController.text = ref
+              .read(pWallets)
+              .getWallet(tuple.item1)
+              .info
+              .cachedReceivingAddress;
 
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          ref.read(desktopExchangeModelProvider)!.recipientAddress =
-              _toController.text;
-        });
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            ref.read(desktopExchangeModelProvider)!.recipientAddress =
+                _toController.text;
+          });
+        }
       } else {
+        final sendTicker = ref.read(desktopExchangeModelProvider)!.sendTicker;
         if (doesRefundAddress &&
-            ref.read(desktopExchangeModelProvider)!.sendTicker.toUpperCase() ==
-                tuple.item2.ticker.toUpperCase()) {
+            sendTicker.toUpperCase() == tuple.item2.ticker.toUpperCase() &&
+            canFill(sendTicker)) {
           _refundController.text = ref
               .read(pWallets)
               .getWallet(tuple.item1)
