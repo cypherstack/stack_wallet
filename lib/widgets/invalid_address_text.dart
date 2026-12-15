@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../themes/stack_colors.dart';
+import '../utilities/address_utils.dart';
 import '../utilities/text_styles.dart';
 
 class InvalidAddressText extends StatelessWidget {
@@ -13,6 +14,34 @@ class InvalidAddressText extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       FieldErrorText(reason ?? "Invalid address");
+}
+
+/// Why the payment request [read] into the field of [controller] is not used,
+/// while the field still holds it, and otherwise [otherwise], if any.
+class RefusedRequestText extends StatelessWidget {
+  const RefusedRequestText({
+    super.key,
+    required this.controller,
+    required this.read,
+    this.otherwise,
+  });
+
+  final TextEditingController controller;
+  final AddressRead? read;
+  final String? otherwise;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: controller,
+    builder: (context, value, _) {
+      final message = value.text == read?.address
+          ? read?.refusal ?? otherwise
+          : otherwise;
+      return message == null
+          ? const SizedBox.shrink()
+          : FieldErrorText(message);
+    },
+  );
 }
 
 /// [message] under the field above it.

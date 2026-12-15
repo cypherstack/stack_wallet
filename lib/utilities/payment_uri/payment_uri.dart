@@ -51,7 +51,7 @@ abstract class PaymentUriFormat {
         "mimblewimblecoin" ||
         "tezos" ||
         "xelis" => const NoSpecUriFormat(),
-        "xel" => const _XelisAddressPrefix(),
+        "xel" || "http" || "https" || "mailto" => const _NotARequest(),
         _ => const GenericUriFormat(),
       };
 
