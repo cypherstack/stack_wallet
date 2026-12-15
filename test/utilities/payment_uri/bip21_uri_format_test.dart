@@ -58,6 +58,12 @@ void main() {
       expect(request?.message, "Rent");
       expect(request?.label, "Bob");
     });
+
+    test("keeps its address for a parameter named address", () {
+      final request = read("bitcoin:$address?address=bc1qother&amount=1");
+
+      expect(request?.address, address);
+    });
   });
 
   group("a request is refused", () {
