@@ -41,14 +41,15 @@ class _ListedWallets extends ConfirmationWallets {
   List<Wallet> get wallets => [wallet];
 }
 
-/// Pumps [view], opens its address book with [button] and picks a contact
-/// named Bob in it.
-Future<void> _pickContact(
+/// Pumps [view], does [before] if given, opens its address book with
+/// [button] and picks a contact named Bob in it.
+Future<Wallet> _pickContact(
   WidgetTester tester,
   SendViewCase view,
   Finder button,
-  String? other,
-) async {
+  String? other, {
+  Future<void> Function()? before,
+}) async {
   final wallet = view.defaultWallet();
   await view.pump(
     tester,
@@ -58,6 +59,7 @@ Future<void> _pickContact(
       addressBookServiceProvider.overrideWithValue(_EmptyAddressBook()),
     ],
   );
+  await before?.call();
   await tester.tap(button);
   await tester.pumpAndSettle();
   Navigator.of(tester.element(find.byType(AddressBookAddressChooser))).pop(
@@ -68,6 +70,7 @@ Future<void> _pickContact(
       ..other = other,
   );
   await tester.pumpAndSettle();
+  return wallet;
 }
 
 void main() {
@@ -616,6 +619,33 @@ void main() {
       await enterField(tester, desktopCoin.cryptoAmountField, "0.001");
 
       expect(desktopCoin.previewEnabled(tester), isTrue);
+    });
+
+    testWithoutAnimation("a contact picked in the address book after a "
+        "payment is paid without that payment's reference "
+        "($desktopSolToken)", (tester) async {
+      final wallet = await _pickContact(
+        tester,
+        desktopSolToken,
+        find.byType(AddressBookIcon),
+        null,
+        before: () async {
+          await desktopSolToken.scan(
+            tester,
+            "solana:mvines9iiHiQTysrwkJjGf2gb9Ex9jXJX8ns3qwf2kN?amount=1"
+            "&spl-token=${testSolContract.address}"
+            "&reference=82ZJ7nbGpixjeDCmEhUcmwXYfvurzAgGdtSMuHnUgyny",
+          );
+          await desktopSolToken.preview(tester);
+          await sent(tester);
+        },
+      );
+      await enterField(tester, desktopSolToken.cryptoAmountField, "1");
+      await desktopSolToken.preview(tester);
+
+      final prepared = (wallet as FakeSolanaWallet).tokenWallet.prepared;
+      expect(prepared?.recipients?.single.address, solAddress);
+      expect(prepared?.solanaReferences, isEmpty);
     });
 
     for (final view in desktopCases) {

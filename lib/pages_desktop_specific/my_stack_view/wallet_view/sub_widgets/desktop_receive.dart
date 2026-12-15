@@ -37,6 +37,7 @@ import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../wallets/isar/providers/eth/current_token_wallet_provider.dart';
+import '../../../../wallets/isar/providers/solana/current_sol_token_wallet_provider.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../wallets/wallet/impl/bitcoin_wallet.dart';
 import '../../../../wallets/wallet/intermediate/bip39_hd_wallet.dart';
@@ -343,6 +344,10 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
       Ethereum() => (
         address: ref.read(pCurrentTokenWallet)!.tokenContract.address,
         decimals: ref.read(pCurrentTokenWallet)!.tokenContract.decimals,
+      ),
+      Solana() => (
+        address: ref.read(pCurrentSolanaTokenWallet)!.tokenMint,
+        decimals: ref.read(pCurrentSolanaTokenWallet)!.tokenDecimals,
       ),
       _ => null,
     };

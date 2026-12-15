@@ -362,6 +362,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
             ),
           ],
           memo: memoController.text.isEmpty ? null : memoController.text,
+          solanaReferences: requestReferences,
           feeRateType: ref.read(pFeeRateType),
           note: noteController.text,
         ),
@@ -433,16 +434,13 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
   }
 
   void clearSendForm() {
-    sendToController.text = "";
     memoController.text = "";
     cryptoAmountController.text = "";
     baseAmountController.text = "";
     noteController.text = "";
     feeController.text = "";
-    address = "";
-    addressToggleFlag = false;
     if (mounted) {
-      setState(() {});
+      clearAddress();
     }
   }
 
