@@ -498,7 +498,8 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// request that cannot be read.
   void showRequestAmount(Amount? amount);
 
-  /// [note] is the message of a payment request, or else its label.
+  /// [note] is the message of a payment request, or else its label, and null
+  /// for an address set without a request.
   void applyRequestNote(String? note);
 
   bool addressToggleFlag = false;
@@ -562,6 +563,7 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   void _useFirstLine(String text) {
+    _dropRequestData();
     final content = AddressUtils.firstLine(text);
     sendToController.text = content;
     address = content;
@@ -579,13 +581,24 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       _useFirstLine(text);
       return;
     }
+    _dropRequestData();
     address = text.trim();
     updatePreviewButtonState();
     setState(() => addressToggleFlag = text.isNotEmpty);
   }
 
-  void clearAddress() {
+  /// Drops what a payment request set, for an address set without one.
+  void dropPaymentRequest() {
     requestRefusal = null;
+    _dropRequestData();
+  }
+
+  void _dropRequestData() {
+    applyRequestNote(null);
+  }
+
+  void clearAddress() {
+    dropPaymentRequest();
     sendToController.text = "";
     address = "";
     updatePreviewButtonState();

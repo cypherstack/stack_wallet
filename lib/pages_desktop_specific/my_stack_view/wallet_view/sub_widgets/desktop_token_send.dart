@@ -104,7 +104,7 @@ class _DesktopTokenSendState extends ConsumerState<DesktopTokenSend>
 
   String? _note;
   @override
-  void applyRequestNote(String? note) => _note = note ?? _note;
+  void applyRequestNote(String? note) => _note = note;
 
   Amount? _amountToSend;
   Amount? _cachedAmountToSend;
@@ -356,15 +356,12 @@ class _DesktopTokenSendState extends ConsumerState<DesktopTokenSend>
   }
 
   void clearSendForm() {
-    sendToController.text = "";
     cryptoAmountController.text = "";
     baseAmountController.text = "";
     nonceController.text = "";
-    address = "";
-    addressToggleFlag = false;
     _syncFeeAmount(null);
     if (mounted) {
-      setState(() {});
+      clearAddress();
     }
   }
 
@@ -906,6 +903,7 @@ class _DesktopTokenSendState extends ConsumerState<DesktopTokenSend>
                                     );
 
                                 if (entry != null) {
+                                  dropPaymentRequest();
                                   sendToController.text = entry.otherOrLabel;
 
                                   address = entry.address;

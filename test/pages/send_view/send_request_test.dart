@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stackwallet/pages/send_view/confirm_transaction_view.dart';
 import 'package:stackwallet/providers/wallet/public_private_balance_state_provider.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/amount/amount_formatter.dart';
@@ -458,5 +459,54 @@ void main() {
         expect(f.fake.prepared?.sparkRecipients?.single.memo, "Rent May");
       });
     }
+  });
+
+  group("the note of a payment request on a desktop token screen", () {
+    final views = SendViews([desktopEthToken, desktopSolToken]);
+    // The note is added to the payment once it is prepared.
+    String? note(SendForm f) => f.tester
+        .widget<ConfirmTransactionView>(find.byType(ConfirmTransactionView))
+        .txData
+        .note;
+
+    views.test("is saved with its payment", (f) async {
+      await f.scan("${f.request}?message=Rent");
+      await f.typeAmount("1");
+      await f.preview();
+
+      expect(note(f), "Rent");
+    });
+
+    views.test("is dropped by an address typed after it", (f) async {
+      await f.scan("${f.request}?message=Rent");
+      await f.type("");
+      await f.type(f.view.address);
+      await f.typeAmount("1");
+      await f.preview();
+
+      expect(note(f), "");
+    });
+
+    views.test("is dropped by a payment request without one", (f) async {
+      await f.scan("${f.request}?message=Rent");
+      await f.type(f.request);
+      await f.typeAmount("1");
+      await f.preview();
+
+      expect(note(f), "");
+    });
+
+    views.test("is not saved with the next payment", (f) async {
+      await f.scan("${f.request}?message=Rent");
+      await f.typeAmount("1");
+      await f.preview();
+      await sent(f.tester);
+
+      await f.type(f.view.address);
+      await f.typeAmount("1");
+      await f.preview();
+
+      expect(note(f), "");
+    });
   });
 }
