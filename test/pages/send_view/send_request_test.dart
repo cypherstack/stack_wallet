@@ -416,4 +416,16 @@ void main() {
       });
     });
   });
+
+  group("the Spark memo of a Firo payment request", () {
+    for (final balance in ["Private balance", "Public balance"]) {
+      onFiro.test("is sent with the payment from the $balance", (f) async {
+        await sendFrom(f.tester, balance);
+        await f.scan("firo:$sparkAddress?amount=0.001&message=Rent%20May");
+        expect(f.memo, "Rent May");
+        await f.preview();
+        expect(f.fake.prepared?.sparkRecipients?.single.memo, "Rent May");
+      });
+    }
+  });
 }

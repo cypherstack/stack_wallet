@@ -613,4 +613,30 @@ void main() {
       expect(f.fake.prepared?.memo, isNull);
     });
   });
+
+  // An Epic Cash wallet sends to a listener at an HTTP address, which is no
+  // payment request.
+  group("an Epic Cash HTTP address", () {
+    for (final address in [
+      "http://192.168.1.10:3415",
+      "https://epic.example.com:3415",
+      "http://192.168.1.10:3415/v2/foreign",
+    ]) {
+      for (final (how, enter) in <(String, Future<void> Function(SendForm))>[
+        ("typed", (f) => f.type(address)),
+        ("pasted", (f) => f.paste(address)),
+        ("scanned", (f) => f.scan(address)),
+      ]) {
+        onEpicCash.test("$how is sent to as it is: $address", (f) async {
+          await enter(f);
+          await f.typeAmount("0.5");
+          expect(f.address, address);
+          expect(find.text("Invalid address"), findsNothing);
+          expect(f.previewEnabled, isTrue);
+          await f.preview();
+          expect(f.fake.prepared?.recipients?.single.address, address);
+        });
+      }
+    }
+  });
 }
