@@ -494,4 +494,124 @@ void main() {
       );
     });
   });
+
+  group("Bitcoin SV payment URIs", () {
+    const bsvAddress = "1K6LZdwpKT5XkEZo2T2kW197aMXYbYMc4f";
+    final bitcoinsv = Bitcoinsv(CryptoCurrencyNetwork.main);
+
+    test("start their query with sv", () {
+      expect(
+        AddressUtils.paymentUriFor(bitcoinsv, bsvAddress),
+        "bitcoin:$bsvAddress?sv",
+      );
+      expect(
+        AddressUtils.paymentUriFor(bitcoinsv, bsvAddress, amount: "0.08"),
+        "bitcoin:$bsvAddress?sv&amount=0.08",
+      );
+      expect(
+        AddressUtils.paymentUriFor(
+          bitcoinsv,
+          bsvAddress,
+          amount: "0.08",
+          message: "Some kind of message!",
+        ),
+        "bitcoin:$bsvAddress?sv&amount=0.08&message=Some+kind+of+message%21",
+      );
+    });
+
+    test("other coins' URIs are unchanged", () {
+      expect(
+        AddressUtils.paymentUriFor(bitcoin, btcAddress),
+        "bitcoin:$btcAddress",
+      );
+      expect(
+        AddressUtils.paymentUriFor(bitcoin, btcAddress, amount: "0.01"),
+        "bitcoin:$btcAddress?amount=0.01",
+      );
+
+      const cashAddress =
+          "bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a";
+      for (final (coin, address) in [
+        (Bitcoincash(CryptoCurrencyNetwork.main), cashAddress),
+        (BitcoinFrost(CryptoCurrencyNetwork.main), btcAddress),
+        (Firo(CryptoCurrencyNetwork.main), firoAddress),
+        (Wownero(CryptoCurrencyNetwork.main), firoAddress),
+      ]) {
+        for (final (amount, message) in [
+          (null, null),
+          ("1.25", null),
+          ("1.25", "Some kind of message!"),
+        ]) {
+          expect(
+            AddressUtils.paymentUriFor(
+              coin,
+              address,
+              amount: amount,
+              message: message,
+            ),
+            AddressUtils.buildPaymentUriString(
+              scheme: coin.uriScheme,
+              address: address,
+              amount: amount,
+              message: message,
+            ),
+            reason: "${coin.identifier} $amount $message",
+          );
+        }
+      }
+    });
+
+    test("a request is taken only with sv", () {
+      final request = requestFor(
+        bitcoinsv,
+        "bitcoin:$bsvAddress?sv&amount=0.08",
+      );
+      expect((request?.address, request?.amount), (bsvAddress, "0.08"));
+      expect(
+        requestFor(bitcoinsv, "bitcoin:$bsvAddress?amount=0.08&sv=")?.amount,
+        "0.08",
+      );
+
+      expect(requestFor(bitcoinsv, "bitcoin:$bsvAddress?amount=0.08"), isNull);
+      expect(requestFor(bitcoinsv, "bitcoin:$bsvAddress"), isNull);
+    });
+
+    test("a request the wallet writes is read back", () {
+      final request = requestFor(
+        bitcoinsv,
+        AddressUtils.paymentUriFor(bitcoinsv, bsvAddress, amount: "1.5"),
+      );
+      expect((request?.address, request?.amount), (bsvAddress, "1.5"));
+
+      const message = "a&sv=1 #?+%\u00fc b";
+      final encoded = requestFor(
+        bitcoinsv,
+        AddressUtils.paymentUriFor(
+          bitcoinsv,
+          bsvAddress,
+          amount: "1.5",
+          message: message,
+        ),
+      );
+      expect((encoded?.amount, encoded?.message), ("1.5", message));
+    });
+
+    test("a request written by Electrum SV is read", () {
+      final request = requestFor(
+        bitcoinsv,
+        "bitcoin:$bsvAddress?sv&amount=0.08&message=Some%20kind%20of%20message%21",
+      );
+      expect(
+        (request?.address, request?.amount, request?.message),
+        (bsvAddress, "0.08", "Some kind of message!"),
+      );
+    });
+
+    test("Bitcoin still takes bitcoin: requests without sv", () {
+      expect(
+        requestFor(bitcoin, "bitcoin:$btcAddress?amount=0.01")?.amount,
+        "0.01",
+      );
+    });
+  });
 }

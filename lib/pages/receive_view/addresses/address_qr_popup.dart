@@ -135,10 +135,9 @@ class _AddressQrPopupState extends State<AddressQrPopup> {
             child: RepaintBoundary(
               key: _qrKey,
               child: QR(
-                data: AddressUtils.buildUriString(
-                  widget.coin.uriScheme,
+                data: AddressUtils.paymentUriFor(
+                  widget.coin,
                   widget.addressString,
-                  {},
                 ),
                 size: 220,
               ),

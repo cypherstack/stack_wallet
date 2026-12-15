@@ -98,10 +98,9 @@ class _AddressDetailsViewState extends ConsumerState<AddressDetailsView> {
                     child: RepaintBoundary(
                       key: _qrKey,
                       child: QR(
-                        data: AddressUtils.buildUriString(
-                          ref.watch(pWalletCoin(widget.walletId)).uriScheme,
+                        data: AddressUtils.paymentUriFor(
+                          ref.watch(pWalletCoin(widget.walletId)),
                           address.value,
-                          {},
                         ),
                         size: 220,
                       ),
@@ -286,11 +285,7 @@ class _AddressDetailsViewState extends ConsumerState<AddressDetailsView> {
                     child: RepaintBoundary(
                       key: _qrKey,
                       child: QR(
-                        data: AddressUtils.buildUriString(
-                          coin.uriScheme,
-                          address.value,
-                          {},
-                        ),
+                        data: AddressUtils.paymentUriFor(coin, address.value),
                         size: 220,
                       ),
                     ),

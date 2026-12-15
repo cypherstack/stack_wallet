@@ -39,8 +39,13 @@ class AddressUtils {
     'memo', // Stellar SEP-0007.
     'dt', // XRP destination tag.
     'destination_tag',
+    bitcoinSvParam,
     // TODO [prio=med]: Add more recognized params for other coins.
   };
+
+  /// Bitcoin SV shares the bitcoin: scheme with Bitcoin, so its payment URIs
+  /// carry this parameter, as Electrum SV writes and requires them.
+  static const bitcoinSvParam = "sv";
 
   static String condenseAddress(String address) {
     return '${address.substring(0, 5)}...${address.substring(address.length - 5)}';
@@ -348,13 +353,39 @@ class AddressUtils {
     if (request == null) {
       return null;
     }
-    if (request.scheme != coin.uriScheme) {
+    if (request.scheme != coin.uriScheme ||
+        (coin is Bitcoinsv &&
+            !request.additionalParams.containsKey(bitcoinSvParam))) {
       if (kDebugMode) {
         logging?.d("Payment request left unapplied: $request");
       }
       return null;
     }
     return request;
+  }
+
+  /// The payment URI a wallet of [coin] shows for [address]. A Bitcoin SV
+  /// URI starts its query with [bitcoinSvParam], as Electrum SV writes it.
+  static String paymentUriFor(
+    CryptoCurrency coin,
+    String address, {
+    String? amount,
+    String? message,
+  }) {
+    final uri = buildPaymentUriString(
+      scheme: coin.uriScheme,
+      address: address,
+      amount: amount,
+      message: message,
+    );
+    if (coin is! Bitcoinsv) {
+      return uri;
+    }
+    final query = uri.indexOf("?");
+    return query == -1
+        ? "$uri?$bitcoinSvParam"
+        : "${uri.substring(0, query)}?$bitcoinSvParam&"
+              "${uri.substring(query + 1)}";
   }
 
   /// Builds a uri string with the given address and query parameters (if any)

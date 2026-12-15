@@ -476,6 +476,7 @@ extension SendViewTests on Iterable<SendViewCase> {
 }
 
 final onFiro = SendViews(coinCases, wallet: FakeFiroWallet.new);
+final onBitcoinsv = SendViews(coinCases, wallet: FakeBitcoinsvWallet.new);
 final onSolana = SendViews(coinCases, wallet: FakeSolanaWallet.new);
 final onEpicCash = SendViews(coinCases, wallet: FakeEpiccashWallet.new);
 final onMonero = SendViews(coinCases, wallet: FakeMoneroWallet.new);

@@ -285,10 +285,9 @@ class _AddressCardState extends ConsumerState<AddressCard> {
                                       child: RepaintBoundary(
                                         key: _qrKey,
                                         child: QR(
-                                          data: AddressUtils.buildUriString(
-                                            widget.coin.uriScheme,
+                                          data: AddressUtils.paymentUriFor(
+                                            widget.coin,
                                             address.value,
-                                            {},
                                           ),
                                           size: 220,
                                         ),

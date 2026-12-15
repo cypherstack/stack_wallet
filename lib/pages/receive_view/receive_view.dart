@@ -739,11 +739,7 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
                           child: Column(
                             children: [
                               QR(
-                                data: AddressUtils.buildUriString(
-                                  coin.uriScheme,
-                                  address,
-                                  {},
-                                ),
+                                data: AddressUtils.paymentUriFor(coin, address),
                                 size: MediaQuery.of(context).size.width / 2,
                               ),
                               const SizedBox(height: 20),
