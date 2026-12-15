@@ -73,6 +73,13 @@ Future<void> _pickContact(
 void main() {
   late final String sparkAddress;
   final desktopCases = [desktopCoin, desktopEthToken, desktopSolToken];
+  // The address fields keep the line breaks of a paste on every platform.
+  final multiLineCases = [
+    ...desktopCases,
+    mobileCoin,
+    mobileEthToken,
+    mobileSolToken,
+  ];
   final invalid = find.text("Invalid address");
 
   setUpAll(() async {
@@ -170,7 +177,7 @@ void main() {
       );
     });
 
-    desktopCases.test("an address pasted from the keyboard over two lines "
+    multiLineCases.test("an address pasted from the keyboard over two lines "
         "keeps its first line", (f) async {
       final half = f.view.address.length ~/ 2;
       final firstLine = f.view.address.substring(0, half);
@@ -181,8 +188,8 @@ void main() {
       expect(f.previewEnabled, isFalse);
     });
 
-    desktopCases.test("an address pasted from the keyboard with a line break "
-        "at its end is valid", (f) async {
+    multiLineCases.test("an address pasted from the keyboard with a line "
+        "break at its end is valid", (f) async {
       await f.type("${f.view.address}\n");
       await f.typeAmount("0.001");
       expect(f.address, f.view.address);
@@ -190,7 +197,7 @@ void main() {
       expect(f.previewEnabled, isTrue);
     });
 
-    desktopCases.test("Enter ends the editing of the address", (f) async {
+    multiLineCases.test("Enter ends the editing of the address", (f) async {
       await f.tester.showKeyboard(find.byKey(f.view.addressField));
       // The desktop engines add a line break on Enter for the newline
       // action alone.
@@ -198,18 +205,6 @@ void main() {
         f.tester.testTextInput.setClientArgs!["inputAction"],
         "TextInputAction.done",
       );
-    });
-
-    [mobileCoin, mobileEthToken, mobileSolToken].test("an address pasted "
-        "from the keyboard over two lines is joined", (f) async {
-      final half = f.view.address.length ~/ 2;
-      await f.type(
-        "${f.view.address.substring(0, half)}\n"
-        "${f.view.address.substring(half)}",
-      );
-      await f.typeAmount("0.001");
-      expect(f.address, f.view.address);
-      expect(f.previewEnabled, isTrue);
     });
 
     for (final view in coinCases) {

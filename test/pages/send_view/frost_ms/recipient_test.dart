@@ -494,14 +494,13 @@ void main() {
     expect(recipient()!.address, "address7");
   });
 
-  testWidgets("joins an address pasted from the keyboard over two lines", (
-    tester,
-  ) async {
+  testWidgets("keeps the first line of an address pasted from the keyboard "
+      "over two lines", (tester) async {
     await pumpRecipient(tester);
     await enter(tester, "addr\ness7");
 
-    expect(text(tester, addressField()), "address7");
-    expect(recipient()!.address, "address7");
+    expect(text(tester, addressField()), "addr");
+    expect(recipient()!.address, "addr");
   });
 
   for (final (how, entry) in [("scanned", scan), ("pasted", paste)]) {

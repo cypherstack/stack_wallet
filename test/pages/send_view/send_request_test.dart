@@ -28,6 +28,7 @@ class _FailingAmountFormatter extends AmountFormatter {
 final _entries = <(String, Future<void> Function(SendForm, String))>[
   ("scanned", (form, text) => form.scan(text)),
   ("pasted", (form, text) => form.paste(text)),
+  ("pasted from the keyboard", (form, text) => form.type(text)),
 ];
 
 const _opReturn = "amount=0.1&op_return=68656c6c6f";
@@ -331,11 +332,13 @@ void main() {
         expect(f.memo, "Rent");
       });
 
-      onFiro.test("to a Spark address leaves out the lines after its "
-          "message", (f) async {
-        await f.paste("firo:$sparkAddress?message=Rent\nThanks!");
-        expect(f.memo, "Rent");
-      });
+      for (final (how, enter) in _entries) {
+        onFiro.test("to a Spark address $how leaves out the lines after its "
+            "message", (f) async {
+          await enter(f, "firo:$sparkAddress?message=Rent\nThanks!");
+          expect(f.memo, "Rent");
+        });
+      }
 
       onSolana.test("stays as typed before a request without "
           "one", (f) async {
