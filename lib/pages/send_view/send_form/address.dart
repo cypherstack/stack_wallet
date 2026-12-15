@@ -249,12 +249,8 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       // firo-qt treats message as the spark memo when paying a spark address
       _applyRequestMemo(isValidSparkAddress ? paymentData.message : null);
 
-      if (paymentData.amount != null) {
-        final amount = Amount.tryParseCanonicalAmount(
-          paymentData.amount!,
-          fractionDigits: coin.fractionDigits,
-          truncateOverprecision: true,
-        );
+      if (paymentData.hasAmount) {
+        final amount = paymentData.amountFor(coin.fractionDigits);
         _showAmount(amount);
         syncFeeAmount(amount);
       }
@@ -530,15 +526,10 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     this.address = address;
     sendToController.text = address;
     applyRequestNote(request.message ?? request.label);
-    if (request.amount != null) {
+    if (request.hasAmount) {
       final decimals = tokenDecimals;
       if (decimals != null) {
-        final amount = Amount.tryParseCanonicalAmount(
-          request.amount!,
-          fractionDigits: decimals,
-          truncateOverprecision: true,
-        );
-        showRequestAmount(amount);
+        showRequestAmount(request.amountFor(decimals));
       }
     }
     updatePreviewButtonState();
