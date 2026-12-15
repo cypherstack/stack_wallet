@@ -182,9 +182,9 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
       receivingAddress = receivingAddress.split(":").sublist(1).join();
     }
 
-    final uriString = AddressUtils.buildPaymentUriString(
-      scheme: widget.coin.uriScheme,
-      address: receivingAddress,
+    final uriString = AddressUtils.paymentUriFor(
+      widget.coin,
+      receivingAddress,
       amount: amount?.decimal.toString(),
       message: noteString,
     );
@@ -269,11 +269,7 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
       receivingAddress = receivingAddress.split(":").sublist(1).join();
     }
 
-    _uriString = AddressUtils.buildUriString(
-      widget.coin.uriScheme,
-      receivingAddress,
-      {},
-    );
+    _uriString = AddressUtils.paymentUriFor(widget.coin, receivingAddress);
 
     amountController = TextEditingController();
     noteController = TextEditingController();

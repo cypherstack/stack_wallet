@@ -14,6 +14,7 @@ Highlights include:
     - [Bitcoin](https://bitcoin.org/en/)
     - Bitcoin Frost
     - [Bitcoin Cash](https://bch.info/en/)
+    - [Bitcoin SV](https://bitcoinsv.com/)
     - [Banano](https://banano.cc/)
     - [Cardano](https://cardano.org/)
     - [Dash](https://www.dash.org/)

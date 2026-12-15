@@ -613,7 +613,7 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
           const SizedBox(height: 20),
           Center(
             child: QR(
-              data: AddressUtils.buildUriString(coin.uriScheme, address, {}),
+              data: AddressUtils.paymentUriFor(coin, address),
               size: 200,
             ),
           ),

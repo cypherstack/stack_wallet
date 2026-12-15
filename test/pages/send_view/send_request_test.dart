@@ -100,6 +100,36 @@ void main() {
       expect(f.amount, "0.5");
     });
 
+    group("for Bitcoin SV", () {
+      const bsvAddress = "1K6LZdwpKT5XkEZo2T2kW197aMXYbYMc4f";
+
+      onBitcoinsv.test("a scanned address fills the address", (f) async {
+        await f.scan(bsvAddress);
+        expect(f.address, bsvAddress);
+        expect(f.amount, "");
+      });
+
+      onBitcoinsv.test("a scanned payment request with sv fills the address "
+          "and the amount", (f) async {
+        await f.scan("bitcoin:$bsvAddress?sv&amount=2");
+        expect(f.address, bsvAddress);
+        expect(f.amount, "2");
+      });
+
+      onBitcoinsv.test("a scanned bitcoin: payment request without sv is not "
+          "applied", (f) async {
+        await f.scan("bitcoin:$bsvAddress?amount=2");
+        _expectUnapplied(f);
+      });
+
+      onBitcoinsv.test("a bitcoin: payment request without sv pasted from the "
+          "keyboard keeps the amount", (f) async {
+        await f.typeAmount("0.5");
+        await f.type("bitcoin:$bsvAddress?amount=2");
+        expect(f.amount, "0.5");
+      });
+    });
+
     group("the log", () {
       [mobileCoin].test("holds a scanned payment request with an invalid "
           "amount", (f) async {

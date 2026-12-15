@@ -1160,6 +1160,7 @@ class _TransactionV2DetailsViewState
                                       .getConfirmations(currentHeight);
 
                                   if (widget.coin is Bitcoincash ||
+                                      widget.coin is Bitcoinsv ||
                                       widget.coin is Ecash) {
                                     height =
                                         _transaction.height != null &&

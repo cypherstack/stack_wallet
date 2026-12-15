@@ -30,6 +30,7 @@ class PriceAPI {
     BitcoinFrost: "bitcoin",
     Litecoin: "litecoin",
     Bitcoincash: "bitcoin-cash",
+    Bitcoinsv: "bitcoin-cash-sv",
     Cardano: "cardano",
     Dash: "dash",
     Dogecoin: "dogecoin",
