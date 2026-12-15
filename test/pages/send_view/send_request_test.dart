@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stackwallet/pages/send_view/confirm_transaction_view.dart';
 import 'package:stackwallet/providers/wallet/public_private_balance_state_provider.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/amount/amount_formatter.dart';
@@ -35,10 +36,12 @@ const _opReturn = "amount=0.1&op_return=68656c6c6f";
 final _invalidRequest = contains(contains("Invalid payment URI"));
 const _litecoin = "litecoin:ltc1qg42tkwuuxefutzxezdkdel39gfstuap288mfea";
 
-/// A refused payment request fills no amount and stays in the address field.
-void _expectUnapplied(SendForm form) {
+/// A refused payment request fills no amount and stays in the address field
+/// with the [reason] it is refused.
+void _expectRefused(SendForm form, String reason) {
   expect(form.amount, "");
-  expect(find.text("Invalid address"), findsOneWidget);
+  expect(find.text(reason), findsOneWidget);
+  expect(find.text("Invalid address"), findsNothing);
 }
 
 void main() {
@@ -95,7 +98,7 @@ void main() {
     allCases.test("a scanned payment request for another coin is not "
         "applied", (f) async {
       await f.scan("$_litecoin?amount=2");
-      _expectUnapplied(f);
+      _expectRefused(f, "This payment request is for Litecoin");
     });
 
     coinCases.test("a payment request for another coin pasted from the "
@@ -258,6 +261,17 @@ void main() {
         },
       );
 
+      onFiro.test("blocks the preview to a Spark address from the Public "
+          "balance", (f) async {
+        await sendFrom(f.tester, "Public balance");
+        await f.type("firo:$sparkAddress?$_opReturn");
+        expect(f.previewEnabled, isFalse);
+        expect(
+          find.textContaining("a payment to a Spark address cannot carry"),
+          findsOneWidget,
+        );
+      });
+
       coinCases.test("keeps the preview disabled outside Firo", (f) async {
         await f.type("bitcoin:$btcAddress?$_opReturn");
         expect(f.previewEnabled, isFalse);
@@ -417,6 +431,60 @@ void main() {
     });
   });
 
+  group("a payment request on any screen", () {
+    allCases.test("of a scheme of no coin is an invalid address", (f) async {
+      await f.scan("https://example.com/pay?amount=1");
+      expect(f.amount, "");
+      expect(find.text("Invalid address"), findsOneWidget);
+      expect(find.textContaining("This payment request"), findsNothing);
+    });
+
+    coinCases.test("with more decimals than the coin is refused", (f) async {
+      await f.scan("bitcoin:$btcAddress?amount=0.123456789");
+      _expectRefused(
+        f,
+        "The amount of this payment request has more decimals than BTC "
+        "allows",
+      );
+    });
+
+    onSolana.test("fills in the memo it asks for", (f) async {
+      await f.scan("solana:$solAddress?amount=1&memo=Order-123");
+      expect(f.memo, "Order-123");
+    });
+
+    onStellar.test("fills in the memo it asks for", (f) async {
+      await f.scan("stellar:${f.view.address}?amount=1&memo=Order-123");
+      expect(f.memo, "Order-123");
+    });
+
+    solTokenCases.test("fills in the memo it asks for on a token's "
+        "screen", (f) async {
+      await f.scan("$splRequest&memo=Order-123");
+      expect(f.memo, "Order-123");
+    });
+
+    ethTokenCases.test("with a memo is refused on a token's screen without "
+        "a memo field", (f) async {
+      await f.scan("ethereum:$ethAddress?memo=Order-123");
+      _expectRefused(
+        f,
+        "This payment request has a memo, which cannot be sent from here",
+      );
+    });
+
+    for (final (how, enter) in [
+      ...(_entries),
+      ("typed", (SendForm form, String text) => form.type(text)),
+    ]) {
+      ethTokenCases.test("$how on a token's screen gives its "
+          "address", (f) async {
+        await enter(f, "ethereum:$ethAddress");
+        expect(f.address, ethAddress);
+      });
+    }
+  });
+
   group("the Spark memo of a Firo payment request", () {
     for (final balance in ["Private balance", "Public balance"]) {
       onFiro.test("is sent with the payment from the $balance", (f) async {
@@ -427,5 +495,54 @@ void main() {
         expect(f.fake.prepared?.sparkRecipients?.single.memo, "Rent May");
       });
     }
+  });
+
+  group("the note of a payment request on a desktop token screen", () {
+    final views = SendViews([desktopEthToken, desktopSolToken]);
+    // The note is added to the payment once it is prepared.
+    String? note(SendForm f) => f.tester
+        .widget<ConfirmTransactionView>(find.byType(ConfirmTransactionView))
+        .txData
+        .note;
+
+    views.test("is saved with its payment", (f) async {
+      await f.scan("${f.request}?message=Rent");
+      await f.typeAmount("1");
+      await f.preview();
+
+      expect(note(f), "Rent");
+    });
+
+    views.test("is dropped by an address typed after it", (f) async {
+      await f.scan("${f.request}?message=Rent");
+      await f.type("");
+      await f.type(f.view.address);
+      await f.typeAmount("1");
+      await f.preview();
+
+      expect(note(f), "");
+    });
+
+    views.test("is dropped by a payment request without one", (f) async {
+      await f.scan("${f.request}?message=Rent");
+      await f.type(f.request);
+      await f.typeAmount("1");
+      await f.preview();
+
+      expect(note(f), "");
+    });
+
+    views.test("is not saved with the next payment", (f) async {
+      await f.scan("${f.request}?message=Rent");
+      await f.typeAmount("1");
+      await f.preview();
+      await sent(f.tester);
+
+      await f.type(f.view.address);
+      await f.typeAmount("1");
+      await f.preview();
+
+      expect(note(f), "");
+    });
   });
 }

@@ -16,7 +16,8 @@ import '../wallets/crypto_currency/crypto_currency.dart';
 import 'logger.dart';
 import 'payment_uri/payment_uri.dart';
 
-export 'payment_uri/payment_uri.dart' show PaymentUriData, PaymentUriRecipient;
+export 'payment_uri/payment_uri.dart'
+    show PaymentRequestRead, PaymentUriData, PaymentUriRecipient;
 
 class AddressUtils {
   static String condenseAddress(String address) {
@@ -51,23 +52,69 @@ class AddressUtils {
     String text, {
     bool allowMultipleRecipients = false,
     bool isTyped = false,
+  }) => readPaymentRequest(
+    coin,
+    text,
+    allowMultipleRecipients: allowMultipleRecipients,
+    isTyped: isTyped,
+  ).request;
+
+  /// As [paymentRequestFor], with the reason a request is refused when it is
+  /// one [coin] cannot pay. [tokenSymbol] is the symbol of the token to pay,
+  /// or null for the coin itself. [decimals] are those of the asset to pay,
+  /// which a request's amount cannot exceed.
+  static PaymentRequestRead readPaymentRequest(
+    CryptoCurrency coin,
+    String text, {
+    String? tokenSymbol,
+    int? decimals,
+    bool allowMultipleRecipients = false,
+    bool isTyped = false,
   }) {
     final logging = isTyped ? null : Logging.instance;
-    final request = parsePaymentUri(
+    final read = PaymentUriFormat.readOrRefuse(
       firstLine(text),
       logging: logging,
       allowMultipleRecipients: allowMultipleRecipients,
     );
+    final request = read.request;
     if (request == null) {
-      return null;
+      return read;
     }
-    if (request.scheme != coin.uriScheme) {
+    // A scheme of no coin of the app, as `https`, is no payment request.
+    final isOfApp = request.scheme == coin.uriScheme || request.coin != null;
+    final refusal = isOfApp
+        ? _refusal(coin, request, tokenSymbol: tokenSymbol, decimals: decimals)
+        : null;
+    if (!isOfApp || refusal != null) {
       if (kDebugMode) {
         logging?.d("Payment request left unapplied: $request");
       }
-      return null;
+      return (request: null, refusal: refusal);
     }
-    return request;
+    return read;
+  }
+
+  /// Why [coin] cannot pay [request] for a coin of the app, or null when it
+  /// can.
+  static String? _refusal(
+    CryptoCurrency coin,
+    PaymentUriData request, {
+    required String? tokenSymbol,
+    required int? decimals,
+  }) {
+    if (request.scheme != coin.uriScheme) {
+      return "This payment request is for ${request.coin!.prettyName}";
+    }
+    final asset = tokenSymbol ?? coin.ticker;
+    if (decimals != null &&
+        request.recipients.any(
+          (e) => e.hasAmount && e.amountFor(decimals) == null,
+        )) {
+      return "The amount of this payment request has more decimals than "
+          "$asset allows";
+    }
+    return null;
   }
 
   /// Builds a uri string with the given address and query parameters (if any)

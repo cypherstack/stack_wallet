@@ -1422,7 +1422,7 @@ class _SendViewState extends ConsumerState<SendView>
                                 ),
                               ),
                             if (watchIsAddressInvalid())
-                              const InvalidAddressText(),
+                              InvalidAddressText(reason: requestRefusal),
                             if (isFiro || isMwebEnabled)
                               const SizedBox(height: 12),
                             if (isFiro || isMwebEnabled)

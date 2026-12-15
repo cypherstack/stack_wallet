@@ -103,6 +103,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
   @override
   late TextEditingController cryptoAmountController;
   late TextEditingController baseAmountController;
+  @override
   late TextEditingController memoController;
 
   final _addressFocusNode = FocusNode();
@@ -112,7 +113,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
 
   String? _note;
   @override
-  void applyRequestNote(String? note) => _note = note ?? _note;
+  void applyRequestNote(String? note) => _note = note;
 
   Amount? _amountToSend;
   Amount? _cachedAmountToSend;
@@ -376,14 +377,11 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
   }
 
   void clearSendForm() {
-    sendToController.text = "";
     cryptoAmountController.text = "";
     baseAmountController.text = "";
     memoController.text = "";
-    address = "";
-    addressToggleFlag = false;
     if (mounted) {
-      setState(() {});
+      clearAddress();
     }
   }
 
@@ -457,6 +455,9 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
 
   @override
   int get tokenDecimals => ref.read(pCurrentSolanaTokenWallet)!.tokenDecimals;
+
+  @override
+  String get tokenSymbol => ref.read(pCurrentSolanaTokenWallet)!.tokenSymbol;
 
   @override
   void showRequestAmount(Amount? amount) {
@@ -905,6 +906,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
                                     );
 
                                 if (entry != null) {
+                                  dropPaymentRequest();
                                   sendToController.text = entry.otherOrLabel;
 
                                   address = entry.address;
@@ -932,7 +934,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
                 ),
           ),
         ),
-        if (isAddressInvalid) const InvalidAddressText(),
+        if (isAddressInvalid) InvalidAddressText(reason: requestRefusal),
         const SizedBox(height: 10),
         ClipRRect(
           borderRadius: BorderRadius.circular(

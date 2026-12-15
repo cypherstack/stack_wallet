@@ -124,6 +124,9 @@ class _TokenSendViewState extends ConsumerState<TokenSendView>
   int get tokenDecimals => tokenContract.decimals;
 
   @override
+  String get tokenSymbol => tokenContract.symbol;
+
+  @override
   void showRequestAmount(Amount? amount) {
     if (amount != null) {
       cryptoAmountController.text = ref
@@ -751,7 +754,8 @@ class _TokenSendViewState extends ConsumerState<TokenSendView>
                                     ),
                               ),
                             ),
-                            if (isAddressInvalid) const InvalidAddressText(),
+                            if (isAddressInvalid)
+                              InvalidAddressText(reason: requestRefusal),
                             const SizedBox(height: 12),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,

@@ -442,8 +442,29 @@ void main() {
     await tester.pump();
 
     expect(find.text("Send to"), findsOneWidget);
-    expect(find.text("Invalid address"), findsOneWidget);
+    expect(
+      find.text(
+        "This payment request pays several recipients, which cannot be sent "
+        "from here",
+      ),
+      findsOneWidget,
+    );
     expect(recipient()!.address, multiRecipientUri);
+  });
+
+  testWidgets("refuses a request with OP_RETURN data", (tester) async {
+    await pumpRecipient(tester);
+    const request = "monero:address7?tx_amount=0.5&op_return=68656c6c6f";
+
+    await enter(tester, request);
+
+    expect(
+      find.text(
+        "The OP_RETURN data of this payment request cannot be sent from here",
+      ),
+      findsOneWidget,
+    );
+    expect(recipient()!.address, request);
   });
 
   testWidgets("clearing the address drops the name", (tester) async {

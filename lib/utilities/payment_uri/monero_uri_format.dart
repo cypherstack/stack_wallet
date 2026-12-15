@@ -51,7 +51,10 @@ class MoneroUriFormat extends GenericUriFormat {
       labels: labels,
     );
     if (recipients.length > 1 && !allowMultipleRecipients) {
-      throw const FormatException("Multiple recipients are not supported here");
+      throw const PaymentUriRefusal(
+        "This payment request pays several recipients, which cannot be sent "
+        "from here",
+      );
     }
     return recipients;
   }

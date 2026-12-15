@@ -106,6 +106,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
 
   @override
   late TextEditingController sendToController;
+  @override
   late TextEditingController memoController;
   @override
   late TextEditingController cryptoAmountController;
@@ -130,6 +131,10 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
 
   @override
   int? get tokenDecimals => ref.read(pCurrentSolanaTokenWallet)?.tokenDecimals;
+
+  @override
+  String get tokenSymbol =>
+      ref.read(pCurrentSolanaTokenWallet)?.tokenSymbol ?? "this token";
 
   @override
   void showRequestAmount(Amount? amount) {
@@ -766,7 +771,8 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
                                     ),
                               ),
                             ),
-                            if (isAddressInvalid) const InvalidAddressText(),
+                            if (isAddressInvalid)
+                              InvalidAddressText(reason: requestRefusal),
                             const SizedBox(height: 10),
                             ClipRRect(
                               borderRadius: BorderRadius.circular(
