@@ -78,9 +78,10 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       : null;
 
   /// The bytes a memo holds at most: a Spark memo as in Firo-QT, without
-  /// control characters.
+  /// control characters, and a Stellar text memo.
   late final int? memoBytes = switch (coin) {
     Firo() => 31,
+    Stellar() => 28,
     _ => null,
   };
   static final _controlCharacters = RegExp(r"[\x00-\x1F\x7F]");

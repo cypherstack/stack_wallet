@@ -653,6 +653,30 @@ void main() {
     });
   });
 
+  group("a Stellar memo", () {
+    onStellar.test("over 28 bytes in a payment request blocks the "
+        "preview", (f) async {
+      await f.scan("stellar:$xlmAddress?amount=1&memo=${"a" * 29}");
+
+      expect(f.memo, "a" * 29);
+      expect(f.previewEnabled, isFalse);
+      expect(find.text("Memo exceeds the 28 byte limit"), findsOneWidget);
+    });
+
+    onStellar.test("of 28 bytes in a payment request is sent", (f) async {
+      await f.scan("stellar:$xlmAddress?amount=1&memo=${"a" * 28}");
+
+      expect(f.previewEnabled, isTrue);
+      expect(find.text("Memo exceeds the 28 byte limit"), findsNothing);
+    });
+
+    onStellar.test("typed stops at 28 bytes", (f) async {
+      await f.type(xlmAddress);
+      await f.typeMemo("\u00e9" * 20);
+      expect(f.memo, "\u00e9" * 14);
+    });
+  });
+
   group("the note of a payment request on a desktop token screen", () {
     final views = SendViews([desktopEthToken, desktopSolToken]);
     // The note is added to the payment once it is prepared.
@@ -699,6 +723,27 @@ void main() {
       await f.preview();
 
       expect(note(f), "");
+    });
+  });
+
+  group("a SEP-0007 payment request", () {
+    onStellar.test("fills in its address, amount and memo", (f) async {
+      await f.scan(
+        "web+stellar:pay?destination=${f.view.address}&amount=1.5"
+        "&memo=Order-123&memo_type=MEMO_TEXT",
+      );
+      expect(f.address, f.view.address);
+      expect(f.amount, "1.5");
+      expect(f.memo, "Order-123");
+    });
+
+    onStellar.test("for the test network is refused on the main "
+        "network", (f) async {
+      await f.scan(
+        "web+stellar:pay?destination=${f.view.address}&amount=1"
+        "&network_passphrase=Test%20SDF%20Network%20%3B%20September%202015",
+      );
+      _expectRefused(f, "This payment request is for another network");
     });
   });
 }

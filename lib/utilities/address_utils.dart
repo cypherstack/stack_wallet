@@ -118,6 +118,10 @@ class AddressUtils {
     if (request.scheme != coin.uriScheme) {
       return "This payment request is for ${request.coin!.prettyName}";
     }
+    final network = request.network;
+    if (network != null && network != coin.network) {
+      return "This payment request is for another network";
+    }
     final asset = tokenSymbol ?? coin.ticker;
     if (request.scheme != null &&
         PaymentUriFormat.forScheme(request.scheme!).namesTokens) {
@@ -165,9 +169,14 @@ class AddressUtils {
     required String address,
     String? amount,
     String? message,
-  }) =>
-      PaymentUriFormat.forScheme(scheme)
-          .buildPayment(scheme, address, amount: amount, message: message);
+    CryptoCurrencyNetwork network = CryptoCurrencyNetwork.main,
+  }) => PaymentUriFormat.forScheme(scheme).buildPayment(
+    scheme,
+    address,
+    amount: amount,
+    message: message,
+    network: network,
+  );
 
   static String buildTokenPaymentUriString({
     required String scheme,

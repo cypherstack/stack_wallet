@@ -42,7 +42,7 @@ abstract class PaymentUriFormat {
         "salvium" => const SalviumUriFormat(),
         "ethereum" => const Eip681UriFormat(),
         "solana" => const SolanaPayUriFormat(),
-        "stellar" => const Sep7UriFormat(),
+        "stellar" || "web+stellar" => const Sep7UriFormat(),
         "cardano" => const Cip13UriFormat(),
         "nano" || "ban" => const NanoUriFormat(),
         "epic" ||
@@ -124,12 +124,14 @@ abstract class PaymentUriFormat {
   /// Writes a request to [address] with [params].
   String build(String scheme, String address, Map<String, String> params);
 
-  /// Writes a request to [address] for [amount] with [message].
+  /// Writes a request to [address] for [amount] with [message], on
+  /// [network].
   String buildPayment(
     String scheme,
     String address, {
     String? amount,
     String? message,
+    CryptoCurrencyNetwork network = CryptoCurrencyNetwork.main,
   });
 
   /// Writes a request to [address] for [amount] of [token], in whole units.
@@ -295,6 +297,7 @@ class GenericUriFormat extends PaymentUriFormat {
     String address, {
     String? amount,
     String? message,
+    CryptoCurrencyNetwork network = CryptoCurrencyNetwork.main,
   }) => build(scheme, address, {
     if (amount != null && amount.isNotEmpty) amountParam: amount,
     if (message != null && message.isNotEmpty) messageParam: message,
@@ -445,6 +448,9 @@ class PaymentUriData {
   /// chain's own coin when its format names tokens.
   final String? token;
 
+  /// The network the request is for, when it names one.
+  final CryptoCurrencyNetwork? network;
+
   String get address => recipients.first.address;
   String? get amount => recipients.first.amount;
   String? get label => recipients.first.label;
@@ -483,6 +489,7 @@ class PaymentUriData {
     this.paymentId,
     required this.additionalParams,
     this.token,
+    this.network,
   });
 
   @override
@@ -494,6 +501,7 @@ class PaymentUriData {
       "message: $message, "
       "paymentId: $paymentId, "
       "additionalParams: $additionalParams, "
-      "token: $token"
+      "token: $token, "
+      "network: $network"
       " }";
 }

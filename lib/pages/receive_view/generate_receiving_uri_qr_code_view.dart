@@ -201,6 +201,7 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
             address: receivingAddress,
             amount: amount?.decimal.toString(),
             message: noteString,
+            network: widget.coin.network,
           )
         : AddressUtils.buildTokenPaymentUriString(
             scheme: widget.coin.uriScheme,
