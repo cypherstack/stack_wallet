@@ -273,9 +273,9 @@ class _CompleteReshareConfigViewState
         condition: !Util.isDesktop,
         builder: (child) => Background(
           child: Scaffold(
-            backgroundColor: Theme.of(
-              context,
-            ).extension<StackColors>()!.background,
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .background,
             appBar: AppBar(
               leading: AppBarBackButton(
                 onPressed: () {
@@ -356,9 +356,9 @@ class _CompleteReshareConfigViewState
             Text(
               "New threshold",
               style: STextStyles.w500_14(context).copyWith(
-                color: Theme.of(
-                  context,
-                ).extension<StackColors>()!.textSubtitle1,
+                color: Theme.of(context)
+                    .extension<StackColors>()!
+                    .textSubtitle1,
               ),
             ),
             const SizedBox(height: 10),
@@ -376,9 +376,9 @@ class _CompleteReshareConfigViewState
               child: Text(
                 "Enter number of signatures required for fund management.",
                 style: STextStyles.w500_12(context).copyWith(
-                  color: Theme.of(
-                    context,
-                  ).extension<StackColors>()!.textSubtitle2,
+                  color: Theme.of(context)
+                      .extension<StackColors>()!
+                      .textSubtitle2,
                 ),
               ),
             ),
@@ -386,9 +386,9 @@ class _CompleteReshareConfigViewState
             Text(
               "New number of participants",
               style: STextStyles.w500_14(context).copyWith(
-                color: Theme.of(
-                  context,
-                ).extension<StackColors>()!.textSubtitle1,
+                color: Theme.of(context)
+                    .extension<StackColors>()!
+                    .textSubtitle1,
               ),
             ),
             const SizedBox(height: 10),
@@ -408,9 +408,9 @@ class _CompleteReshareConfigViewState
                 "The number of participants must be equal to or greater than the"
                 " number of required signatures.",
                 style: STextStyles.w500_12(context).copyWith(
-                  color: Theme.of(
-                    context,
-                  ).extension<StackColors>()!.textSubtitle2,
+                  color: Theme.of(context)
+                      .extension<StackColors>()!
+                      .textSubtitle2,
                 ),
               ),
             ),
@@ -419,9 +419,9 @@ class _CompleteReshareConfigViewState
               Text(
                 "Participants",
                 style: STextStyles.w500_14(context).copyWith(
-                  color: Theme.of(
-                    context,
-                  ).extension<StackColors>()!.textSubtitle1,
+                  color: Theme.of(context)
+                      .extension<StackColors>()!
+                      .textSubtitle1,
                 ),
               ),
             if (controllers.isNotEmpty) const SizedBox(height: 10),
@@ -430,9 +430,9 @@ class _CompleteReshareConfigViewState
                 child: Text(
                   "Type each name in one word without spaces.",
                   style: STextStyles.w500_12(context).copyWith(
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.textSubtitle2,
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .textSubtitle2,
                   ),
                 ),
               ),

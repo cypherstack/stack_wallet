@@ -49,13 +49,9 @@ class _DeleteViewOnlyWalletKeysViewState
         await Navigator.of(context).push(
           RouteGenerator.getRoute(
             builder: (context) {
-              return ConfirmDelete(
-                walletId: widget.walletId,
-              );
+              return ConfirmDelete(walletId: widget.walletId);
             },
-            settings: const RouteSettings(
-              name: "/desktopConfirmDelete",
-            ),
+            settings: const RouteSettings(name: "/desktopConfirmDelete"),
           ),
         );
       } else {
@@ -85,21 +81,19 @@ class _DeleteViewOnlyWalletKeysViewState
                   .extension<StackColors>()!
                   .getPrimaryEnabledButtonStyle(context),
               onPressed: () async {
-                await ref.read(pWallets).deleteWallet(
+                await ref
+                    .read(pWallets)
+                    .deleteWallet(
                       ref.read(pWalletInfo(widget.walletId)),
                       ref.read(secureStoreProvider),
                     );
 
                 if (mounted) {
-                  Navigator.of(context).popUntil(
-                    ModalRoute.withName(HomeView.routeName),
-                  );
+                  Navigator.of(context)
+                      .popUntil(ModalRoute.withName(HomeView.routeName));
                 }
               },
-              child: Text(
-                "Ok",
-                style: STextStyles.button(context),
-              ),
+              child: Text("Ok", style: STextStyles.button(context)),
             ),
           ),
         );
@@ -156,20 +150,11 @@ class _DeleteViewOnlyWalletKeysViewState
               style: STextStyles.label(context),
             ),
           ),
-          const SizedBox(
-            height: 24,
-          ),
-          ViewOnlyWalletDataWidget(
-            data: widget.data,
-          ),
+          const SizedBox(height: 24),
+          ViewOnlyWalletDataWidget(data: widget.data),
           if (!Util.isDesktop) const Spacer(),
-          const SizedBox(
-            height: 16,
-          ),
-          PrimaryButton(
-            label: "Continue",
-            onPressed: _continuePressed,
-          ),
+          const SizedBox(height: 16),
+          PrimaryButton(label: "Continue", onPressed: _continuePressed),
         ],
       ),
     );
