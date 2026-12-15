@@ -43,7 +43,7 @@ abstract class PaymentUriFormat {
         "ethereum" => const Eip681UriFormat(),
         "solana" => const SolanaPayUriFormat(),
         "stellar" || "web+stellar" => const Sep7UriFormat(),
-        "cardano" => const Cip13UriFormat(),
+        "cardano" || "web+cardano" => const Cip13UriFormat(),
         "nano" || "ban" => const NanoUriFormat(),
         "epic" ||
         "mimblewimblecoin" ||
