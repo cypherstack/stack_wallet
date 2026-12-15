@@ -574,6 +574,17 @@ void main() {
     }
   });
 
+  onMonero.test("a Monero payment request with a payment ID is "
+      "refused", (f) async {
+    await f.scan(
+      "monero:${f.view.address}?tx_amount=1&tx_payment_id=${"ab" * 32}",
+    );
+    _expectRefused(
+      f,
+      "This payment request has a payment ID, which this wallet cannot send",
+    );
+  });
+
   group("the note of a payment request on a desktop token screen", () {
     final views = SendViews([desktopEthToken, desktopSolToken]);
     // The note is added to the payment once it is prepared.

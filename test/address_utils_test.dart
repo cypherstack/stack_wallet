@@ -422,11 +422,10 @@ void main() {
       // encoded or not, must survive.
       final withMessage = AddressUtils.parsePaymentUri(
         "monero:$addressA;$addressB?tx_amount=1;2"
-        "&tx_description=Lunch;%20tips%3B%20etc&tx_payment_id=a;b",
+        "&tx_description=Lunch;%20tips%3B%20etc",
         allowMultipleRecipients: true,
       );
       expect(withMessage?.message, "Lunch; tips; etc");
-      expect(withMessage?.paymentId, "a;b");
     });
 
     test("a percent-encoded semicolon is not a separator", () {
@@ -515,7 +514,7 @@ void main() {
     test("other schemes do not split recipients", () {
       expect(
         AddressUtils.parsePaymentUri(
-          "wownero:$addressA;$addressB?tx_amount=1;2",
+          "ripple:$addressA;$addressB?tx_amount=1;2",
           allowMultipleRecipients: true,
         ),
         isNull,
