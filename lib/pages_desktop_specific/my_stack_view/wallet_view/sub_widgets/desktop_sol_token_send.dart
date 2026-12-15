@@ -103,6 +103,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
   @override
   late TextEditingController cryptoAmountController;
   late TextEditingController baseAmountController;
+  @override
   late TextEditingController memoController;
 
   final _addressFocusNode = FocusNode();

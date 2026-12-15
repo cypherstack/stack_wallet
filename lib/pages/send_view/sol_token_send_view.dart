@@ -106,6 +106,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
 
   @override
   late TextEditingController sendToController;
+  @override
   late TextEditingController memoController;
   @override
   late TextEditingController cryptoAmountController;

@@ -250,7 +250,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       applyRequestNote(paymentData.message ?? paymentData.label);
 
       // firo-qt treats message as the spark memo when paying a spark address
-      _applyRequestMemo(isValidSparkAddress ? paymentData.message : null);
+      _applyRequestMemo(_memoOf(paymentData));
 
       if (paymentData.hasAmount) {
         final amount = paymentData.amountFor(coin.fractionDigits);
@@ -364,6 +364,16 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     _setOpReturnData(null);
     applyRequestNote(null);
     _dropRequestMemo();
+  }
+
+  /// The memo [request] asks to send, which the memo field shows.
+  String? _memoOf(PaymentUriData request) {
+    if (coin is Firo) {
+      // firo-qt treats message as the spark memo when paying a spark address
+      return isValidSparkAddress ? request.message : null;
+    }
+    final memo = request.additionalParams["memo"];
+    return hasOptionalMemo && memo != null && memo.isNotEmpty ? memo : null;
   }
 
   void _applyRequestMemo(String? memo) {
@@ -494,6 +504,11 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// The symbol of the token.
   String get tokenSymbol;
 
+  /// The memo field of a view that sends a memo with the token.
+  TextEditingController? get memoController => null;
+
+  String? _requestMemo;
+
   /// Shows [amount] as the amount to send, or none for the amount of a payment
   /// request that cannot be read.
   void showRequestAmount(Amount? amount);
@@ -544,9 +559,17 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     );
     requestRefusal = read.refusal;
     final request = read.request;
+    // The memo a request asks to send is refused where none can be sent.
+    final memo = request?.additionalParams["memo"];
+    if (memo != null && memo.isNotEmpty && memoController == null) {
+      requestRefusal =
+          "This payment request has a memo, which cannot be sent from here";
+      return false;
+    }
     if (request == null) {
       return false;
     }
+    _applyRequestMemo(memo);
     final address = request.address.trim();
     this.address = address;
     sendToController.text = address;
@@ -560,6 +583,23 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     updatePreviewButtonState();
     setState(() => addressToggleFlag = sendToController.text.isNotEmpty);
     return true;
+  }
+
+  /// Shows [memo] in the memo field, or drops the memo a request set there.
+  void _applyRequestMemo(String? memo) {
+    final field = memoController;
+    if (field == null) {
+      return;
+    }
+    if (memo == null || memo.isEmpty) {
+      if (field.text == _requestMemo) {
+        field.text = "";
+      }
+      _requestMemo = null;
+      return;
+    }
+    field.text = memo;
+    _requestMemo = memo;
   }
 
   void _useFirstLine(String text) {
@@ -594,6 +634,7 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   void _dropRequestData() {
+    _applyRequestMemo(null);
     applyRequestNote(null);
   }
 

@@ -437,6 +437,31 @@ void main() {
       );
     });
 
+    onSolana.test("fills in the memo it asks for", (f) async {
+      await f.scan("solana:$solAddress?amount=1&memo=Order-123");
+      expect(f.memo, "Order-123");
+    });
+
+    onStellar.test("fills in the memo it asks for", (f) async {
+      await f.scan("stellar:${f.view.address}?amount=1&memo=Order-123");
+      expect(f.memo, "Order-123");
+    });
+
+    solTokenCases.test("fills in the memo it asks for on a token's "
+        "screen", (f) async {
+      await f.scan("$splRequest&memo=Order-123");
+      expect(f.memo, "Order-123");
+    });
+
+    ethTokenCases.test("with a memo is refused on a token's screen without "
+        "a memo field", (f) async {
+      await f.scan("ethereum:$ethAddress?memo=Order-123");
+      _expectRefused(
+        f,
+        "This payment request has a memo, which cannot be sent from here",
+      );
+    });
+
     for (final (how, enter) in [
       ...(_entries),
       ("typed", (SendForm form, String text) => form.type(text)),
