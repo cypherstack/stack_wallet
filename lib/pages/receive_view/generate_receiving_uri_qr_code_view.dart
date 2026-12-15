@@ -33,6 +33,7 @@ import '../../utilities/assets.dart';
 import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/payment_uri/payment_uri.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
@@ -54,6 +55,7 @@ class GenerateUriQrCodeView extends ConsumerStatefulWidget {
     super.key,
     required this.coin,
     required this.receivingAddress,
+    this.token,
     this.clipboard = const ClipboardWrapper(),
   });
 
@@ -61,6 +63,9 @@ class GenerateUriQrCodeView extends ConsumerStatefulWidget {
 
   final CryptoCurrency coin;
   final String receivingAddress;
+
+  /// The token to request, or null for [coin] itself.
+  final PaymentUriToken? token;
   final ClipboardInterface clipboard;
 
   @override
@@ -155,15 +160,22 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
     }
   }
 
+  int get _decimals => widget.token?.decimals ?? widget.coin.fractionDigits;
+
+  /// Whether the request has a note, which some specs leave out.
+  late final bool _writesNote =
+      widget.token == null &&
+      PaymentUriFormat.forScheme(widget.coin.uriScheme).writesMessage;
+
   String? _generateURI() {
     final amountString = amountController.text;
-    final noteString = noteController.text;
+    final noteString = _writesNote ? noteController.text : null;
 
     final locale = ref.read(localeServiceChangeNotifierProvider).locale;
     final amount = Amount.tryParseEditableAmount(
       amountString,
       locale: locale,
-      fractionDigits: widget.coin.fractionDigits,
+      fractionDigits: _decimals,
     );
 
     if (amountString.isNotEmpty && amount == null) {
@@ -182,12 +194,20 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
       receivingAddress = receivingAddress.split(":").sublist(1).join();
     }
 
-    final uriString = AddressUtils.buildPaymentUriString(
-      scheme: widget.coin.uriScheme,
-      address: receivingAddress,
-      amount: amount?.decimal.toString(),
-      message: noteString,
-    );
+    final token = widget.token;
+    final uriString = token == null
+        ? AddressUtils.buildPaymentUriString(
+            scheme: widget.coin.uriScheme,
+            address: receivingAddress,
+            amount: amount?.decimal.toString(),
+            message: noteString,
+          )
+        : AddressUtils.buildTokenPaymentUriString(
+            scheme: widget.coin.uriScheme,
+            address: receivingAddress,
+            token: token,
+            amount: amount?.decimal.toString(),
+          );
 
     Logging.instance.d("Generated receiving QR code for: $uriString");
 
@@ -393,7 +413,7 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
                 inputFormatters: [
                   AmountInputFormatter(
                     controller: amountController,
-                    decimals: widget.coin.fractionDigits,
+                    decimals: _decimals,
                     locale: ref.watch(
                       localeServiceChangeNotifierProvider.select(
                         (value) => value.locale,
@@ -438,73 +458,76 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
                     ),
               ),
             ),
-            SizedBox(height: isDesktop ? 20 : 12),
-            Text(
-              "Note (Optional)",
-              style: isDesktop
-                  ? STextStyles.desktopTextExtraExtraSmall(context).copyWith(
-                      color: Theme.of(context)
-                          .extension<StackColors>()!
-                          .textFieldActiveSearchIconRight,
-                    )
-                  : STextStyles.smallMed12(context),
-              textAlign: TextAlign.left,
-            ),
-            SizedBox(height: isDesktop ? 10 : 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(
-                Constants.size.circularBorderRadius,
-              ),
-              child: TextField(
-                autocorrect: Util.isDesktop ? false : true,
-                enableSuggestions: Util.isDesktop ? false : true,
-                controller: noteController,
-                focusNode: _noteFocusNode,
+            if (_writesNote) ...[
+              SizedBox(height: isDesktop ? 20 : 12),
+              Text(
+                "Note (Optional)",
                 style: isDesktop
                     ? STextStyles.desktopTextExtraExtraSmall(context).copyWith(
                         color: Theme.of(context)
                             .extension<StackColors>()!
-                            .textFieldDefaultText,
-                        height: 1.8,
+                            .textFieldActiveSearchIconRight,
                       )
-                    : STextStyles.field(context),
-                onChanged: (_) => setState(() {}),
-                decoration:
-                    standardInputDecoration(
-                      "Note",
-                      _noteFocusNode,
-                      context,
-                    ).copyWith(
-                      contentPadding: isDesktop
-                          ? const EdgeInsets.only(
-                              left: 16,
-                              top: 11,
-                              bottom: 12,
-                              right: 5,
-                            )
-                          : null,
-                      suffixIcon: noteController.text.isNotEmpty
-                          ? Padding(
-                              padding: const EdgeInsets.only(right: 0),
-                              child: UnconstrainedBox(
-                                child: Row(
-                                  children: [
-                                    TextFieldIconButton(
-                                      child: const XIcon(),
-                                      onTap: () async {
-                                        setState(() {
-                                          noteController.text = "";
-                                        });
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            )
-                          : null,
-                    ),
+                    : STextStyles.smallMed12(context),
+                textAlign: TextAlign.left,
               ),
-            ),
+              SizedBox(height: isDesktop ? 10 : 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(
+                  Constants.size.circularBorderRadius,
+                ),
+                child: TextField(
+                  autocorrect: Util.isDesktop ? false : true,
+                  enableSuggestions: Util.isDesktop ? false : true,
+                  controller: noteController,
+                  focusNode: _noteFocusNode,
+                  style: isDesktop
+                      ? STextStyles.desktopTextExtraExtraSmall(context)
+                            .copyWith(
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .textFieldDefaultText,
+                              height: 1.8,
+                            )
+                      : STextStyles.field(context),
+                  onChanged: (_) => setState(() {}),
+                  decoration:
+                      standardInputDecoration(
+                        "Note",
+                        _noteFocusNode,
+                        context,
+                      ).copyWith(
+                        contentPadding: isDesktop
+                            ? const EdgeInsets.only(
+                                left: 16,
+                                top: 11,
+                                bottom: 12,
+                                right: 5,
+                              )
+                            : null,
+                        suffixIcon: noteController.text.isNotEmpty
+                            ? Padding(
+                                padding: const EdgeInsets.only(right: 0),
+                                child: UnconstrainedBox(
+                                  child: Row(
+                                    children: [
+                                      TextFieldIconButton(
+                                        child: const XIcon(),
+                                        onTap: () async {
+                                          setState(() {
+                                            noteController.text = "";
+                                          });
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : null,
+                      ),
+                ),
+              ),
+            ],
             SizedBox(height: isDesktop ? 20 : 8),
             PrimaryButton(
               label: "Generate QR code",

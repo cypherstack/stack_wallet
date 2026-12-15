@@ -539,7 +539,8 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// Null while the token wallet is not loaded.
   int? get tokenDecimals;
 
-  /// The symbol of the token.
+  /// The contract or mint of the token, and its symbol.
+  String get tokenAddress;
   String get tokenSymbol;
 
   /// The memo field of a view that sends a memo with the token.
@@ -591,6 +592,7 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     final read = AddressUtils.readPaymentRequest(
       coin,
       text,
+      token: tokenAddress,
       tokenSymbol: tokenSymbol,
       decimals: tokenDecimals,
       isTyped: isTyped,

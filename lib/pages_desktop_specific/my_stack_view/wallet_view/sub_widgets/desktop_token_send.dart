@@ -436,6 +436,10 @@ class _DesktopTokenSendState extends ConsumerState<DesktopTokenSend>
       ref.read(pCurrentTokenWallet)!.tokenContract.decimals;
 
   @override
+  String get tokenAddress =>
+      ref.read(pCurrentTokenWallet)!.tokenContract.address;
+
+  @override
   String get tokenSymbol => ref.read(pCurrentTokenWallet)!.tokenContract.symbol;
 
   @override

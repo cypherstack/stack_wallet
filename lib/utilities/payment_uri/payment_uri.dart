@@ -110,6 +110,13 @@ abstract class PaymentUriFormat {
   /// what reads as a scheme.
   bool isRequest(Uri uri) => true;
 
+  /// Whether a request names the token it pays, so that one naming none pays
+  /// the chain's own coin.
+  bool get namesTokens => false;
+
+  /// Whether a request is written with its note.
+  bool get writesMessage => true;
+
   /// Reads [uri], a URI with a scheme of this format. Throws a
   /// [FormatException] when it is not a valid request.
   PaymentUriData parse(String uri, {required bool allowMultipleRecipients});
@@ -124,7 +131,18 @@ abstract class PaymentUriFormat {
     String? amount,
     String? message,
   });
+
+  /// Writes a request to [address] for [amount] of [token], in whole units.
+  String buildTokenPayment(
+    String scheme,
+    String address, {
+    required PaymentUriToken token,
+    String? amount,
+  }) => throw UnsupportedError("$runtimeType writes no token requests");
 }
+
+/// A token a payment request is for: its contract or mint, and its decimals.
+typedef PaymentUriToken = ({String address, int decimals});
 
 /// A payment request, or the reason it is refused when this wallet can read
 /// it but cannot pay it.
@@ -427,6 +445,10 @@ class PaymentUriData {
   final String? paymentId; // Specific to Monero.
   final Map<String, String> additionalParams;
 
+  /// The token the request pays, by its contract or mint, or null for the
+  /// chain's own coin when its format names tokens.
+  final String? token;
+
   String get address => recipients.first.address;
   String? get amount => recipients.first.amount;
   String? get label => recipients.first.label;
@@ -464,6 +486,7 @@ class PaymentUriData {
     this.message,
     this.paymentId,
     required this.additionalParams,
+    this.token,
   });
 
   @override
@@ -474,6 +497,7 @@ class PaymentUriData {
       "scheme: $scheme, "
       "message: $message, "
       "paymentId: $paymentId, "
-      "additionalParams: $additionalParams"
+      "additionalParams: $additionalParams, "
+      "token: $token"
       " }";
 }

@@ -363,6 +363,13 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
     super.dispose();
   }
 
+  PaymentUriToken? get _token {
+    final contract = widget.tokenContract;
+    return contract == null
+        ? null
+        : (address: contract.address, decimals: contract.decimals);
+  }
+
   @override
   Widget build(BuildContext context) {
     debugPrint("BUILD: $runtimeType");
@@ -758,6 +765,7 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
                                         builder: (_) => GenerateUriQrCodeView(
                                           coin: coin,
                                           receivingAddress: address,
+                                          token: _token,
                                         ),
                                         settings: const RouteSettings(
                                           name: GenerateUriQrCodeView.routeName,

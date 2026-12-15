@@ -55,8 +55,8 @@ void main() {
   });
 
   group("payment requests", () {
-    allCases.test("a scanned payment request fills the address and the "
-        "amount", (f) async {
+    [...coinCases, ...solTokenCases].test("a scanned payment request "
+        "fills the address and the amount", (f) async {
       await f.scan("${f.request}?amount=2");
       expect(f.address, f.view.address);
       expect(f.amount, "2");
@@ -64,7 +64,10 @@ void main() {
 
     [mobileEthToken].test("a scanned payment request may follow a line "
         "break", (f) async {
-      await f.scan("\nethereum:$ethAddress?amount=2");
+      await f.scan(
+        "\nethereum:${testEthContract.address}/transfer?address=$ethAddress"
+        "&uint256=2e6",
+      );
       expect(f.address, ethAddress);
       expect(f.amount, "2");
     });
@@ -466,7 +469,10 @@ void main() {
 
     ethTokenCases.test("with a memo is refused on a token's screen without "
         "a memo field", (f) async {
-      await f.scan("ethereum:$ethAddress?memo=Order-123");
+      await f.scan(
+        "ethereum:${testEthContract.address}/transfer?address=$ethAddress"
+        "&memo=Order-123",
+      );
       _expectRefused(
         f,
         "This payment request has a memo, which cannot be sent from here",
@@ -583,6 +589,68 @@ void main() {
       f,
       "This payment request has a payment ID, which this wallet cannot send",
     );
+  });
+
+  group("an EIP-681 payment request", () {
+    final contract = testEthContract.address;
+    final transfer = "ethereum:$contract/transfer?address=$ethAddress";
+
+    onEthereum.test("for ether fills in its value", (f) async {
+      await f.scan("ethereum:$ethAddress?value=2.014e18");
+      expect(f.address, ethAddress);
+      expect(f.amount, "2.014");
+    });
+
+    for (final (what, query) in [
+      ("with an amount", "&uint256=1e6"),
+      ("without an amount", ""),
+    ]) {
+      onEthereum.test("for a token $what is refused", (f) async {
+        await f.scan("$transfer$query");
+        _expectRefused(f, "This payment request is for a token, not ETH");
+      });
+    }
+
+    onEthereum.test("for another network is refused", (f) async {
+      await f.scan("ethereum:$ethAddress@137?value=1e18");
+      _expectRefused(
+        f,
+        "This payment request is for another network (chain ID 137)",
+      );
+    });
+
+    for (final (how, enter) in [
+      ...(_entries),
+      ("typed", (SendForm form, String text) => form.type(text)),
+    ]) {
+      ethTokenCases.test("for the token $how fills in its amount in the "
+          "token's decimals", (f) async {
+        await enter(f, "$transfer&uint256=2.5e6");
+        expect(f.address, ethAddress);
+        expect(f.amount, "2.5");
+      });
+    }
+
+    ethTokenCases.test("for the token names it in any case", (f) async {
+      await f.scan(
+        "ethereum:0x${contract.substring(2).toUpperCase()}/transfer"
+        "?address=$ethAddress&uint256=1e6",
+      );
+      expect(f.amount, "1");
+    });
+
+    ethTokenCases.test("for ether with an amount is refused on a token's "
+        "screen", (f) async {
+      await f.scan("ethereum:$ethAddress?value=1e18");
+      _expectRefused(f, "This payment request is for ETH, not USDT");
+    });
+
+    ethTokenCases.test("for another token is refused", (f) async {
+      await f.scan(
+        "ethereum:0x${"1" * 40}/transfer?address=$ethAddress&uint256=1",
+      );
+      _expectRefused(f, "This payment request is for another token, not USDT");
+    });
   });
 
   group("the note of a payment request on a desktop token screen", () {
