@@ -6,6 +6,7 @@ import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/stack_theme.dart';
 import 'package:stackwallet/pages/buy_view/buy_form.dart';
 import 'package:stackwallet/pages/exchange_view/choose_address_from_stack_view.dart';
+import 'package:stackwallet/providers/global/barcode_scanner_provider.dart';
 import 'package:stackwallet/providers/global/wallets_provider.dart';
 import 'package:stackwallet/services/wallets.dart';
 import 'package:stackwallet/themes/stack_colors.dart';
@@ -17,6 +18,7 @@ import 'package:stackwallet/wallets/wallet/impl/bitcoin_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 
 import '../../sample_data/theme_json.dart';
+import '../../utilities/fake_scanner.dart';
 import '../send_view/support/send_view_harness.dart';
 
 const _walletId = 'buy-form-test';
@@ -96,6 +98,7 @@ void main() {
   tearDown(() => Util.layoutPlatform = originalPlatform);
 
   final field = find.byKey(const Key('buyViewReceiveAddressFieldKey'));
+  final scanner = FakeScanner();
   const homeKey = Key('home');
 
   /// Pumps the Buy form where each layout really hosts it: directly under the
@@ -124,6 +127,7 @@ void main() {
         overrides: [
           themeProvider.overrideWithProvider(StateProvider((ref) => theme)),
           pWallets.overrideWithValue(_FakeWallets(wallet)),
+          pBarcodeScanner.overrideWithValue(scanner),
         ],
         child: MaterialApp(
           theme: ThemeData(
@@ -238,4 +242,31 @@ void main() {
       });
     });
   }
+
+  testWidgets('a scanned payment request for another coin shows why it is '
+      'not used', (tester) async {
+    Util.layoutPlatform = platform.FakePlatform(operatingSystem: 'android');
+    await pumpForm(
+      tester,
+      _Wallet(
+        viewOnly: false,
+        current: _address('bc1qcurrent', AddressType.p2wpkh),
+      ),
+    );
+    const request = 'litecoin:ltc1qg42tkwuuxefutzxezdkdel39gfstuap288mfea';
+    const reason = 'This payment request is for Litecoin';
+    scanner.rawContent = request;
+    final scan = find.byKey(const Key('buyViewScanQrButtonKey'));
+    await tester.ensureVisible(scan);
+    await tester.tap(scan);
+    await tester.pumpAndSettle();
+
+    expect(fieldText(tester), request);
+    expect(find.text(reason), findsOneWidget);
+
+    await tester.enterText(field, 'bc1qother');
+    await tester.pumpAndSettle();
+
+    expect(find.text(reason), findsNothing);
+  });
 }

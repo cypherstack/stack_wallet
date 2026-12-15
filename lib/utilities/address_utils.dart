@@ -23,6 +23,14 @@ export 'payment_uri/payment_uri.dart'
         PaymentUriRecipient,
         PaymentUriToken;
 
+/// The address a text gives, the payment request it comes from, if any, and
+/// the reason a payment request in the text is refused.
+typedef AddressRead = ({
+  String address,
+  PaymentUriData? request,
+  String? refusal,
+});
+
 class AddressUtils {
   static String condenseAddress(String address) {
     return '${address.substring(0, 5)}...${address.substring(address.length - 5)}';
@@ -159,6 +167,25 @@ class AddressUtils {
   /// Ethereum addresses mix cases only as a checksum.
   static bool _isSameToken(CryptoCurrency coin, String a, String b) =>
       coin is Ethereum ? a.toLowerCase() == b.toLowerCase() : a == b;
+
+  /// The address [text] gives for [coin], or for any coin when it is null:
+  /// that of the payment request on its first line, else the first line, as
+  /// an Epic Cash or MimbleWimbleCoin address without the link it may be
+  /// written in.
+  static AddressRead addressIn(String text, {CryptoCurrency? coin}) {
+    final line = firstLine(text);
+    final read = coin == null
+        ? PaymentUriFormat.readOrRefuse(line, logging: Logging.instance)
+        : readPaymentRequest(coin, line);
+    final address = read.request?.address ?? line;
+    return (
+      address: coin is Epiccash || coin is Mimblewimblecoin
+          ? AddressUtils().formatEpicCashAddress(address)
+          : address,
+      request: read.request,
+      refusal: read.refusal,
+    );
+  }
 
   /// Builds a uri string with the given address and query parameters (if any)
   static String buildUriString(
