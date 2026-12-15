@@ -19,6 +19,7 @@ import '../../utilities/constants.dart';
 import '../../utilities/show_loading.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
+import '../../app_config.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/spark_interface.dart';
@@ -28,6 +29,26 @@ import '../../widgets/rounded_white_container.dart';
 import '../../widgets/stack_dialog.dart';
 import '../../widgets/wallet_info_row/sub_widgets/wallet_info_row_balance.dart';
 import '../../widgets/wallet_info_row/sub_widgets/wallet_info_row_coin_icon.dart';
+
+/// Why no wallet of [coin] can give an address to an exchange, or null.
+///
+/// Stack receives Grin by Slatepack only and runs no listener, so an
+/// exchange cannot pay or refund to a Grin wallet's address.
+String? exchangeAddressUnavailableReason(CryptoCurrency coin) => coin is Grin
+    ? "${AppConfig.prefix} receives Grin by Slatepack only, so an exchange "
+          "cannot pay to its Grin wallets."
+    : null;
+
+/// Whether a swap started from a wallet of [walletCoin] may fill in that
+/// wallet's address as the payout or refund address for [ticker]. A swap
+/// started from a coin the exchanges do not list comes with Bitcoin in its
+/// place, and some wallets cannot be paid by an exchange at all.
+bool canFillExchangeAddressFromWallet({
+  required CryptoCurrency walletCoin,
+  required String ticker,
+}) =>
+    walletCoin.ticker.toLowerCase() == ticker.toLowerCase() &&
+    exchangeAddressUnavailableReason(walletCoin) == null;
 
 class ChooseAddressFromStackView extends ConsumerStatefulWidget {
   const ChooseAddressFromStackView({super.key, required this.coin});
@@ -53,12 +74,15 @@ class _ChooseFromStackViewState
 
   @override
   Widget build(BuildContext context) {
-    final walletIds = ref
-        .watch(pWallets)
-        .wallets
-        .where((e) => e.info.coin == coin)
-        .map((e) => e.walletId)
-        .toList();
+    final unavailable = exchangeAddressUnavailableReason(coin);
+    final walletIds = unavailable != null
+        ? <String>[]
+        : ref
+              .watch(pWallets)
+              .wallets
+              .where((e) => e.info.coin == coin)
+              .map((e) => e.walletId)
+              .toList();
 
     return Background(
       child: Scaffold(
@@ -79,7 +103,8 @@ class _ChooseFromStackViewState
                       RoundedWhiteContainer(
                         child: Center(
                           child: Text(
-                            "No ${coin.ticker.toUpperCase()} wallets",
+                            unavailable ??
+                                "No ${coin.ticker.toUpperCase()} wallets",
                             style: STextStyles.itemSubtitle(context),
                           ),
                         ),
@@ -210,9 +235,8 @@ class _WalletAddressSelectCardState
                   return sparkAddress.value;
                 }
 
-                return (await wallet.generateNextSparkAddress(
-                  saveToDB: true,
-                )).value;
+                return (await wallet.generateNextSparkAddress(saveToDB: true))
+                    .value;
               }
 
               Exception? ex;

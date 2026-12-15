@@ -48,6 +48,7 @@ abstract class PaymentUriFormat {
         "cardano" || "web+cardano" => const Cip13UriFormat(),
         "nano" || "ban" => const NanoUriFormat(),
         "epic" ||
+        "grin" ||
         "mimblewimblecoin" ||
         "tezos" ||
         "xelis" => const NoSpecUriFormat(),
