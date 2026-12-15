@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stackwallet/pages/send_view/confirm_transaction_view.dart';
 import 'package:stackwallet/providers/wallet/public_private_balance_state_provider.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/amount/amount_formatter.dart';
@@ -718,6 +719,79 @@ void main() {
     solTokenCases.test("for another token is refused", (f) async {
       await f.scan("solana:$solAddress?amount=1&spl-token=$solAddress");
       _expectRefused(f, "This payment request is for another token, not USDT");
+    });
+  });
+
+  group("a Stellar memo", () {
+    onStellar.test("over 28 bytes in a payment request blocks the "
+        "preview", (f) async {
+      await f.scan("stellar:$xlmAddress?amount=1&memo=${"a" * 29}");
+
+      expect(f.memo, "a" * 29);
+      expect(f.previewEnabled, isFalse);
+      expect(find.text("Memo exceeds the 28 byte limit"), findsOneWidget);
+    });
+
+    onStellar.test("of 28 bytes in a payment request is sent", (f) async {
+      await f.scan("stellar:$xlmAddress?amount=1&memo=${"a" * 28}");
+
+      expect(f.previewEnabled, isTrue);
+      expect(find.text("Memo exceeds the 28 byte limit"), findsNothing);
+    });
+
+    onStellar.test("typed stops at 28 bytes", (f) async {
+      await f.type(xlmAddress);
+      await f.typeMemo("\u00e9" * 20);
+      expect(f.memo, "\u00e9" * 14);
+    });
+  });
+
+  group("the note of a payment request on a desktop token screen", () {
+    final views = SendViews([desktopEthToken, desktopSolToken]);
+    // The note is added to the payment once it is prepared.
+    String? note(SendForm f) => f.tester
+        .widget<ConfirmTransactionView>(find.byType(ConfirmTransactionView))
+        .txData
+        .note;
+
+    views.test("is saved with its payment", (f) async {
+      await f.scan("${f.request}?message=Rent");
+      await f.typeAmount("1");
+      await f.preview();
+
+      expect(note(f), "Rent");
+    });
+
+    views.test("is dropped by an address typed after it", (f) async {
+      await f.scan("${f.request}?message=Rent");
+      await f.type("");
+      await f.type(f.view.address);
+      await f.typeAmount("1");
+      await f.preview();
+
+      expect(note(f), "");
+    });
+
+    views.test("is dropped by a payment request without one", (f) async {
+      await f.scan("${f.request}?message=Rent");
+      await f.type(f.request);
+      await f.typeAmount("1");
+      await f.preview();
+
+      expect(note(f), "");
+    });
+
+    views.test("is not saved with the next payment", (f) async {
+      await f.scan("${f.request}?message=Rent");
+      await f.typeAmount("1");
+      await f.preview();
+      await sent(f.tester);
+
+      await f.type(f.view.address);
+      await f.typeAmount("1");
+      await f.preview();
+
+      expect(note(f), "");
     });
   });
 

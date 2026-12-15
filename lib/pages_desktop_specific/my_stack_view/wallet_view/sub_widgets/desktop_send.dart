@@ -482,7 +482,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                           ref.read(pDesktopUseUTXOs).isNotEmpty)
                       ? ref.read(pDesktopUseUTXOs)
                       : null,
-                  opReturnData: ref.read(pOpReturnData),
+                  opReturnData: opReturnData,
                 ),
               );
             }
@@ -1514,7 +1514,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
         // OP_RETURN metadata info (green, public mode only, with tooltip)
         Builder(
           builder: (context) {
-            final opData = ref.watch(pOpReturnData);
+            final opData = opReturnData;
             if (opData == null || opData.isEmpty || watchIsOpReturnRefused()) {
               return Container();
             }
@@ -1623,14 +1623,14 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                   ),
             ),
           ),
-        if (isSparkMemoTooLong)
-          const FieldErrorText(CoinSendAddress.sparkMemoTooLongMessage),
+        if (isMemoTooLong) FieldErrorText(memoTooLongMessage),
         if (!isPaynymSend) const SizedBox(height: 20),
         if (hasSendFee(coin))
           DesktopSendFeeForm(
             walletId: walletId,
             isToken: false,
             amount: _feeAmount,
+            opReturnData: opReturnData,
             onCustomFeeSliderChanged: (value) => customFeeRate = value,
             onCustomEip1559FeeOptionChanged: (value) {
               _ethFee.value = value;

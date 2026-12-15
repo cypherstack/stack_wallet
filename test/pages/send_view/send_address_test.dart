@@ -247,6 +247,41 @@ void main() {
         expect(emptyFormEnabled, isFalse);
       });
 
+      testWithoutAnimation("returning from a second send sends the first "
+          "form's OP_RETURN data ($view)", (tester) async {
+        final wallet = FakeFiroWallet();
+        await view.pump(tester, wallet: wallet);
+        await sendFrom(tester, "Public balance");
+        await enterField(
+          tester,
+          view.addressField,
+          "firo:$firoAddress?amount=0.001&op_return=aaaa",
+        );
+
+        final navigator = Navigator.of(
+          tester.element(find.byKey(view.addressField)),
+        );
+        unawaited(
+          navigator.push(
+            MaterialPageRoute<void>(
+              builder: (_) => view.desktop
+                  ? Scaffold(
+                      body: SingleChildScrollView(child: view.view(wallet)),
+                    )
+                  : view.view(wallet),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // An address without a payment request drops the data of its form.
+        await enterField(tester, view.addressField, firoAddress);
+        navigator.pop();
+        await tester.pumpAndSettle();
+
+        await view.preview(tester);
+        expect(wallet.prepared?.opReturnData, "aaaa");
+      });
+
       testWithoutAnimation("a valid address in one send form leaves the "
           "preview of another disabled ($view)", (tester) async {
         final wallet = FakeBitcoinWallet();

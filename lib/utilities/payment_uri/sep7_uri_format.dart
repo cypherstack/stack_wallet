@@ -162,9 +162,8 @@ class Sep7UriFormat extends GenericUriFormat {
       if (amount != null && amount.isNotEmpty) "amount": amount,
       if (memo != null && memo.isNotEmpty) "memo": memo,
       if (message != null && message.isNotEmpty)
-        "msg": message.length > _maxMessageLength
-            ? message.substring(0, _maxMessageLength)
-            : message,
+        // Cut between characters: half of one would be written broken.
+        "msg": String.fromCharCodes(message.runes.take(_maxMessageLength)),
     };
     if (query.isEmpty) {
       return address;

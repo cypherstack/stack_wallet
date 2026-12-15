@@ -25,6 +25,13 @@ void main() {
         expect(request?.message, "donation for xyz");
       });
 
+      test("gives a description after a # without a query", () {
+        final request = read("$scheme:$address#donation%20for%20xyz");
+
+        expect(request?.address, address);
+        expect(request?.message, "donation for xyz");
+      });
+
       test("lists a value per recipient", () {
         final request = read(
           "$scheme:$address;$other?tx_amount=1;2&recipient_name=Ada;Bob",

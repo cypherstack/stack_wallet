@@ -61,6 +61,10 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// The Solana Pay references of the payment request applied.
   List<String> requestReferences = const [];
 
+  /// The OP_RETURN data of the payment request applied.
+  String? get opReturnData => _opReturnData;
+  String? _opReturnData;
+
   String? get sendToAddress => _addressValue;
 
   // Clearing and retyping an alias passes through other text, which drops the
@@ -76,9 +80,13 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       ? memoController.text
       : null;
 
-  /// A Spark memo holds at most 31 bytes, without control characters, as in
-  /// Firo-QT.
-  static const sparkMemoBytes = 31;
+  /// The bytes a memo holds at most: a Spark memo as in Firo-QT, without
+  /// control characters, and a Stellar text memo.
+  late final int? memoBytes = switch (coin) {
+    Firo() => 31,
+    Stellar() => 28,
+    _ => null,
+  };
   static final _controlCharacters = RegExp(r"[\x00-\x1F\x7F]");
 
   /// [memo] without what the memo of this coin cannot hold.
@@ -86,21 +94,21 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       coin is Firo ? memo.replaceAll(_controlCharacters, "") : memo;
 
   late final memoFormatters = <TextInputFormatter>[
-    if (coin is Firo) ...[
-      FilteringTextInputFormatter.deny(_controlCharacters),
-      Utf8ByteLengthLimitingTextInputFormatter(sparkMemoBytes),
-    ],
+    if (coin is Firo) FilteringTextInputFormatter.deny(_controlCharacters),
+    if (memoBytes case final bytes?)
+      Utf8ByteLengthLimitingTextInputFormatter(bytes),
   ];
 
   /// A memo set by a payment request or a paste can be longer than a typed
   /// one.
-  bool get isSparkMemoTooLong =>
-      coin is Firo &&
-      isValidSparkAddress &&
-      utf8.encode(memoController.text).length > sparkMemoBytes;
+  bool get isMemoTooLong {
+    final bytes = memoBytes;
+    return bytes != null &&
+        (coin is! Firo || isValidSparkAddress) &&
+        utf8.encode(memoController.text).length > bytes;
+  }
 
-  static const sparkMemoTooLongMessage =
-      "Memo exceeds the $sparkMemoBytes byte limit";
+  String get memoTooLongMessage => "Memo exceeds the $memoBytes byte limit";
 
   String? _requestMemo;
 
@@ -425,10 +433,9 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   void _setOpReturnData(String? data) {
-    if (!mounted) {
-      return;
+    if (mounted && data != _opReturnData) {
+      setState(() => _opReturnData = data);
     }
-    ref.read(pOpReturnData.notifier).state = data;
   }
 
   void setAddressValidity(String address) {
@@ -468,7 +475,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
   /// The public balance of Firo sends the OP_RETURN data of a payment request.
   bool watchIsOpReturnRefused() {
-    if (ref.watch(pOpReturnData) == null) {
+    if (_opReturnData == null) {
       return false;
     }
     return coin is! Firo || _watchIsPrivateFiro() || isValidSparkAddress;
@@ -491,7 +498,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   bool watchIsPreviewEnabled() {
     final isPrivateFiro = _watchIsPrivateFiro();
 
-    if (watchIsOpReturnRefused() || isSparkMemoTooLong) {
+    if (watchIsOpReturnRefused() || isMemoTooLong) {
       return false;
     }
     if (ref.watch(pIsSlatepack(walletId))) {
@@ -551,7 +558,8 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// request that cannot be read.
   void showRequestAmount(Amount? amount);
 
-  /// [note] is the message of a payment request, or else its label.
+  /// [note] is the message of a payment request, or else its label, and null
+  /// for an address set without a request.
   void applyRequestNote(String? note);
 
   bool addressToggleFlag = false;
@@ -645,8 +653,7 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   void _useFirstLine(String text) {
-    requestReferences = const [];
-    _applyRequestMemo(null);
+    _dropRequestData();
     final content = AddressUtils.firstLine(text);
     sendToController.text = content;
     address = content;
@@ -664,8 +671,7 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       _useFirstLine(text);
       return;
     }
-    _applyRequestMemo(null);
-    requestReferences = const [];
+    _dropRequestData();
     address = text.trim();
     updatePreviewButtonState();
     setState(() => addressToggleFlag = text.isNotEmpty);
@@ -674,8 +680,13 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// Drops what a payment request set, for an address set without one.
   void dropPaymentRequest() {
     requestRefusal = null;
+    _dropRequestData();
+  }
+
+  void _dropRequestData() {
     requestReferences = const [];
     _applyRequestMemo(null);
+    applyRequestNote(null);
   }
 
   void clearAddress() {

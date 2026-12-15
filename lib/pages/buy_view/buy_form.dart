@@ -53,6 +53,7 @@ import '../../widgets/icon_widgets/addressbook_icon.dart';
 import '../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../widgets/icon_widgets/x_icon.dart';
+import '../../widgets/invalid_address_text.dart';
 import '../../widgets/rounded_container.dart';
 import '../../widgets/rounded_white_container.dart';
 import '../../widgets/stack_dialog.dart';
@@ -98,6 +99,9 @@ class _BuyFormState extends ConsumerState<BuyForm> {
   List<Crypto>? coins;
   List<Fiat>? fiats;
   String? _address;
+
+  /// What a scan last read into the address field.
+  AddressRead? _addressRead;
 
   static Fiat? selectedFiat;
   static Crypto? selectedCrypto;
@@ -210,6 +214,7 @@ class _BuyFormState extends ConsumerState<BuyForm> {
           //       Decimal.parse((10000.00000000).toString());
           // }
           selectedCrypto = crypto;
+          _addressRead = null;
         });
       },
     );
@@ -712,12 +717,14 @@ class _BuyFormState extends ConsumerState<BuyForm> {
     if (!mounted || qrResult.rawContent == null) return;
 
     final ticker = selectedCrypto?.ticker;
-    _address = AddressUtils.addressIn(
+    final read = AddressUtils.addressIn(
       qrResult.rawContent!,
       coin: ticker == null
           ? null
           : AppConfig.getCryptoCurrencyForTicker(ticker),
-    ).address;
+    );
+    _addressRead = read;
+    _address = read.address;
     _receiveAddressController.text = _address!;
 
     setState(() {
@@ -1446,6 +1453,10 @@ class _BuyFormState extends ConsumerState<BuyForm> {
                       ),
                     ),
               ),
+            ),
+            RefusedRequestText(
+              controller: _receiveAddressController,
+              read: _addressRead,
             ),
             SizedBox(height: isDesktop ? 10 : 4),
             if (_receivingAddressValidationErrorString.isNotEmpty)

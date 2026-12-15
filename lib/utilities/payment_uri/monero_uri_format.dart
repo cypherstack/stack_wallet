@@ -16,9 +16,9 @@ class MoneroUriFormat extends GenericUriFormat {
     Uri parsed,
   ) {
     // Monero addresses can contain '?' which Uri.parse interprets as query
-    // start.
+    // start. A description may follow a `#` without a query.
     final start = parsed.scheme.length + 1;
-    final addressEnd = uri.indexOf('?', start);
+    final addressEnd = uri.indexOf(RegExp("[?#]"), start);
     // Monero URIs may list a value per recipient, separated by `;`. Split
     // the still percent-encoded query before decoding each value, so that a
     // `%3B` within a name is a `;` in it, not a separator.
@@ -67,8 +67,9 @@ class MoneroUriFormat extends GenericUriFormat {
     return recipients;
   }
 
-  /// The names older Stack Wallet versions wrote for Monero's parameters.
-  static const _aliases = {
+  /// Monero's name of each parameter older Stack Wallet versions wrote under
+  /// another.
+  static const _moneroNames = {
     "amount": "tx_amount",
     "message": "tx_description",
     "label": "recipient_name",
@@ -89,7 +90,7 @@ class MoneroUriFormat extends GenericUriFormat {
       }
       final value = split < 0 ? '' : pair.substring(split + 1);
       final decodedKey = Uri.decodeQueryComponent(key).toLowerCase();
-      if (!given.add(_aliases[decodedKey] ?? decodedKey)) {
+      if (!given.add(_moneroNames[decodedKey] ?? decodedKey)) {
         throw FormatException("Parameter given more than once: $decodedKey");
       }
       result[decodedKey] = [

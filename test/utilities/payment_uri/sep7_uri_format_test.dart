@@ -120,6 +120,18 @@ void main() {
   }
 
   group("a request is written", () {
+    test("with a long message cut between characters", () {
+      // The cut at 300 UTF-16 code units falls inside the emoji.
+      final message = "${"a" * 299}\u{1F600}${"b" * 10}";
+      final uri = const Sep7UriFormat().buildPayment(
+        "stellar",
+        destination,
+        message: message,
+      );
+
+      expect(read(uri)?.message, "${"a" * 299}\u{1F600}");
+    });
+
     test("as a SEP-0007 payment", () {
       final uri = const Sep7UriFormat().buildPayment(
         "stellar",

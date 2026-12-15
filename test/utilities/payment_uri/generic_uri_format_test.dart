@@ -70,6 +70,40 @@ void main() {
       expect((read.address, read.request), (request, null));
     });
 
+    test("comes with the reason a request for the coin is refused", () {
+      const request =
+          "bitcoin:bc1qu58svs9983e2vuyqh7gq7ratf8k5qehz5k0cn5?req-pop=1";
+      final read = AddressUtils.addressIn(
+        request,
+        coin: Bitcoin(CryptoCurrencyNetwork.main),
+      );
+
+      expect((read.address, read.request), (request, null));
+      expect(read.refusal, isNotNull);
+      expect(AddressUtils.addressIn(request).refusal, read.refusal);
+    });
+
+    test("comes with the reason a request for another coin is refused", () {
+      const request = "litecoin:ltc1qg42tkwuuxefutzxezdkdel39gfstuap288mfea";
+      final read = AddressUtils.addressIn(
+        request,
+        coin: Bitcoin(CryptoCurrencyNetwork.main),
+      );
+
+      expect(read.refusal, "This payment request is for Litecoin");
+    });
+
+    test("comes with no reason for a link or a plain address", () {
+      for (final text in ["https://example.com/pay?amount=1", "anAddress"]) {
+        final read = AddressUtils.addressIn(
+          text,
+          coin: Bitcoin(CryptoCurrencyNetwork.main),
+        );
+
+        expect((read.address, read.refusal), (text, null), reason: text);
+      }
+    });
+
     test("is that of a request for any coin without one", () {
       final read = AddressUtils.addressIn("ripple:rAddress?dt=5");
 

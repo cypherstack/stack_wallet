@@ -14,8 +14,6 @@ import '../../utilities/enums/slatepack_method.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../global/wallets_provider.dart';
 
-final pOpReturnData = StateProvider.autoDispose<String?>((_) => null);
-
 // Selected exchange method per slatepack wallet, null for other wallets.
 // Starts at the wallet's default (Epic Cash: epicbox, MWC: slatepack).
 final pSelectedSlatepackMethod = StateProvider.family<SlatepackMethod?, String>(

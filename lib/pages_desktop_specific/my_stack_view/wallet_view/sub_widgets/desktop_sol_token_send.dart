@@ -113,7 +113,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
 
   String? _note;
   @override
-  void applyRequestNote(String? note) => _note = note ?? _note;
+  void applyRequestNote(String? note) => _note = note;
 
   Amount? _amountToSend;
   Amount? _cachedAmountToSend;

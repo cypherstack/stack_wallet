@@ -23,6 +23,14 @@ export 'payment_uri/payment_uri.dart'
         PaymentUriRecipient,
         PaymentUriToken;
 
+/// The address a text gives, the payment request it comes from, if any, and
+/// the reason a payment request in the text is refused.
+typedef AddressRead = ({
+  String address,
+  PaymentUriData? request,
+  String? refusal,
+});
+
 class AddressUtils {
   static String condenseAddress(String address) {
     return '${address.substring(0, 5)}...${address.substring(address.length - 5)}';
@@ -86,24 +94,28 @@ class AddressUtils {
     if (request == null) {
       return read;
     }
-    final refusal = _refusal(
-      coin,
-      request,
-      token: token,
-      tokenSymbol: tokenSymbol,
-      decimals: decimals,
-    );
-    if (refusal != null) {
+    // A scheme of no coin of the app, as `https`, is no payment request.
+    final isOfApp = request.scheme == coin.uriScheme || request.coin != null;
+    final refusal = isOfApp
+        ? _refusal(
+            coin,
+            request,
+            token: token,
+            tokenSymbol: tokenSymbol,
+            decimals: decimals,
+          )
+        : null;
+    if (!isOfApp || refusal != null) {
       if (kDebugMode) {
         logging?.d("Payment request left unapplied: $request");
       }
-      return (request: null, refusal: refusal.isEmpty ? null : refusal);
+      return (request: null, refusal: refusal);
     }
     return read;
   }
 
-  /// Why [coin], or its [token], cannot pay [request]: empty for a request
-  /// for something this app does not know, null when it can pay it.
+  /// Why [coin], or its [token], cannot pay [request] for a coin of the app,
+  /// or null when it can.
   static String? _refusal(
     CryptoCurrency coin,
     PaymentUriData request, {
@@ -112,11 +124,7 @@ class AddressUtils {
     required int? decimals,
   }) {
     if (request.scheme != coin.uriScheme) {
-      // A scheme of no coin of the app, as `https`, is no payment request.
-      final other = request.coin;
-      return other == null
-          ? ""
-          : "This payment request is for ${other.prettyName}";
+      return "This payment request is for ${request.coin!.prettyName}";
     }
     final network = request.network;
     if (network != null && network != coin.network) {
@@ -164,20 +172,18 @@ class AddressUtils {
   /// that of the payment request on its first line, else the first line, as
   /// an Epic Cash or MimbleWimbleCoin address without the link it may be
   /// written in.
-  static ({String address, PaymentUriData? request}) addressIn(
-    String text, {
-    CryptoCurrency? coin,
-  }) {
+  static AddressRead addressIn(String text, {CryptoCurrency? coin}) {
     final line = firstLine(text);
-    final request = coin == null
-        ? parsePaymentUri(line, logging: Logging.instance)
-        : paymentRequestFor(coin, line);
-    final address = request?.address ?? line;
+    final read = coin == null
+        ? PaymentUriFormat.readOrRefuse(line, logging: Logging.instance)
+        : readPaymentRequest(coin, line);
+    final address = read.request?.address ?? line;
     return (
       address: coin is Epiccash || coin is Mimblewimblecoin
           ? AddressUtils().formatEpicCashAddress(address)
           : address,
-      request: request,
+      request: read.request,
+      refusal: read.refusal,
     );
   }
 

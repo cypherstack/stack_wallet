@@ -504,7 +504,7 @@ class _SendViewState extends ConsumerState<SendView>
                     selectedUTXOs.isNotEmpty)
                 ? selectedUTXOs
                 : null,
-            opReturnData: ref.read(pOpReturnData),
+            opReturnData: opReturnData,
           ),
         );
       } else if (wallet is FiroWallet) {
@@ -548,7 +548,7 @@ class _SendViewState extends ConsumerState<SendView>
                   utxos: (coinControlEnabled && selectedUTXOs.isNotEmpty)
                       ? selectedUTXOs
                       : null,
-                  opReturnData: ref.read(pOpReturnData),
+                  opReturnData: opReturnData,
                 ),
               );
             }
@@ -807,7 +807,12 @@ class _SendViewState extends ConsumerState<SendView>
 
     _data = widget.autoFillData;
     walletId = widget.walletId;
-    fees = SendFeeRates(ref.read, walletId: walletId, isToken: false);
+    fees = SendFeeRates(
+      ref.read,
+      walletId: walletId,
+      isToken: false,
+      opReturnData: () => opReturnData,
+    );
     clipboard = widget.clipboard;
     final wallet = ref.read(pWallets).getWallet(walletId);
     if (wallet is SlatepackInterface) {
@@ -1389,11 +1394,9 @@ class _SendViewState extends ConsumerState<SendView>
                                       ),
                                 ),
                               ),
-                            if (isSparkMemoTooLong)
-                              const FieldErrorText(
-                                CoinSendAddress.sparkMemoTooLongMessage,
-                              ),
-                            if (ref.watch(pOpReturnData) != null &&
+                            if (isMemoTooLong)
+                              FieldErrorText(memoTooLongMessage),
+                            if (opReturnData != null &&
                                 sendToAddress != null &&
                                 sendToAddress!.isNotEmpty &&
                                 isValidAddress &&
@@ -1407,11 +1410,11 @@ class _SendViewState extends ConsumerState<SendView>
                                   ),
                                   child: Tooltip(
                                     message: AddressUtils.formatOpReturnTooltip(
-                                      ref.watch(pOpReturnData)!,
+                                      opReturnData!,
                                     ),
                                     child: Text(
                                       "Transaction includes metadata "
-                                      "(${ref.watch(pOpReturnData)!.length ~/ 2} bytes) "
+                                      "(${opReturnData!.length ~/ 2} bytes) "
                                       "\u2014 tap for details",
                                       textAlign: TextAlign.left,
                                       style: STextStyles.label(context)

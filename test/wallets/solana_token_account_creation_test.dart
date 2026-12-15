@@ -44,6 +44,44 @@ class _TokenWallet extends SolanaTokenWallet {
 
 void main() {
   setUpAll(initializeTestIsar);
+
+  test('refuses an amount a transfer cannot carry', () async {
+    final keyPair = await Ed25519HDKeyPair.random();
+    final wallet = _TokenWallet(
+      _ParentWallet(RpcClient('http://127.0.0.1:1'), keyPair),
+      SolContract(
+        address: keyPair.address,
+        name: 'Test token',
+        symbol: 'TEST',
+        decimals: 18,
+      ),
+      MainDB.instance,
+    );
+
+    await expectLater(
+      wallet.prepareSend(
+        txData: TxData(
+          recipients: [
+            TxRecipient(
+              address: keyPair.address,
+              // One more than the greatest signed 64 bit integer.
+              amount: Amount(rawValue: BigInt.two.pow(63), fractionDigits: 18),
+              isChange: false,
+              addressType: AddressType.solana,
+            ),
+          ],
+        ),
+      ),
+      throwsA(
+        isA<ArgumentError>().having(
+          (error) => error.message,
+          'message',
+          contains('too large'),
+        ),
+      ),
+    );
+  });
+
   final scenarios = [
     for (final program in [TokenProgram.programId, Token2022Program.programId])
       for (final recipientExists in [false, true])

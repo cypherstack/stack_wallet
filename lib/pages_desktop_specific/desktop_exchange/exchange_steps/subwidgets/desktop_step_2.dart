@@ -29,6 +29,7 @@ import '../../../../widgets/desktop/desktop_dialog_close_button.dart';
 import '../../../../widgets/icon_widgets/addressbook_icon.dart';
 import '../../../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../../../widgets/icon_widgets/x_icon.dart';
+import '../../../../widgets/invalid_address_text.dart';
 import '../../../../widgets/rounded_white_container.dart';
 import '../../../../widgets/stack_text_field.dart';
 import '../../../../widgets/textfield_icon_button.dart';
@@ -62,6 +63,10 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
   late final FocusNode _refundFocusNode;
   late final FocusNode _toMemoFocusNode;
   late final FocusNode _refundMemoFocusNode;
+
+  /// What a paste last read into each address field.
+  AddressRead? _toRead;
+  AddressRead? _refundRead;
 
   bool get _showRecipientMemo =>
       ref.read(efExchangeProvider).supportsExtraId &&
@@ -446,6 +451,7 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
                                                   .receiveTicker,
                                             ),
                                       );
+                                      setState(() => _toRead = read);
                                       _toController.text = read.address;
                                       final paymentData = read.request;
                                       if (paymentData != null) {
@@ -482,6 +488,7 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
                 ),
           ),
         ),
+        RefusedRequestText(controller: _toController, read: _toRead),
         if (_showRecipientMemo) const SizedBox(height: 10),
         if (_showRecipientMemo)
           Text(
@@ -638,6 +645,7 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
                                                 .sendTicker,
                                           ),
                                         );
+                                        setState(() => _refundRead = read);
                                         _refundController.text = read.address;
                                         final paymentData = read.request;
                                         if (paymentData != null) {
@@ -675,6 +683,8 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
                   ),
             ),
           ),
+        if (doesRefundAddress)
+          RefusedRequestText(controller: _refundController, read: _refundRead),
         if (doesRefundAddress && _showRefundMemo) const SizedBox(height: 10),
         if (doesRefundAddress && _showRefundMemo)
           Text(
