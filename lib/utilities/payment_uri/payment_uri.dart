@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 
 import '../../app_config.dart';
@@ -267,7 +269,7 @@ class GenericUriFormat extends PaymentUriFormat {
     }
 
     if (filteredParams.isNotEmpty) {
-      uriString += Uri(queryParameters: filteredParams).toString();
+      uriString += "?${_query(filteredParams)}";
     }
 
     return uriString;
@@ -284,6 +286,25 @@ class GenericUriFormat extends PaymentUriFormat {
     if (message != null && message.isNotEmpty) messageParam: message,
   });
 }
+
+/// [params] percent-encoded as RFC 3986 writes a query: a space as `%20`,
+/// as the `+` of HTML forms is a plus sign to RFC 3986 readers.
+String _query(Map<String, String> params) => [
+  for (final MapEntry(:key, :value) in params.entries)
+    "${_encodeQueryValue(key)}=${_encodeQueryValue(value)}",
+].join("&");
+
+/// Characters RFC 3986 allows in a query, left as they are: readers such as
+/// Firo-QT show `%2C` and the like as written. `+`, `&`, `=`, `#`, `%` and
+/// `;`, which a reader may take as a separator, are encoded.
+final _queryCharacter = RegExp(r"[A-Za-z0-9\-._~!$'()*,:@/?]");
+
+String _encodeQueryValue(String value) => [
+  for (final byte in utf8.encode(value))
+    byte < 0x80 && _queryCharacter.hasMatch(String.fromCharCode(byte))
+        ? String.fromCharCode(byte)
+        : "%${byte.toRadixString(16).toUpperCase().padLeft(2, "0")}",
+].join();
 
 /// Return only recognized parameters.
 Map<String, String> _filterParams(Map<String, String> params) {

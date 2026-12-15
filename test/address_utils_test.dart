@@ -329,7 +329,7 @@ void main() {
         firoAddress,
         {"amount": "10.0123", "message": "Some kind of message!"},
       ),
-      "firo:$firoAddress?amount=10.0123&message=Some+kind+of+message%21",
+      "firo:$firoAddress?amount=10.0123&message=Some%20kind%20of%20message!",
     );
   });
 
@@ -341,7 +341,7 @@ void main() {
         amount: "10.0123",
         message: "Some kind of message!",
       ),
-      "firo:$firoAddress?amount=10.0123&message=Some+kind+of+message%21",
+      "firo:$firoAddress?amount=10.0123&message=Some%20kind%20of%20message!",
     );
   });
 
@@ -357,7 +357,7 @@ void main() {
       expect(
         uri,
         "$scheme:$firoAddress?tx_amount=1.25&"
-        "tx_description=Some+kind+of+message%21",
+        "tx_description=Some%20kind%20of%20message!",
       );
       expect(uri, isNot(contains("#")));
 
