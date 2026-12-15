@@ -53,6 +53,9 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   String? _addressValue;
   OpenAliasResolved? resolvedAlias;
 
+  /// Why the payment request in the address field is not used.
+  String? requestRefusal;
+
   /// The OP_RETURN data of the payment request applied.
   String? get opReturnData => _opReturnData;
   String? _opReturnData;
@@ -288,13 +291,16 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       ? AddressUtils().formatEpicCashAddress(address)
       : address;
 
-  PaymentUriData? _requestIn(String text, {bool isTyped = false}) =>
-      AddressUtils.paymentRequestFor(
-        coin,
-        text,
-        allowMultipleRecipients: supportsMultiRecipient,
-        isTyped: isTyped,
-      );
+  PaymentUriData? _requestIn(String text, {bool isTyped = false}) {
+    final read = AddressUtils.readPaymentRequest(
+      coin,
+      text,
+      allowMultipleRecipients: supportsMultiRecipient,
+      isTyped: isTyped,
+    );
+    requestRefusal = read.refusal;
+    return read.request;
+  }
 
   Future<void> pasteAddress() async {
     final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
@@ -346,6 +352,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
   void clearAddress() {
     _clearRecipientForms();
+    requestRefusal = null;
     sendToController.text = "";
     sendToAddress = "";
     dropPaymentRequest();
@@ -493,6 +500,9 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   bool addressToggleFlag = false;
   String? address;
 
+  /// Why the payment request in the address field is not used.
+  String? requestRefusal;
+
   bool _isValid(String? address) => coin.validateAddress(address ?? "");
 
   Future<void> pasteAddress() async {
@@ -520,11 +530,9 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   bool _applyRequestIn(String text, {bool isTyped = false}) {
-    final request = AddressUtils.paymentRequestFor(
-      coin,
-      text,
-      isTyped: isTyped,
-    );
+    final read = AddressUtils.readPaymentRequest(coin, text, isTyped: isTyped);
+    requestRefusal = read.refusal;
+    final request = read.request;
     if (request == null) {
       return false;
     }
@@ -567,6 +575,7 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   void clearAddress() {
+    requestRefusal = null;
     sendToController.text = "";
     address = "";
     updatePreviewButtonState();

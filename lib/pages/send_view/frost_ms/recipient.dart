@@ -84,6 +84,9 @@ class _RecipientState extends ConsumerState<Recipient> {
   late final TextEditingController addressController, amountController;
   late final FocusNode addressFocusNode, amountFocusNode;
 
+  /// Why the payment request in the address field is not used.
+  String? _requestRefusal;
+
   bool _addressIsEmpty = true;
   bool _cryptoAmountChangeLock = false;
   final _addressKeyPresses = KeyPressFormatter();
@@ -129,12 +132,14 @@ class _RecipientState extends ConsumerState<Recipient> {
   /// Fills in the address, and any amount and name, from scanned, pasted, or
   /// typed [input], which may be a payment request.
   void _applyAddressInput(String input, {bool isTyped = false}) {
-    final paymentData = AddressUtils.paymentRequestFor(
+    final read = AddressUtils.readPaymentRequest(
       widget.coin,
       input,
       allowMultipleRecipients: widget.onMultiRecipientUri != null,
       isTyped: isTyped,
     );
+    _requestRefusal = read.refusal;
+    final paymentData = read.request;
 
     if (paymentData != null) {
       if (paymentData.isMultiRecipient) {
@@ -352,6 +357,7 @@ class _RecipientState extends ConsumerState<Recipient> {
                   _applyAddressInput(input, isTyped: isKeyPress);
                   return;
                 }
+                _requestRefusal = null;
                 _updateRecipientData();
                 setState(() {
                   _addressIsEmpty = addressController.text.isEmpty;
@@ -430,7 +436,7 @@ class _RecipientState extends ConsumerState<Recipient> {
             ),
           ),
           if (address.isNotEmpty && !widget.coin.validateAddress(address))
-            const InvalidAddressText(),
+            InvalidAddressText(reason: _requestRefusal),
           SizedBox(height: isSingle ? 12 : 8),
           if (isSingle)
             Row(

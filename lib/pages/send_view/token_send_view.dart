@@ -751,7 +751,8 @@ class _TokenSendViewState extends ConsumerState<TokenSendView>
                                     ),
                               ),
                             ),
-                            if (isAddressInvalid) const InvalidAddressText(),
+                            if (isAddressInvalid)
+                              InvalidAddressText(reason: requestRefusal),
                             const SizedBox(height: 12),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,

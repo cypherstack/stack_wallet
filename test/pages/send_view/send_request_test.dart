@@ -35,10 +35,12 @@ const _opReturn = "amount=0.1&op_return=68656c6c6f";
 final _invalidRequest = contains(contains("Invalid payment URI"));
 const _litecoin = "litecoin:ltc1qg42tkwuuxefutzxezdkdel39gfstuap288mfea";
 
-/// A refused payment request fills no amount and stays in the address field.
-void _expectUnapplied(SendForm form) {
+/// A refused payment request fills no amount and stays in the address field
+/// with the [reason] it is refused.
+void _expectRefused(SendForm form, String reason) {
   expect(form.amount, "");
-  expect(find.text("Invalid address"), findsOneWidget);
+  expect(find.text(reason), findsOneWidget);
+  expect(find.text("Invalid address"), findsNothing);
 }
 
 void main() {
@@ -95,7 +97,7 @@ void main() {
     allCases.test("a scanned payment request for another coin is not "
         "applied", (f) async {
       await f.scan("$_litecoin?amount=2");
-      _expectUnapplied(f);
+      _expectRefused(f, "This payment request is for Litecoin");
     });
 
     coinCases.test("a payment request for another coin pasted from the "
@@ -418,6 +420,13 @@ void main() {
   });
 
   group("a payment request on any screen", () {
+    allCases.test("of a scheme of no coin is an invalid address", (f) async {
+      await f.scan("https://example.com/pay?amount=1");
+      expect(f.amount, "");
+      expect(find.text("Invalid address"), findsOneWidget);
+      expect(find.textContaining("This payment request"), findsNothing);
+    });
+
     for (final (how, enter) in [
       ...(_entries),
       ("typed", (SendForm form, String text) => form.type(text)),

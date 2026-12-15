@@ -930,7 +930,7 @@ class _DesktopTokenSendState extends ConsumerState<DesktopTokenSend>
                 ),
           ),
         ),
-        if (isAddressInvalid) const InvalidAddressText(),
+        if (isAddressInvalid) InvalidAddressText(reason: requestRefusal),
         const SizedBox(height: 20),
         DesktopSendFeeForm(
           walletId: walletId,

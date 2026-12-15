@@ -932,7 +932,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
                 ),
           ),
         ),
-        if (isAddressInvalid) const InvalidAddressText(),
+        if (isAddressInvalid) InvalidAddressText(reason: requestRefusal),
         const SizedBox(height: 10),
         ClipRRect(
           borderRadius: BorderRadius.circular(

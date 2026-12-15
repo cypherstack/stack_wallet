@@ -60,26 +60,47 @@ abstract class PaymentUriFormat {
     String uri, {
     Logging? logging,
     bool allowMultipleRecipients = false,
+  }) => readOrRefuse(
+    uri,
+    logging: logging,
+    allowMultipleRecipients: allowMultipleRecipients,
+  ).request;
+
+  /// As [read], with the reason a request is refused when it is one this
+  /// wallet cannot pay.
+  static PaymentRequestRead readOrRefuse(
+    String uri, {
+    Logging? logging,
+    bool allowMultipleRecipients = false,
   }) {
+    const none = (request: null, refusal: null);
     final parsed = Uri.tryParse(uri);
     // A plain address is passed here too.
     if (parsed == null || !parsed.hasScheme) {
-      return null;
+      return none;
     }
     final format = forScheme(parsed.scheme);
     if (!format.isRequest(parsed)) {
-      return null;
+      return none;
     }
     try {
-      return format.parse(
-        uri,
-        allowMultipleRecipients: allowMultipleRecipients,
+      return (
+        request: format.parse(
+          uri,
+          allowMultipleRecipients: allowMultipleRecipients,
+        ),
+        refusal: null,
       );
+    } on PaymentUriRefusal catch (e) {
+      if (kDebugMode) {
+        logging?.i("Refused payment URI: $uri", error: e);
+      }
+      return (request: null, refusal: e.reason);
     } catch (e, s) {
       if (kDebugMode) {
         logging?.i("Invalid payment URI: $uri", error: e, stackTrace: s);
       }
-      return null;
+      return none;
     }
   }
 
@@ -101,6 +122,21 @@ abstract class PaymentUriFormat {
     String? amount,
     String? message,
   });
+}
+
+/// A payment request, or the reason it is refused when this wallet can read
+/// it but cannot pay it.
+typedef PaymentRequestRead = ({PaymentUriData? request, String? refusal});
+
+/// Thrown for a payment request this wallet cannot pay, with the [reason] to
+/// show.
+class PaymentUriRefusal implements Exception {
+  const PaymentUriRefusal(this.reason);
+
+  final String reason;
+
+  @override
+  String toString() => "PaymentUriRefusal: $reason";
 }
 
 /// The parameters read from and written to a request.
