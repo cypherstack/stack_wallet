@@ -485,6 +485,50 @@ void main() {
     }
   });
 
+  group("a BIP 21 payment request", () {
+    for (final (why, query, reason) in [
+      (
+        "a required parameter it does not read",
+        "amount=1&req-ext=1",
+        "This payment request needs \"ext\", which this wallet does not "
+            "support",
+      ),
+      (
+        "a proof of payment",
+        "amount=1&req-pop=app%3a",
+        "This payment request asks for a proof of payment, which this "
+            "wallet cannot give",
+      ),
+    ]) {
+      coinCases.test("is refused for $why", (f) async {
+        await f.type("bitcoin:$btcAddress?$query");
+        _expectRefused(f, reason);
+      });
+    }
+
+    coinCases.test("is refused for a payment by Lightning alone", (f) async {
+      await f.paste("bitcoin:?lightning=lnbc420bogusinvoice");
+      _expectRefused(
+        f,
+        "This payment request has no address: it is paid by means this "
+        "wallet does not support, such as Lightning",
+      );
+    });
+
+    coinCases.test("fills in an amount it requires", (f) async {
+      await f.type("bitcoin:$btcAddress?req-amount=0.5");
+      expect((f.address, f.amount), (btcAddress, "0.5"));
+    });
+
+    coinCases.test("leaves its refusal for an address typed after "
+        "it", (f) async {
+      await f.type("bitcoin:$btcAddress?req-ext=1");
+      await f.type(btcAddress);
+      expect(find.textContaining("This payment request"), findsNothing);
+      expect(find.text("Invalid address"), findsNothing);
+    });
+  });
+
   group("the Spark memo of a Firo payment request", () {
     for (final balance in ["Private balance", "Public balance"]) {
       onFiro.test("is sent with the payment from the $balance", (f) async {
