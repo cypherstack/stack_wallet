@@ -99,6 +99,8 @@ class AddressUtils {
         }
         final parsed = _parseQueryParameters(values);
         result.addAll(parsed.params);
+        // A parameter named `scheme` is no part of any payment URI spec.
+        result["scheme"] = u.scheme.toLowerCase();
         amounts = parsed.amounts;
         labels = parsed.labels;
 
