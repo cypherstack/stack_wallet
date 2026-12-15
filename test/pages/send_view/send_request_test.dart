@@ -261,6 +261,17 @@ void main() {
         },
       );
 
+      onFiro.test("blocks the preview to a Spark address from the Public "
+          "balance", (f) async {
+        await sendFrom(f.tester, "Public balance");
+        await f.type("firo:$sparkAddress?$_opReturn");
+        expect(f.previewEnabled, isFalse);
+        expect(
+          find.textContaining("a payment to a Spark address cannot carry"),
+          findsOneWidget,
+        );
+      });
+
       coinCases.test("keeps the preview disabled outside Firo", (f) async {
         await f.type("bitcoin:$btcAddress?$_opReturn");
         expect(f.previewEnabled, isFalse);
