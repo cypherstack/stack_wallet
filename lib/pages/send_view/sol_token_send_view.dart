@@ -692,6 +692,11 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
                                 key: const Key(
                                   "solTokenSendViewAddressFieldKey",
                                 ),
+                                // A paste keeps its line breaks: its first line is read.
+                                minLines: 1,
+                                maxLines: 5,
+                                keyboardType: TextInputType.text,
+                                textInputAction: TextInputAction.done,
                                 controller: sendToController,
                                 readOnly: false,
                                 autocorrect: false,

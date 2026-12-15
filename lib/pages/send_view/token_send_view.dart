@@ -661,6 +661,11 @@ class _TokenSendViewState extends ConsumerState<TokenSendView>
                               ),
                               child: TextField(
                                 key: const Key("tokenSendViewAddressFieldKey"),
+                                // A paste keeps its line breaks: its first line is read.
+                                minLines: 1,
+                                maxLines: 5,
+                                keyboardType: TextInputType.text,
+                                textInputAction: TextInputAction.done,
                                 controller: sendToController,
                                 readOnly: false,
                                 autocorrect: false,

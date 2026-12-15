@@ -46,6 +46,7 @@ class DesktopSendFeeForm extends ConsumerStatefulWidget {
     required this.walletId,
     required this.isToken,
     required this.amount,
+    this.opReturnData,
     required this.onCustomFeeSliderChanged,
     this.onCustomEip1559FeeOptionChanged,
   });
@@ -53,6 +54,9 @@ class DesktopSendFeeForm extends ConsumerStatefulWidget {
   final String walletId;
   final bool isToken;
   final SendFeeAmount amount;
+
+  /// The OP_RETURN data of the payment, which its fee includes.
+  final String? opReturnData;
   final void Function(int) onCustomFeeSliderChanged;
   final void Function(EthEIP1559Fee?)? onCustomEip1559FeeOptionChanged;
 
@@ -74,6 +78,7 @@ class _DesktopSendFeeFormState extends ConsumerState<DesktopSendFeeForm>
       ref.read,
       walletId: widget.walletId,
       isToken: widget.isToken,
+      opReturnData: () => widget.opReturnData,
     );
     feeAmount = widget.amount.value;
     widget.amount.addListener(_amountChanged);

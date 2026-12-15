@@ -99,6 +99,8 @@ class AddressUtils {
         }
         final parsed = _parseQueryParameters(values);
         result.addAll(parsed.params);
+        // A parameter named `scheme` is no part of any payment URI spec.
+        result["scheme"] = u.scheme.toLowerCase();
         amounts = parsed.amounts;
         labels = parsed.labels;
 
@@ -319,12 +321,10 @@ class AddressUtils {
 
   static String firstLine(String text) => text.trim().split("\n").first.trim();
 
-  /// A request line ending in a message, whose text may hold line breaks.
-  static final _endsInMessage = RegExp(
-    r"[?&](message|tx_description)=[^&]*$",
-    caseSensitive: false,
-  );
-
+  /// Reads the payment request on the first line of [text]. A request is one
+  /// line: a line break in a value is written `%0A`, so later lines are other
+  /// text.
+  ///
   /// [isTyped] marks text that each key press parses again.
   static PaymentUriData? paymentRequestFor(
     CryptoCurrency coin,
@@ -333,18 +333,11 @@ class AddressUtils {
     bool isTyped = false,
   }) {
     final logging = isTyped ? null : Logging.instance;
-    PaymentUriData? parse(String uri, {Logging? logging}) => parsePaymentUri(
-      uri,
+    final request = parsePaymentUri(
+      firstLine(text),
       logging: logging,
       allowMultipleRecipients: allowMultipleRecipients,
     );
-    final lines = text.trim();
-    final line = firstLine(lines);
-    final request =
-        (line != lines && _endsInMessage.hasMatch(line)
-            ? parse(lines)
-            : null) ??
-        parse(line, logging: logging);
     if (request == null) {
       return null;
     }

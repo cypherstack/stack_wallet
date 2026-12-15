@@ -462,18 +462,14 @@ void main() {
     expect(recipient(), (address: "", amount: xmr("1"), label: null));
   });
 
-  const brokenMessage = "monero:address5?tx_description=Rent\nMay&tx_amount=2";
+  const requestAndLater =
+      "monero:address5?tx_amount=2&tx_description=Rent\n"
+      "see https://shop.example/?ref=1&tx_amount=500";
 
-  for (final (how, entry) in [
-    ("scanned", scan),
-    ("pasted", paste),
-    ("pasted from the keyboard", enter),
-  ]) {
-    testWidgets("keeps the amount after a line break of a request $how", (
-      tester,
-    ) async {
+  for (final (how, entry) in [("scanned", scan), ("pasted", paste)]) {
+    testWidgets("leaves out the lines after a request $how", (tester) async {
       await pumpRecipient(tester);
-      await entry(tester, brokenMessage);
+      await entry(tester, requestAndLater);
 
       expect(text(tester, addressField()), "address5");
       expect(recipient()!.amount, xmr("2"));
@@ -498,14 +494,13 @@ void main() {
     expect(recipient()!.address, "address7");
   });
 
-  testWidgets("joins an address pasted from the keyboard over two lines", (
-    tester,
-  ) async {
+  testWidgets("keeps the first line of an address pasted from the keyboard "
+      "over two lines", (tester) async {
     await pumpRecipient(tester);
     await enter(tester, "addr\ness7");
 
-    expect(text(tester, addressField()), "address7");
-    expect(recipient()!.address, "address7");
+    expect(text(tester, addressField()), "addr");
+    expect(recipient()!.address, "addr");
   });
 
   for (final (how, entry) in [("scanned", scan), ("pasted", paste)]) {
