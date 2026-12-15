@@ -124,6 +124,9 @@ class _TokenSendViewState extends ConsumerState<TokenSendView>
   int get tokenDecimals => tokenContract.decimals;
 
   @override
+  String get tokenSymbol => tokenContract.symbol;
+
+  @override
   void showRequestAmount(Amount? amount) {
     if (amount != null) {
       cryptoAmountController.text = ref

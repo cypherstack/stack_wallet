@@ -459,6 +459,9 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
   int get tokenDecimals => ref.read(pCurrentSolanaTokenWallet)!.tokenDecimals;
 
   @override
+  String get tokenSymbol => ref.read(pCurrentSolanaTokenWallet)!.tokenSymbol;
+
+  @override
   void showRequestAmount(Amount? amount) {
     if (amount != null) {
       cryptoAmountController.text = Amount.formatEditableDecimal(

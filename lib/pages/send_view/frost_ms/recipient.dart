@@ -135,6 +135,7 @@ class _RecipientState extends ConsumerState<Recipient> {
     final read = AddressUtils.readPaymentRequest(
       widget.coin,
       input,
+      decimals: widget.coin.fractionDigits,
       allowMultipleRecipients: widget.onMultiRecipientUri != null,
       isTyped: isTyped,
     );

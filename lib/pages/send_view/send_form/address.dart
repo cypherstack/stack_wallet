@@ -295,6 +295,7 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     final read = AddressUtils.readPaymentRequest(
       coin,
       text,
+      decimals: coin.fractionDigits,
       allowMultipleRecipients: supportsMultiRecipient,
       isTyped: isTyped,
     );
@@ -490,6 +491,9 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// Null while the token wallet is not loaded.
   int? get tokenDecimals;
 
+  /// The symbol of the token.
+  String get tokenSymbol;
+
   /// Shows [amount] as the amount to send, or none for the amount of a payment
   /// request that cannot be read.
   void showRequestAmount(Amount? amount);
@@ -530,7 +534,13 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   bool _applyRequestIn(String text, {bool isTyped = false}) {
-    final read = AddressUtils.readPaymentRequest(coin, text, isTyped: isTyped);
+    final read = AddressUtils.readPaymentRequest(
+      coin,
+      text,
+      tokenSymbol: tokenSymbol,
+      decimals: tokenDecimals,
+      isTyped: isTyped,
+    );
     requestRefusal = read.refusal;
     final request = read.request;
     if (request == null) {

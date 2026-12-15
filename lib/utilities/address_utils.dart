@@ -60,10 +60,14 @@ class AddressUtils {
   ).request;
 
   /// As [paymentRequestFor], with the reason a request is refused when it is
-  /// one [coin] cannot pay.
+  /// one [coin] cannot pay. [tokenSymbol] is the symbol of the token to pay,
+  /// or null for the coin itself. [decimals] are those of the asset to pay,
+  /// which a request's amount cannot exceed.
   static PaymentRequestRead readPaymentRequest(
     CryptoCurrency coin,
     String text, {
+    String? tokenSymbol,
+    int? decimals,
     bool allowMultipleRecipients = false,
     bool isTyped = false,
   }) {
@@ -79,7 +83,9 @@ class AddressUtils {
     }
     // A scheme of no coin of the app, as `https`, is no payment request.
     final isOfApp = request.scheme == coin.uriScheme || request.coin != null;
-    final refusal = isOfApp ? _refusal(coin, request) : null;
+    final refusal = isOfApp
+        ? _refusal(coin, request, tokenSymbol: tokenSymbol, decimals: decimals)
+        : null;
     if (!isOfApp || refusal != null) {
       if (kDebugMode) {
         logging?.d("Payment request left unapplied: $request");
@@ -91,9 +97,22 @@ class AddressUtils {
 
   /// Why [coin] cannot pay [request] for a coin of the app, or null when it
   /// can.
-  static String? _refusal(CryptoCurrency coin, PaymentUriData request) {
+  static String? _refusal(
+    CryptoCurrency coin,
+    PaymentUriData request, {
+    required String? tokenSymbol,
+    required int? decimals,
+  }) {
     if (request.scheme != coin.uriScheme) {
       return "This payment request is for ${request.coin!.prettyName}";
+    }
+    final asset = tokenSymbol ?? coin.ticker;
+    if (decimals != null &&
+        request.recipients.any(
+          (e) => e.hasAmount && e.amountFor(decimals) == null,
+        )) {
+      return "The amount of this payment request has more decimals than "
+          "$asset allows";
     }
     return null;
   }

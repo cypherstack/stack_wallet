@@ -350,7 +350,7 @@ class PaymentUriRecipient {
   bool get hasAmount => amount != null || amountInBaseUnits != null;
 
   /// The amount for an asset of [fractionDigits] decimals, or null when there
-  /// is none or it cannot be read.
+  /// is none, or it has more decimals than the asset.
   Amount? amountFor(int fractionDigits) {
     final baseUnits = amountInBaseUnits;
     if (baseUnits != null) {
@@ -362,7 +362,6 @@ class PaymentUriRecipient {
         : Amount.tryParseCanonicalAmount(
             amount,
             fractionDigits: fractionDigits,
-            truncateOverprecision: true,
           );
   }
 

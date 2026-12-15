@@ -427,6 +427,15 @@ void main() {
       expect(find.textContaining("This payment request"), findsNothing);
     });
 
+    coinCases.test("with more decimals than the coin is refused", (f) async {
+      await f.scan("bitcoin:$btcAddress?amount=0.123456789");
+      _expectRefused(
+        f,
+        "The amount of this payment request has more decimals than BTC "
+        "allows",
+      );
+    });
+
     for (final (how, enter) in [
       ...(_entries),
       ("typed", (SendForm form, String text) => form.type(text)),

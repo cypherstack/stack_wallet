@@ -439,6 +439,9 @@ class _DesktopTokenSendState extends ConsumerState<DesktopTokenSend>
       ref.read(pCurrentTokenWallet)!.tokenContract.decimals;
 
   @override
+  String get tokenSymbol => ref.read(pCurrentTokenWallet)!.tokenContract.symbol;
+
+  @override
   void showRequestAmount(Amount? amount) {
     if (amount != null) {
       cryptoAmountController.text = ref
