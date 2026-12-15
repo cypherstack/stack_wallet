@@ -16,7 +16,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:isar_community/isar.dart';
-import 'package:tuple/tuple.dart';
 
 import '../../../../models/isar/models/isar_models.dart';
 import '../../../../models/keys/view_only_wallet_data.dart';
@@ -38,6 +37,8 @@ import '../../../../utilities/slatepack_terms.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/crypto_currency/crypto_currency.dart';
+import '../../../../wallets/isar/providers/eth/current_token_wallet_provider.dart';
+import '../../../../wallets/isar/providers/solana/current_sol_token_wallet_provider.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../wallets/wallet/impl/bitcoin_wallet.dart';
 import '../../../../wallets/wallet/intermediate/bip39_hd_wallet.dart';
@@ -335,6 +336,24 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
       subscription.cancel();
     }
     super.dispose();
+  }
+
+  /// The token to request, when this is a token's receive view.
+  PaymentUriToken? get _token {
+    if (widget.contractAddress == null) {
+      return null;
+    }
+    return switch (ref.read(pWalletCoin(widget.walletId))) {
+      Ethereum() => (
+        address: ref.read(pCurrentTokenWallet)!.tokenContract.address,
+        decimals: ref.read(pCurrentTokenWallet)!.tokenContract.decimals,
+      ),
+      Solana() => (
+        address: ref.read(pCurrentSolanaTokenWallet)!.tokenMint,
+        decimals: ref.read(pCurrentSolanaTokenWallet)!.tokenDecimals,
+      ),
+      _ => null,
+    };
   }
 
   @override
@@ -670,7 +689,7 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
                                 RouteGenerator.generateRoute(
                                   RouteSettings(
                                     name: GenerateUriQrCodeView.routeName,
-                                    arguments: Tuple2(coin, address),
+                                    arguments: (coin, address, _token),
                                   ),
                                 ),
                               ],
@@ -689,6 +708,7 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
                         builder: (_) => GenerateUriQrCodeView(
                           coin: coin,
                           receivingAddress: address,
+                          token: _token,
                         ),
                         settings: const RouteSettings(
                           name: GenerateUriQrCodeView.routeName,

@@ -106,6 +106,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
 
   @override
   late TextEditingController sendToController;
+  @override
   late TextEditingController memoController;
   @override
   late TextEditingController cryptoAmountController;
@@ -130,6 +131,13 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
 
   @override
   int? get tokenDecimals => ref.read(pCurrentSolanaTokenWallet)?.tokenDecimals;
+
+  @override
+  String get tokenAddress => tokenMint;
+
+  @override
+  String get tokenSymbol =>
+      ref.read(pCurrentSolanaTokenWallet)?.tokenSymbol ?? "this token";
 
   @override
   void showRequestAmount(Amount? amount) {
@@ -354,6 +362,7 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
             ),
           ],
           memo: memoController.text.isEmpty ? null : memoController.text,
+          solanaReferences: requestReferences,
           feeRateType: ref.read(pFeeRateType),
           note: noteController.text,
         ),
@@ -425,16 +434,13 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
   }
 
   void clearSendForm() {
-    sendToController.text = "";
     memoController.text = "";
     cryptoAmountController.text = "";
     baseAmountController.text = "";
     noteController.text = "";
     feeController.text = "";
-    address = "";
-    addressToggleFlag = false;
     if (mounted) {
-      setState(() {});
+      clearAddress();
     }
   }
 
@@ -692,6 +698,11 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
                                 key: const Key(
                                   "solTokenSendViewAddressFieldKey",
                                 ),
+                                // A paste keeps its line breaks: its first line is read.
+                                minLines: 1,
+                                maxLines: 5,
+                                keyboardType: TextInputType.text,
+                                textInputAction: TextInputAction.done,
                                 controller: sendToController,
                                 readOnly: false,
                                 autocorrect: false,
@@ -761,7 +772,8 @@ class _SolTokenSendViewState extends ConsumerState<SolTokenSendView>
                                     ),
                               ),
                             ),
-                            if (isAddressInvalid) const InvalidAddressText(),
+                            if (isAddressInvalid)
+                              InvalidAddressText(reason: requestRefusal),
                             const SizedBox(height: 10),
                             ClipRRect(
                               borderRadius: BorderRadius.circular(

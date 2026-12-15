@@ -84,6 +84,9 @@ class _RecipientState extends ConsumerState<Recipient> {
   late final TextEditingController addressController, amountController;
   late final FocusNode addressFocusNode, amountFocusNode;
 
+  /// Why the payment request in the address field is not used.
+  String? _requestRefusal;
+
   bool _addressIsEmpty = true;
   bool _cryptoAmountChangeLock = false;
   final _addressKeyPresses = KeyPressFormatter();
@@ -129,12 +132,22 @@ class _RecipientState extends ConsumerState<Recipient> {
   /// Fills in the address, and any amount and name, from scanned, pasted, or
   /// typed [input], which may be a payment request.
   void _applyAddressInput(String input, {bool isTyped = false}) {
-    final paymentData = AddressUtils.paymentRequestFor(
+    final read = AddressUtils.readPaymentRequest(
       widget.coin,
       input,
+      decimals: widget.coin.fractionDigits,
       allowMultipleRecipients: widget.onMultiRecipientUri != null,
       isTyped: isTyped,
     );
+    _requestRefusal = read.refusal;
+    var paymentData = read.request;
+    // A recipient of several, or of a FROST payment, sends no OP_RETURN data.
+    if (paymentData?.additionalParams["op_return"] != null) {
+      _requestRefusal =
+          "The OP_RETURN data of this payment request cannot be sent from "
+          "here";
+      paymentData = null;
+    }
 
     if (paymentData != null) {
       if (paymentData.isMultiRecipient) {
@@ -150,12 +163,8 @@ class _RecipientState extends ConsumerState<Recipient> {
 
       addressController.text = paymentData.address.trim();
 
-      if (paymentData.amount != null) {
-        final amount = Amount.tryParseCanonicalAmount(
-          paymentData.amount!,
-          fractionDigits: widget.coin.fractionDigits,
-          truncateOverprecision: true,
-        );
+      if (paymentData.hasAmount) {
+        final amount = paymentData.amountFor(widget.coin.fractionDigits);
         if (amount != null) {
           amountController.text = ref
               .read(pAmountFormatter(widget.coin))
@@ -335,6 +344,11 @@ class _RecipientState extends ConsumerState<Recipient> {
             ),
             child: TextField(
               key: const Key("sendViewAddressFieldKey"),
+              // A paste keeps its line breaks: its first line is read.
+              minLines: 1,
+              maxLines: 5,
+              keyboardType: TextInputType.text,
+              textInputAction: TextInputAction.done,
               controller: addressController,
               readOnly: false,
               autocorrect: false,
@@ -351,6 +365,7 @@ class _RecipientState extends ConsumerState<Recipient> {
                   _applyAddressInput(input, isTyped: isKeyPress);
                   return;
                 }
+                _requestRefusal = null;
                 _updateRecipientData();
                 setState(() {
                   _addressIsEmpty = addressController.text.isEmpty;
@@ -429,7 +444,7 @@ class _RecipientState extends ConsumerState<Recipient> {
             ),
           ),
           if (address.isNotEmpty && !widget.coin.validateAddress(address))
-            const InvalidAddressText(),
+            InvalidAddressText(reason: _requestRefusal),
           SizedBox(height: isSingle ? 12 : 8),
           if (isSingle)
             Row(

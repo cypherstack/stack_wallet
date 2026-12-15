@@ -226,9 +226,37 @@ void main() {
     }
   });
 
-  test("a line break in a message is part of the request", () {
-    const text = "bitcoin:$firoAddress?message=Rent\nMay&amount=2";
-    final request = requestFor(bitcoin, text);
+  test("a parameter named scheme leaves the scheme of a request", () {
+    const query = "?scheme=litecoin&amount=1";
+    final request = requestFor(bitcoin, "bitcoin:$btcAddress$query");
+    expect((request?.scheme, request?.address), ("bitcoin", btcAddress));
+
+    const cashAddr = "qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a";
+    expect(
+      AddressUtils.parsePaymentUri("bitcoincash:$cashAddr$query")?.address,
+      "bitcoincash:$cashAddr",
+    );
+  });
+
+  test("a line after a request that ends in its message is left out", () {
+    for (final later in [
+      "Thanks!",
+      "see https://shop.example/?ref=1&amount=500",
+    ]) {
+      final request = requestFor(
+        bitcoin,
+        "bitcoin:$btcAddress?amount=2&message=Rent\n$later",
+      );
+
+      expect((request?.message, request?.amount), ("Rent", "2"), reason: later);
+    }
+  });
+
+  test("a line break written in a message is part of it", () {
+    final request = requestFor(
+      bitcoin,
+      "bitcoin:$btcAddress?message=Rent%0AMay&amount=2",
+    );
 
     expect((request?.message, request?.amount), ("Rent\nMay", "2"));
   });
@@ -301,7 +329,7 @@ void main() {
         firoAddress,
         {"amount": "10.0123", "message": "Some kind of message!"},
       ),
-      "firo:$firoAddress?amount=10.0123&message=Some+kind+of+message%21",
+      "firo:$firoAddress?amount=10.0123&message=Some%20kind%20of%20message!",
     );
   });
 
@@ -313,7 +341,7 @@ void main() {
         amount: "10.0123",
         message: "Some kind of message!",
       ),
-      "firo:$firoAddress?amount=10.0123&message=Some+kind+of+message%21",
+      "firo:$firoAddress?amount=10.0123&message=Some%20kind%20of%20message!",
     );
   });
 
@@ -329,7 +357,7 @@ void main() {
       expect(
         uri,
         "$scheme:$firoAddress?tx_amount=1.25&"
-        "tx_description=Some+kind+of+message%21",
+        "tx_description=Some%20kind%20of%20message!",
       );
       expect(uri, isNot(contains("#")));
 
@@ -394,11 +422,10 @@ void main() {
       // encoded or not, must survive.
       final withMessage = AddressUtils.parsePaymentUri(
         "monero:$addressA;$addressB?tx_amount=1;2"
-        "&tx_description=Lunch;%20tips%3B%20etc&tx_payment_id=a;b",
+        "&tx_description=Lunch;%20tips%3B%20etc",
         allowMultipleRecipients: true,
       );
       expect(withMessage?.message, "Lunch; tips; etc");
-      expect(withMessage?.paymentId, "a;b");
     });
 
     test("a percent-encoded semicolon is not a separator", () {
@@ -487,7 +514,7 @@ void main() {
     test("other schemes do not split recipients", () {
       expect(
         AddressUtils.parsePaymentUri(
-          "wownero:$addressA;$addressB?tx_amount=1;2",
+          "ripple:$addressA;$addressB?tx_amount=1;2",
           allowMultipleRecipients: true,
         ),
         isNull,

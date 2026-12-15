@@ -94,6 +94,12 @@ class SolanaTokenWallet extends Wallet {
         throw ArgumentError("Send amount must be greater than zero");
       }
 
+      // The transfer takes the amount as a signed 64 bit integer, which a
+      // greater amount would be clamped to.
+      if (!txData.amount!.raw.isValidInt) {
+        throw ArgumentError("Send amount is too large for one transfer");
+      }
+
       final recipientAddress = txData.recipients!.first.address;
       if (recipientAddress.isEmpty) {
         throw ArgumentError("Recipient address cannot be empty");
@@ -196,14 +202,17 @@ class SolanaTokenWallet extends Wallet {
         tokenProgramId: Ed25519HDPublicKey.fromBase58(tokenProgramId),
       );
 
-      final instruction = TokenInstruction.transferChecked(
-        source: senderTokenAccountKey,
-        destination: recipientTokenAccountKey,
-        mint: mintPubkey,
-        owner: keyPair.publicKey,
-        decimals: tokenDecimals,
-        amount: txData.amount!.raw.toInt(),
-        tokenProgram: tokenProgram,
+      final instruction = withSolanaPayReferences(
+        TokenInstruction.transferChecked(
+          source: senderTokenAccountKey,
+          destination: recipientTokenAccountKey,
+          mint: mintPubkey,
+          owner: keyPair.publicKey,
+          decimals: tokenDecimals,
+          amount: txData.amount!.raw.toInt(),
+          tokenProgram: tokenProgram,
+        ),
+        txData.solanaReferences,
       );
 
       final instructions = [

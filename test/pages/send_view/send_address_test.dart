@@ -41,14 +41,15 @@ class _ListedWallets extends ConfirmationWallets {
   List<Wallet> get wallets => [wallet];
 }
 
-/// Pumps [view], opens its address book with [button] and picks a contact
-/// named Bob in it.
-Future<void> _pickContact(
+/// Pumps [view], does [before] if given, opens its address book with
+/// [button] and picks a contact named Bob in it.
+Future<Wallet> _pickContact(
   WidgetTester tester,
   SendViewCase view,
   Finder button,
-  String? other,
-) async {
+  String? other, {
+  Future<void> Function()? before,
+}) async {
   final wallet = view.defaultWallet();
   await view.pump(
     tester,
@@ -58,6 +59,7 @@ Future<void> _pickContact(
       addressBookServiceProvider.overrideWithValue(_EmptyAddressBook()),
     ],
   );
+  await before?.call();
   await tester.tap(button);
   await tester.pumpAndSettle();
   Navigator.of(tester.element(find.byType(AddressBookAddressChooser))).pop(
@@ -68,11 +70,19 @@ Future<void> _pickContact(
       ..other = other,
   );
   await tester.pumpAndSettle();
+  return wallet;
 }
 
 void main() {
   late final String sparkAddress;
   final desktopCases = [desktopCoin, desktopEthToken, desktopSolToken];
+  // The address fields keep the line breaks of a paste on every platform.
+  final multiLineCases = [
+    ...desktopCases,
+    mobileCoin,
+    mobileEthToken,
+    mobileSolToken,
+  ];
   final invalid = find.text("Invalid address");
 
   setUpAll(() async {
@@ -170,7 +180,7 @@ void main() {
       );
     });
 
-    desktopCases.test("an address pasted from the keyboard over two lines "
+    multiLineCases.test("an address pasted from the keyboard over two lines "
         "keeps its first line", (f) async {
       final half = f.view.address.length ~/ 2;
       final firstLine = f.view.address.substring(0, half);
@@ -181,8 +191,8 @@ void main() {
       expect(f.previewEnabled, isFalse);
     });
 
-    desktopCases.test("an address pasted from the keyboard with a line break "
-        "at its end is valid", (f) async {
+    multiLineCases.test("an address pasted from the keyboard with a line "
+        "break at its end is valid", (f) async {
       await f.type("${f.view.address}\n");
       await f.typeAmount("0.001");
       expect(f.address, f.view.address);
@@ -190,7 +200,7 @@ void main() {
       expect(f.previewEnabled, isTrue);
     });
 
-    desktopCases.test("Enter ends the editing of the address", (f) async {
+    multiLineCases.test("Enter ends the editing of the address", (f) async {
       await f.tester.showKeyboard(find.byKey(f.view.addressField));
       // The desktop engines add a line break on Enter for the newline
       // action alone.
@@ -198,18 +208,6 @@ void main() {
         f.tester.testTextInput.setClientArgs!["inputAction"],
         "TextInputAction.done",
       );
-    });
-
-    [mobileCoin, mobileEthToken, mobileSolToken].test("an address pasted "
-        "from the keyboard over two lines is joined", (f) async {
-      final half = f.view.address.length ~/ 2;
-      await f.type(
-        "${f.view.address.substring(0, half)}\n"
-        "${f.view.address.substring(half)}",
-      );
-      await f.typeAmount("0.001");
-      expect(f.address, f.view.address);
-      expect(f.previewEnabled, isTrue);
     });
 
     for (final view in coinCases) {
@@ -247,6 +245,41 @@ void main() {
           BigInt.from(100000),
         );
         expect(emptyFormEnabled, isFalse);
+      });
+
+      testWithoutAnimation("returning from a second send sends the first "
+          "form's OP_RETURN data ($view)", (tester) async {
+        final wallet = FakeFiroWallet();
+        await view.pump(tester, wallet: wallet);
+        await sendFrom(tester, "Public balance");
+        await enterField(
+          tester,
+          view.addressField,
+          "firo:$firoAddress?amount=0.001&op_return=aaaa",
+        );
+
+        final navigator = Navigator.of(
+          tester.element(find.byKey(view.addressField)),
+        );
+        unawaited(
+          navigator.push(
+            MaterialPageRoute<void>(
+              builder: (_) => view.desktop
+                  ? Scaffold(
+                      body: SingleChildScrollView(child: view.view(wallet)),
+                    )
+                  : view.view(wallet),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // An address without a payment request drops the data of its form.
+        await enterField(tester, view.addressField, firoAddress);
+        navigator.pop();
+        await tester.pumpAndSettle();
+
+        await view.preview(tester);
+        expect(wallet.prepared?.opReturnData, "aaaa");
       });
 
       testWithoutAnimation("a valid address in one send form leaves the "
@@ -588,6 +621,33 @@ void main() {
       expect(desktopCoin.previewEnabled(tester), isTrue);
     });
 
+    testWithoutAnimation("a contact picked in the address book after a "
+        "payment is paid without that payment's reference "
+        "($desktopSolToken)", (tester) async {
+      final wallet = await _pickContact(
+        tester,
+        desktopSolToken,
+        find.byType(AddressBookIcon),
+        null,
+        before: () async {
+          await desktopSolToken.scan(
+            tester,
+            "solana:mvines9iiHiQTysrwkJjGf2gb9Ex9jXJX8ns3qwf2kN?amount=1"
+            "&spl-token=${testSolContract.address}"
+            "&reference=82ZJ7nbGpixjeDCmEhUcmwXYfvurzAgGdtSMuHnUgyny",
+          );
+          await desktopSolToken.preview(tester);
+          await sent(tester);
+        },
+      );
+      await enterField(tester, desktopSolToken.cryptoAmountField, "1");
+      await desktopSolToken.preview(tester);
+
+      final prepared = (wallet as FakeSolanaWallet).tokenWallet.prepared;
+      expect(prepared?.recipients?.single.address, solAddress);
+      expect(prepared?.solanaReferences, isEmpty);
+    });
+
     for (final view in desktopCases) {
       testWithoutAnimation("a contact restored from a backup shows its label "
           "once picked in the address book ($view)", (tester) async {
@@ -617,5 +677,31 @@ void main() {
       await f.preview();
       expect(f.fake.prepared?.memo, isNull);
     });
+  });
+
+  // An Epic Cash wallet sends to a listener at an HTTP address, which is no
+  // payment request.
+  group("an Epic Cash HTTP address", () {
+    for (final address in [
+      "http://192.168.1.10:3415",
+      "https://epic.example.com:3415",
+      "http://192.168.1.10:3415/v2/foreign",
+    ]) {
+      for (final (how, enter) in <(String, Future<void> Function(SendForm))>[
+        ("typed", (f) => f.type(address)),
+        ("pasted", (f) => f.paste(address)),
+        ("scanned", (f) => f.scan(address)),
+      ]) {
+        onEpicCash.test("$how is sent to as it is: $address", (f) async {
+          await enter(f);
+          await f.typeAmount("0.5");
+          expect(f.address, address);
+          expect(find.text("Invalid address"), findsNothing);
+          expect(f.previewEnabled, isTrue);
+          await f.preview();
+          expect(f.fake.prepared?.recipients?.single.address, address);
+        });
+      }
+    }
   });
 }

@@ -30,6 +30,7 @@ import '../../../widgets/icon_widgets/addressbook_icon.dart';
 import '../../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../../widgets/icon_widgets/x_icon.dart';
+import '../../../widgets/invalid_address_text.dart';
 import '../../../widgets/rounded_white_container.dart';
 import '../../../widgets/stack_text_field.dart';
 import '../../../widgets/textfield_icon_button.dart';
@@ -71,6 +72,10 @@ class _Step2ViewState extends ConsumerState<Step2View> {
 
   bool enableNext = false;
 
+  /// What a scan or a paste last read into each address field.
+  AddressRead? _toRead;
+  AddressRead? _refundRead;
+
   bool get _showRecipientMemo =>
       ref.read(efExchangeProvider).supportsExtraId &&
       ExtraIdCurrencySupport.mayRequire(model.receiveTicker);
@@ -101,64 +106,46 @@ class _Step2ViewState extends ConsumerState<Step2View> {
     final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
     if (!mounted || qrResult.rawContent == null) return;
 
-    final paymentData = AddressUtils.parsePaymentUri(
+    final read = AddressUtils.addressIn(
       qrResult.rawContent!,
-      logging: Logging.instance,
+      coin: AppConfig.getCryptoCurrencyForTicker(model.sendTicker),
     );
-
+    _refundRead = read;
+    _refundController.text = read.address;
+    model.refundAddress = _refundController.text;
+    final paymentData = read.request;
     if (paymentData != null) {
-      // auto fill address
-      _refundController.text = paymentData.address;
-      model.refundAddress = _refundController.text;
       _setRefundMemo(paymentData.memo);
-
-      setState(() {
-        enableNext =
-            _toController.text.isNotEmpty && _refundController.text.isNotEmpty;
-      });
-    } else {
-      _refundController.text = qrResult.rawContent!;
-      model.refundAddress = _refundController.text;
-
-      setState(() {
-        enableNext =
-            _toController.text.isNotEmpty && _refundController.text.isNotEmpty;
-      });
     }
+
+    setState(() {
+      enableNext =
+          _toController.text.isNotEmpty && _refundController.text.isNotEmpty;
+    });
   }
 
   void _onToQrTapped() async {
     final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
     if (!mounted || qrResult.rawContent == null) return;
 
-    final paymentData = AddressUtils.parsePaymentUri(
+    final read = AddressUtils.addressIn(
       qrResult.rawContent!,
-      logging: Logging.instance,
+      coin: AppConfig.getCryptoCurrencyForTicker(model.receiveTicker),
     );
-
+    _toRead = read;
+    _toController.text = read.address;
+    model.recipientAddress = _toController.text;
+    final paymentData = read.request;
     if (paymentData != null) {
-      // auto fill address
-      _toController.text = paymentData.address;
-      model.recipientAddress = _toController.text;
       _setRecipientMemo(paymentData.memo);
-
-      setState(() {
-        enableNext =
-            _toController.text.isNotEmpty &&
-            (_refundController.text.isNotEmpty ||
-                !ref.read(efExchangeProvider).supportsRefundAddress);
-      });
-    } else {
-      _toController.text = qrResult.rawContent!;
-      model.recipientAddress = _toController.text;
-
-      setState(() {
-        enableNext =
-            _toController.text.isNotEmpty &&
-            (_refundController.text.isNotEmpty ||
-                !ref.read(efExchangeProvider).supportsRefundAddress);
-      });
     }
+
+    setState(() {
+      enableNext =
+          _toController.text.isNotEmpty &&
+          (_refundController.text.isNotEmpty ||
+              !ref.read(efExchangeProvider).supportsRefundAddress);
+    });
   }
 
   @override
@@ -437,23 +424,24 @@ class _Step2ViewState extends ConsumerState<Step2View> {
                                                               .text!
                                                               .trim();
 
-                                                          final paymentData =
-                                                              AddressUtils.parsePaymentUri(
+                                                          final read =
+                                                              AddressUtils.addressIn(
                                                                 content,
-                                                                logging: Logging
-                                                                    .instance,
+                                                                coin: AppConfig.getCryptoCurrencyForTicker(
+                                                                  model
+                                                                      .receiveTicker,
+                                                                ),
                                                               );
+                                                          _toRead = read;
+                                                          _toController.text =
+                                                              read.address;
+                                                          final paymentData =
+                                                              read.request;
                                                           if (paymentData !=
                                                               null) {
-                                                            _toController.text =
-                                                                paymentData
-                                                                    .address;
                                                             _setRecipientMemo(
                                                               paymentData.memo,
                                                             );
-                                                          } else {
-                                                            _toController.text =
-                                                                content;
                                                           }
                                                           model.recipientAddress =
                                                               _toController
@@ -552,6 +540,10 @@ class _Step2ViewState extends ConsumerState<Step2View> {
                                       ),
                                     ),
                               ),
+                            ),
+                            RefusedRequestText(
+                              controller: _toController,
+                              read: _toRead,
                             ),
                             const SizedBox(height: 6),
                             RoundedWhiteContainer(
@@ -754,30 +746,26 @@ class _Step2ViewState extends ConsumerState<Step2View> {
                                                               data!
                                                                   .text!
                                                                   .isNotEmpty) {
-                                                            final content = data
-                                                                .text!
-                                                                .trim();
-
-                                                            final paymentData =
-                                                                AddressUtils.parsePaymentUri(
-                                                                  content,
-                                                                  logging: Logging
-                                                                      .instance,
+                                                            final read =
+                                                                AddressUtils.addressIn(
+                                                                  data.text!,
+                                                                  coin: AppConfig.getCryptoCurrencyForTicker(
+                                                                    model
+                                                                        .sendTicker,
+                                                                  ),
                                                                 );
+                                                            _refundRead = read;
+                                                            _refundController
+                                                                    .text =
+                                                                read.address;
+                                                            final paymentData =
+                                                                read.request;
                                                             if (paymentData !=
                                                                 null) {
-                                                              _refundController
-                                                                      .text =
-                                                                  paymentData
-                                                                      .address;
                                                               _setRefundMemo(
                                                                 paymentData
                                                                     .memo,
                                                               );
-                                                            } else {
-                                                              _refundController
-                                                                      .text =
-                                                                  content;
                                                             }
                                                             model.refundAddress =
                                                                 _refundController
@@ -873,6 +861,11 @@ class _Step2ViewState extends ConsumerState<Step2View> {
                                         ),
                                       ),
                                 ),
+                              ),
+                            if (supportsRefund)
+                              RefusedRequestText(
+                                controller: _refundController,
+                                read: _refundRead,
                               ),
                             if (supportsRefund) const SizedBox(height: 6),
                             if (supportsRefund)

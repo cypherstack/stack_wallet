@@ -508,7 +508,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                           ref.read(pDesktopUseUTXOs).isNotEmpty)
                       ? ref.read(pDesktopUseUTXOs)
                       : null,
-                  opReturnData: ref.read(pOpReturnData),
+                  opReturnData: opReturnData,
                 ),
               );
             }
@@ -590,6 +590,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                 ],
             openAlias: openAlias,
             memo: memo,
+            solanaReferences: requestReferences,
             feeRateType: feeRateType,
             satsPerVByte: satsPerVByte,
             nonce: wallet.cryptoCurrency is Ethereum ? nonce : null,
@@ -799,7 +800,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     } else {
       final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
       if (data?.text != null && data!.text!.isNotEmpty) {
-        final String content = data.text!.trim();
+        final String content = sanitizedMemo(data.text!.trim());
 
         setState(() {
           memoController.text = content;
@@ -1553,11 +1554,11 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                   ),
             ),
           ),
-        if (watchIsAddressInvalid()) const InvalidAddressText(),
+        if (watchIsAddressInvalid()) InvalidAddressText(reason: requestRefusal),
         // OP_RETURN metadata info (green, public mode only, with tooltip)
         Builder(
           builder: (context) {
-            final opData = ref.watch(pOpReturnData);
+            final opData = opReturnData;
             if (opData == null || opData.isEmpty || watchIsOpReturnRefused()) {
               return Container();
             }
@@ -1612,7 +1613,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
               Constants.size.circularBorderRadius,
             ),
             child: TextField(
-              maxLength: (coin is Firo) ? 31 : null,
+              inputFormatters: memoFormatters,
               minLines: 1,
               maxLines: 5,
               key: const Key("sendViewMemoFieldKey"),
@@ -1666,12 +1667,14 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                   ),
             ),
           ),
+        if (isMemoTooLong) FieldErrorText(memoTooLongMessage),
         if (!isPaynymSend) const SizedBox(height: 20),
         if (hasSendFee(coin) && coin is! Grin)
           DesktopSendFeeForm(
             walletId: walletId,
             isToken: false,
             amount: _feeAmount,
+            opReturnData: opReturnData,
             onCustomFeeSliderChanged: (value) => customFeeRate = value,
             onCustomEip1559FeeOptionChanged: (value) {
               _ethFee.value = value;

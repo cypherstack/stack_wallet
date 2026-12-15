@@ -5,7 +5,8 @@ import 'dart:math';
 import 'package:decimal/decimal.dart';
 import 'package:isar_community/isar.dart';
 import 'package:socks5_proxy/socks_client.dart';
-import 'package:solana/dto.dart';
+import 'package:solana/dto.dart' hide Instruction;
+import 'package:solana/encoder.dart' show AccountMeta, Instruction;
 import 'package:solana/solana.dart';
 
 import '../../../app_config.dart';
@@ -29,6 +30,29 @@ import '../../../utilities/tor_plain_net_option_enum.dart';
 import '../../crypto_currency/crypto_currency.dart';
 import '../../models/tx_data.dart';
 import '../intermediate/bip39_wallet.dart';
+
+/// [transfer] holding [references] as read-only keys, in their order, by
+/// which the payee of a Solana Pay request finds the payment.
+Instruction withSolanaPayReferences(
+  Instruction transfer,
+  List<String>? references,
+) {
+  if (references == null || references.isEmpty) {
+    return transfer;
+  }
+  return Instruction(
+    programId: transfer.programId,
+    accounts: [
+      ...transfer.accounts,
+      for (final reference in references)
+        AccountMeta.readonly(
+          pubKey: Ed25519HDPublicKey.fromBase58(reference),
+          isSigner: false,
+        ),
+    ],
+    data: transfer.data,
+  );
+}
 
 class SolanaWallet extends Bip39Wallet<Solana> {
   SolanaWallet(CryptoCurrencyNetwork network) : super(Solana(network));
@@ -216,14 +240,8 @@ class SolanaWallet extends Bip39Wallet<Solana> {
         recipientAccount.address,
       );
       final message = Message(
+        // Solana Pay asks for the transfer last, the memo just before it.
         instructions: [
-          if (txData.memo != null)
-            MemoInstruction(signers: const [], memo: txData.memo!),
-          SystemInstruction.transfer(
-            fundingAccount: keyPair.publicKey,
-            recipientAccount: recipientPubKey,
-            lamports: txData.amount!.raw.toInt(),
-          ),
           ComputeBudgetInstruction.setComputeUnitPrice(
             microLamports: txData.fee!.raw.toInt() - 5000,
           ),
@@ -232,6 +250,16 @@ class SolanaWallet extends Bip39Wallet<Solana> {
           // 1000000 is the multiplication number to turn the compute unit price of microLamports to lamports.
           // These instructions also help the user to not pay more than the shown fee.
           // See: https://solanacookbook.com/references/basic-transactions.html#how-to-change-compute-budget-fee-priority-for-a-transaction
+          if (txData.memo != null)
+            MemoInstruction(signers: const [], memo: txData.memo!),
+          withSolanaPayReferences(
+            SystemInstruction.transfer(
+              fundingAccount: keyPair.publicKey,
+              recipientAccount: recipientPubKey,
+              lamports: txData.amount!.raw.toInt(),
+            ),
+            txData.solanaReferences,
+          ),
         ],
       );
 
