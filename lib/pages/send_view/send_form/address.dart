@@ -498,7 +498,9 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   Future<void> pasteAddress() async {
     final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
     if (data?.text != null && data!.text!.isNotEmpty) {
-      _useFirstLine(data.text!);
+      if (!_applyRequestIn(data.text!)) {
+        _useFirstLine(data.text!);
+      }
     }
   }
 
@@ -517,8 +519,12 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     }
   }
 
-  bool _applyRequestIn(String text) {
-    final request = AddressUtils.paymentRequestFor(coin, text);
+  bool _applyRequestIn(String text, {bool isTyped = false}) {
+    final request = AddressUtils.paymentRequestFor(
+      coin,
+      text,
+      isTyped: isTyped,
+    );
     if (request == null) {
       return false;
     }
@@ -546,6 +552,10 @@ mixin TokenSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   }
 
   void onAddressChanged(String text) {
+    // A payment request may be typed or pasted from the keyboard.
+    if (_applyRequestIn(text, isTyped: true)) {
+      return;
+    }
     // A field of several lines takes the line breaks of a paste.
     if (text.contains("\n")) {
       _useFirstLine(text);

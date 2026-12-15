@@ -417,6 +417,19 @@ void main() {
     });
   });
 
+  group("a payment request on any screen", () {
+    for (final (how, enter) in [
+      ...(_entries),
+      ("typed", (SendForm form, String text) => form.type(text)),
+    ]) {
+      ethTokenCases.test("$how on a token's screen gives its "
+          "address", (f) async {
+        await enter(f, "ethereum:$ethAddress");
+        expect(f.address, ethAddress);
+      });
+    }
+  });
+
   group("the Spark memo of a Firo payment request", () {
     for (final balance in ["Private balance", "Public balance"]) {
       onFiro.test("is sent with the payment from the $balance", (f) async {
