@@ -186,6 +186,9 @@ class GenericUriFormat extends PaymentUriFormat {
       ..._extraParams(parsed),
     };
     final address = params["address"]!.trim();
+    if (address.isEmpty) {
+      throw const FormatException("Payment URI without an address");
+    }
     final filteredParams = _filterParams(params);
 
     return PaymentUriData(
@@ -204,14 +207,33 @@ class GenericUriFormat extends PaymentUriFormat {
     );
   }
 
+  /// Older names of the parameters read, which are one parameter with them.
+  static const _aliases = {
+    "tx_amount": "amount",
+    "tx_description": "message",
+    "recipient_name": "label",
+  };
+
   /// The address of [uri] and the values of its query parameters.
   ({String address, Map<String, List<String>> values}) _readParts(
     String uri,
     Uri parsed,
-  ) => (
-    address: parsed.path,
-    values: parsed.queryParameters.map((key, value) => MapEntry(key, [value])),
-  );
+  ) {
+    final values = parsed.queryParametersAll;
+    // A parameter read may not be given twice, in any case or name.
+    final given = <String>{};
+    for (final MapEntry(:key, value: keyValues) in values.entries) {
+      final name = key.toLowerCase();
+      if (_recognizedParams.contains(name) &&
+          (keyValues.length > 1 || !given.add(_aliases[name] ?? name))) {
+        throw FormatException("Parameter given more than once: $name");
+      }
+    }
+    return (
+      address: parsed.path,
+      values: values.map((key, value) => MapEntry(key, [value.last])),
+    );
+  }
 
   /// Parameters [uri] holds outside its query.
   Map<String, String> _extraParams(Uri uri) => const {};
