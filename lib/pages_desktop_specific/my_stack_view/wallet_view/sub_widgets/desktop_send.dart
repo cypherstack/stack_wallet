@@ -772,7 +772,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     } else {
       final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
       if (data?.text != null && data!.text!.isNotEmpty) {
-        final String content = data.text!.trim();
+        final String content = sanitizedMemo(data.text!.trim());
 
         setState(() {
           memoController.text = content;
@@ -1568,7 +1568,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
               Constants.size.circularBorderRadius,
             ),
             child: TextField(
-              maxLength: (coin is Firo) ? 31 : null,
+              inputFormatters: memoFormatters,
               minLines: 1,
               maxLines: 5,
               key: const Key("sendViewMemoFieldKey"),
@@ -1622,6 +1622,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                   ),
             ),
           ),
+        if (isMemoTooLong) FieldErrorText(memoTooLongMessage),
         if (!isPaynymSend) const SizedBox(height: 20),
         if (hasSendFee(coin))
           DesktopSendFeeForm(

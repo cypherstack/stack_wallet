@@ -530,6 +530,39 @@ void main() {
   });
 
   group("the Spark memo of a Firo payment request", () {
+    onFiro.test("drops the control characters of its message", (f) async {
+      await f.type("firo:$sparkAddress?message=Rent%0AMay%09");
+      expect(f.memo, "RentMay");
+    });
+
+    for (final (memo, isValid) in [
+      // 31 bytes.
+      ("${"\u00e9" * 15}a", true),
+      // 32 bytes in 16 characters.
+      ("\u00e9" * 16, false),
+    ]) {
+      onFiro.test("of ${memo.length} characters "
+          "${isValid ? "is" : "is not"} sent", (f) async {
+        await f.type(
+          "firo:$sparkAddress?amount=0.1"
+          "&message=${Uri.encodeQueryComponent(memo)}",
+        );
+
+        expect(f.memo, memo);
+        expect(f.previewEnabled, isValid);
+        expect(
+          find.text("Memo exceeds the 31 byte limit"),
+          isValid ? findsNothing : findsOneWidget,
+        );
+      });
+    }
+
+    onFiro.test("typed stops at 31 bytes", (f) async {
+      await f.type(sparkAddress);
+      await f.typeMemo("\u00e9" * 20);
+      expect(f.memo, "\u00e9" * 15);
+    });
+
     for (final balance in ["Private balance", "Public balance"]) {
       onFiro.test("is sent with the payment from the $balance", (f) async {
         await sendFrom(f.tester, balance);
