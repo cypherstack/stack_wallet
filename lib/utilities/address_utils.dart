@@ -130,9 +130,12 @@ class AddressUtils {
           ? token == null
           : token != null && _isSameToken(coin, requested, token);
       // A request with only an address, and no token, can be paid with any
-      // asset of its chain. One with an amount or a memo is a payment of the
-      // chain's coin.
-      final paysCoin = request.hasAmount || request.memo != null;
+      // asset of its chain. One with an amount, a memo or a reference is a
+      // payment of the chain's coin.
+      final paysCoin =
+          request.hasAmount ||
+          request.memo != null ||
+          request.references.isNotEmpty;
       if (!isSameAsset && (requested != null || paysCoin)) {
         if (token == null) {
           return "This payment request is for a token, not ${coin.ticker}";

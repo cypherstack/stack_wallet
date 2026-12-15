@@ -55,8 +55,8 @@ void main() {
   });
 
   group("payment requests", () {
-    [...coinCases, ...solTokenCases].test("a scanned payment request "
-        "fills the address and the amount", (f) async {
+    coinCases.test("a scanned payment request fills the address and the "
+        "amount", (f) async {
       await f.scan("${f.request}?amount=2");
       expect(f.address, f.view.address);
       expect(f.amount, "2");
@@ -649,6 +649,75 @@ void main() {
       await f.scan(
         "ethereum:0x${"1" * 40}/transfer?address=$ethAddress&uint256=1",
       );
+      _expectRefused(f, "This payment request is for another token, not USDT");
+    });
+  });
+
+  group("a Solana Pay payment request", () {
+    final mint = testSolContract.address;
+
+    for (final (what, query) in [
+      ("with an amount", "amount=1&"),
+      ("without an amount", ""),
+    ]) {
+      onSolana.test("for a token $what is refused", (f) async {
+        await f.scan("solana:$solAddress?${query}spl-token=$mint");
+        _expectRefused(f, "This payment request is for a token, not SOL");
+      });
+    }
+
+    for (final (how, enter) in [
+      ...(_entries),
+      ("typed", (SendForm form, String text) => form.type(text)),
+    ]) {
+      solTokenCases.test("for the token $how fills in its amount", (f) async {
+        await enter(f, splRequest);
+        expect(f.address, solAddress);
+        expect(f.amount, "2");
+      });
+    }
+
+    final funded = SendViews(
+      coinCases,
+      wallet: FakeSolanaWallet.new,
+      balance: testBalance("10", 9),
+    );
+    const reference = "82ZJ7nbGpixjeDCmEhUcmwXYfvurzAgGdtSMuHnUgyny";
+
+    funded.test("with a reference sends it with the payment", (f) async {
+      await f.scan("solana:$solAddress?amount=1&reference=$reference");
+      await f.preview();
+      expect(f.fake.prepared?.solanaReferences, [reference]);
+    });
+
+    funded.test("with a reference leaves it for an address typed "
+        "after it", (f) async {
+      await f.scan("solana:$solAddress?amount=1&reference=$reference");
+      await f.type("mvines9iiHiQTysrwkJjGf2gb9Ex9jXJX8ns3qwf2kN");
+      await f.typeAmount("1");
+      await f.preview();
+      expect(f.fake.prepared?.solanaReferences, isEmpty);
+    });
+
+    solTokenCases.test("for SOL with an amount is refused on a token's "
+        "screen", (f) async {
+      await f.scan("solana:$solAddress?amount=1");
+      _expectRefused(f, "This payment request is for SOL, not USDT");
+    });
+
+    for (final (what, query) in [
+      ("a memo", "memo=Order-1"),
+      ("a reference", "reference=$reference"),
+    ]) {
+      solTokenCases.test("for SOL with $what is refused on a token's "
+          "screen", (f) async {
+        await f.scan("solana:$solAddress?$query");
+        _expectRefused(f, "This payment request is for SOL, not USDT");
+      });
+    }
+
+    solTokenCases.test("for another token is refused", (f) async {
+      await f.scan("solana:$solAddress?amount=1&spl-token=$solAddress");
       _expectRefused(f, "This payment request is for another token, not USDT");
     });
   });
