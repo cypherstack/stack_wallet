@@ -84,7 +84,7 @@ Future<bool> openTokenWallet(
     error: loading.error,
     stackTrace: loading.stackTrace,
   );
-  if (!loading.canPresentResult) return false;
+  if (!loading.canPresentResult || !context.mounted) return false;
   await showDialog<void>(
     barrierDismissible: false,
     context: context,
