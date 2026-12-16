@@ -83,6 +83,8 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
   static const maxAttemptsBeforeThrottling = 3;
   Timer? _timer;
 
+  bool _enterStartupWallet = false;
+
   Future<bool> _loadWallets(String? loadIntoWalletId) async {
     await ref
         .read(pWallets)
@@ -127,6 +129,7 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
           stackTrace: s,
         );
       }
+      _enterStartupWallet = true;
     }
 
     return true;
@@ -174,7 +177,7 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
           ),
         );
 
-        if (loadIntoWallet) {
+        if (_enterStartupWallet) {
           final walletId = widget.routeOnSuccessArguments as String;
 
           unawaited(
