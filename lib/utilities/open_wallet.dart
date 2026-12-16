@@ -46,6 +46,9 @@ Future<void> startWallet(Wallet wallet) => wallet is ExternalWallet
     : wallet.init();
 
 /// Returns false when [tokenWallet] cannot be initialized.
+///
+/// An Ethereum token counts as opened after the failure dialog: its view shows
+/// its balance and history, and only a send uses the contract.
 Future<bool> openTokenWallet(
   BuildContext context,
   WidgetRef ref,
@@ -87,6 +90,10 @@ Future<bool> openTokenWallet(
     context: context,
     builder: (context) => BasicDialog(
       title: "Failed to load token data",
+      message: tokenWallet is EthTokenWallet
+          ? "The token opens with its last known balance and history. "
+                "A send will try to load its data again."
+          : null,
       desktopHeight: double.infinity,
       desktopWidth: 450,
       rightButton: PrimaryButton(
@@ -95,5 +102,5 @@ Future<bool> openTokenWallet(
       ),
     ),
   );
-  return false;
+  return tokenWallet is EthTokenWallet;
 }

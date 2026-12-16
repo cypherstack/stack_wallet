@@ -149,58 +149,28 @@ class EthTokenWallet extends Wallet {
 
   @override
   Future<void> init() async {
+    await super.init();
+
+    final contractAddress = eth_wallet.EthereumAddress.fromHex(
+      tokenContract.address,
+    );
+
+    // first try to update the abi regardless just in case something has changed
     try {
-      await super.init();
-
-      final contractAddress = eth_wallet.EthereumAddress.fromHex(
-        tokenContract.address,
+      _tokenContract = await _updateTokenABI(
+        forContract: tokenContract,
+        usingContractAddress: contractAddress.eip55With0x,
       );
+    } catch (e, s) {
+      Logging.instance.w(
+        "$runtimeType _updateTokenABI(): ",
+        error: e,
+        stackTrace: s,
+      );
+    }
 
-      // first try to update the abi regardless just in case something has changed
-      try {
-        _tokenContract = await _updateTokenABI(
-          forContract: tokenContract,
-          usingContractAddress: contractAddress.eip55With0x,
-        );
-      } catch (e, s) {
-        Logging.instance.w(
-          "$runtimeType _updateTokenABI(): ",
-          error: e,
-          stackTrace: s,
-        );
-      }
-
-      try {
-        // try parse abi and extract transfer function
-        _deployedContract = web3dart.DeployedContract(
-          ContractAbiExtensions.fromJsonList(
-            jsonList: tokenContract.abi!,
-            name: tokenContract.name,
-          ),
-          contractAddress,
-        );
-        _sendFunction = _deployedContract.function('transfer');
-        // success
-        return;
-      } catch (_) {
-        // continue
-      }
-
-      // Some failure, try for proxy contract
-      final contractAddressResponse =
-          await EthereumAPI.getProxyTokenImplementationAddress(
-            contractAddress.eip55With0x,
-          );
-
-      if (contractAddressResponse.value != null) {
-        _tokenContract = await _updateTokenABI(
-          forContract: tokenContract,
-          usingContractAddress: contractAddressResponse.value!,
-        );
-      } else {
-        throw contractAddressResponse.exception!;
-      }
-
+    try {
+      // try parse abi and extract transfer function
       _deployedContract = web3dart.DeployedContract(
         ContractAbiExtensions.fromJsonList(
           jsonList: tokenContract.abi!,
@@ -208,15 +178,37 @@ class EthTokenWallet extends Wallet {
         ),
         contractAddress,
       );
-
       _sendFunction = _deployedContract.function('transfer');
-    } catch (e, s) {
-      Logging.instance.w(
-        "$runtimeType wallet failed init(): ",
-        error: e,
-        stackTrace: s,
-      );
+      // success
+      return;
+    } catch (_) {
+      // continue
     }
+
+    // Some failure, try for proxy contract
+    final contractAddressResponse =
+        await EthereumAPI.getProxyTokenImplementationAddress(
+          contractAddress.eip55With0x,
+        );
+
+    if (contractAddressResponse.value != null) {
+      _tokenContract = await _updateTokenABI(
+        forContract: tokenContract,
+        usingContractAddress: contractAddressResponse.value!,
+      );
+    } else {
+      throw contractAddressResponse.exception!;
+    }
+
+    _deployedContract = web3dart.DeployedContract(
+      ContractAbiExtensions.fromJsonList(
+        jsonList: tokenContract.abi!,
+        name: tokenContract.name,
+      ),
+      contractAddress,
+    );
+
+    _sendFunction = _deployedContract.function('transfer');
   }
 
   @override
