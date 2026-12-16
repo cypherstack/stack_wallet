@@ -22,6 +22,7 @@ import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/biometrics.dart';
 import '../../utilities/flutter_secure_storage_interface.dart';
+import '../../utilities/logger.dart';
 import '../../utilities/show_loading.dart';
 import '../../utilities/show_node_tor_settings_mismatch.dart';
 import '../../utilities/text_styles.dart';
@@ -123,7 +124,16 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
         loadFuture = wallet.init();
       }
 
-      await loadFuture;
+      try {
+        await loadFuture;
+      } catch (e, s) {
+        // The wallet view leads to the settings that can repair the wallet.
+        Logging.instance.e(
+          "Failed to open the startup wallet",
+          error: e,
+          stackTrace: s,
+        );
+      }
     }
 
     return true;
