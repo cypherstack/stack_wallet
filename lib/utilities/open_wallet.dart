@@ -21,6 +21,8 @@ import 'show_loading.dart';
 import 'show_node_tor_settings_mismatch.dart';
 import 'util.dart';
 
+final _loadingWalletIds = <String>{};
+
 /// Returns whether the caller can go on to the wallet view.
 Future<bool> openWallet(
   BuildContext context,
@@ -39,12 +41,15 @@ Future<bool> openWallet(
     allowCancel: true,
   );
   if (!canContinue || !context.mounted) return false;
+  // A second tap can land before the loading dialog covers the opener.
+  if (!_loadingWalletIds.add(wallet.walletId)) return false;
   await showLoading(
     whileFuture: startWallet(wallet),
     context: context,
     message: "Opening ${wallet.info.name}",
     rootNavigator: Util.isDesktop,
   );
+  _loadingWalletIds.remove(wallet.walletId);
   if (!context.mounted) {
     exitUnlessKeptSynced(wallet, wallet.prefs);
     return false;
