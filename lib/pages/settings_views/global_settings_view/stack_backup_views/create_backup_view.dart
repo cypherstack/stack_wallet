@@ -19,6 +19,7 @@ import 'package:zxcvbn/zxcvbn.dart';
 
 import '../../../../app_config.dart';
 import '../../../../providers/global/secure_store_provider.dart';
+import '../../../../providers/global/wallets_provider.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/assets.dart';
 import '../../../../utilities/constants.dart';
@@ -27,12 +28,14 @@ import '../../../../utilities/logger.dart';
 import '../../../../utilities/show_loading.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
+import '../../../../wallets/isar/providers/all_wallets_info_provider.dart';
 import '../../../../widgets/background.dart';
 import '../../../../widgets/conditional_parent.dart';
 import '../../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../../widgets/desktop/desktop_dialog.dart';
 import '../../../../widgets/desktop/primary_button.dart';
 import '../../../../widgets/desktop/secondary_button.dart';
+import '../../../../widgets/dialogs/basic_dialog.dart';
 import '../../../../widgets/progress_bar.dart';
 import '../../../../widgets/stack_dialog.dart';
 import '../../../../widgets/stack_text_field.dart';
@@ -73,12 +76,48 @@ class _RestoreFromFileViewState extends ConsumerState<CreateBackupView> {
         passwordRepeatController.text.isNotEmpty;
   }
 
+  /// What a backup made now leaves out, null when it leaves nothing out.
+  String? _leftOutOfBackup() {
+    final failedIds = ref.read(pWallets).failedWalletIds;
+    if (failedIds.isEmpty) return null;
+    final names = ref
+        .read(pAllWalletsInfo)
+        .where((e) => failedIds.contains(e.walletId))
+        .map((e) => e.name)
+        .join(", ");
+    return "These wallets failed to load and will be left out of the "
+        "backup: $names.";
+  }
+
+  Future<bool> _confirmIncompleteBackup() async {
+    final leftOut = _leftOutOfBackup();
+    if (leftOut == null) return true;
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => BasicDialog(
+            title: "Incomplete backup",
+            message: "$leftOut\n\nContinue?",
+            leftButton: SecondaryButton(
+              label: "Cancel",
+              onPressed: () => Navigator.of(context).pop(false),
+            ),
+            rightButton: PrimaryButton(
+              label: "Continue",
+              onPressed: () => Navigator.of(context).pop(true),
+            ),
+            flex: true,
+          ),
+        ) ??
+        false;
+  }
+
   Future<void> _createBackup() async {
     final String pathToSave = fileLocationController.text;
     final String passphrase = passwordController.text;
     final String repeatPassphrase = passwordRepeatController.text;
 
     if (validateFail(context, pathToSave, passphrase, repeatPassphrase)) return;
+    if (!await _confirmIncompleteBackup()) return;
 
     if (mounted) {
       Exception? ex;
@@ -96,6 +135,7 @@ class _RestoreFromFileViewState extends ConsumerState<CreateBackupView> {
 
           final backup = await SWB.createStackWalletJSON(
             secureStorage: ref.read(secureStoreProvider),
+            allowIncomplete: true,
           );
 
           final encryptedDataString = await SWB

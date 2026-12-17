@@ -62,15 +62,17 @@ class WalletListItem extends ConsumerWidget {
         ),
         onPressed: () async {
           // Check if we should show the wallets overview or open wallet directly.
+          final wallet = ref
+              .read(pWallets)
+              .wallets
+              .where((e) => e.info.coin == coin)
+              .firstOrNull;
           bool shouldShowWalletsOverview = walletCount > 1 || coin is Ethereum;
 
           // For Solana and other token-supporting coins, check if any wallet has tokens.
-          if (!shouldShowWalletsOverview && coin.hasTokenSupport) {
-            final wallet = ref
-                .read(pWallets)
-                .wallets
-                .firstWhere((e) => e.info.coin == coin);
-
+          if (wallet != null &&
+              !shouldShowWalletsOverview &&
+              coin.hasTokenSupport) {
             final tokenAddresses = ref.read(
               pWalletTokenAddresses(wallet.walletId),
             );
@@ -79,12 +81,9 @@ class WalletListItem extends ConsumerWidget {
             }
           }
 
-          if (walletCount == 1 && !shouldShowWalletsOverview) {
-            final wallet = ref
-                .read(pWallets)
-                .wallets
-                .firstWhere((e) => e.info.coin == coin);
-
+          if (wallet != null &&
+              walletCount == 1 &&
+              !shouldShowWalletsOverview) {
             if (!await openWallet(context, ref, wallet)) {
               return;
             }

@@ -123,6 +123,7 @@ class _FavoriteCardState extends ConsumerState<FavoriteCard> {
       ),
       child: GestureDetector(
         onTap: () async {
+          if (ref.read(pWallets).failedWalletIds.contains(walletId)) return;
           final wallet = ref.read(pWallets).getWallet(walletId);
 
           if (!await openWallet(context, ref, wallet)) {
@@ -211,6 +212,19 @@ class _FavoriteCardState extends ConsumerState<FavoriteCard> {
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (ref
+                              .watch(pWallets)
+                              .failedWalletIds
+                              .contains(walletId))
+                            Text(
+                              "Failed to load",
+                              style: STextStyles.itemSubtitle12(context)
+                                  .copyWith(
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .textFavoriteCard,
+                                  ),
+                            ),
                           FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(

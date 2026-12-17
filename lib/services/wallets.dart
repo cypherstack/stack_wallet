@@ -55,6 +55,9 @@ class Wallets {
 
   static bool hasLoaded = false;
 
+  /// Wallets of the database whose loading threw at startup.
+  final Set<String> failedWalletIds = {};
+
   final Map<String, Wallet> _wallets = {};
 
   Wallet getWallet(String walletId) {
@@ -663,7 +666,7 @@ class Wallets {
       return;
     }
 
-    final List<Future<String>> walletIDInitFutures = [];
+    final List<String> asyncWalletIds = [];
     final List<Future<void>> deleteFutures = [];
     final List<({Wallet wallet, bool shouldAutoSync})> walletsToInitLinearly =
         [];
@@ -696,10 +699,6 @@ class Wallets {
           // final txTracker =
           //     TransactionNotificationTracker(walletId: walletInfo.walletId);
 
-          final walletIdCompleter = Completer<String>();
-
-          walletIDInitFutures.add(walletIdCompleter.future);
-
           await Wallet.load(
             walletId: walletInfo.walletId,
             mainDB: mainDB,
@@ -709,10 +708,8 @@ class Wallets {
           ).then((wallet) {
             if (wallet is CryptonoteWallet) {
               // walletsToInitLinearly.add(Tuple2(manager, shouldSetAutoSync));
-
-              walletIdCompleter.complete("dummy_ignore");
             } else {
-              walletIdCompleter.complete(wallet.walletId);
+              asyncWalletIds.add(wallet.walletId);
             }
 
             _wallets[wallet.walletId] = wallet;
@@ -723,12 +720,10 @@ class Wallets {
         }
       } catch (e, s) {
         Logging.instance.w("$e $s", error: e, stackTrace: s);
+        failedWalletIds.add(walletInfo.walletId);
         continue;
       }
     }
-
-    final asyncWalletIds = await Future.wait(walletIDInitFutures);
-    asyncWalletIds.removeWhere((e) => e == "dummy_ignore");
 
     final List<String> idsToRefresh = [];
     final List<Future<void>> walletInitFutures = asyncWalletIds

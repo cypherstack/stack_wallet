@@ -221,6 +221,9 @@ class FailedWallets extends Fake implements Wallets {
   final Set<String> ids;
 
   @override
+  Set<String> get failedWalletIds => ids;
+
+  @override
   List<Wallet> get wallets => [];
 }
 

@@ -84,7 +84,10 @@ class DesktopWalletSummaryRow extends ConsumerStatefulWidget {
 class _DesktopWalletSummaryRowState
     extends ConsumerState<DesktopWalletSummaryRow> {
   bool get goStraightIntoWallet =>
-      Util.isDesktop && widget.walletCount == 1 && !widget.coin.hasTokenSupport;
+      Util.isDesktop &&
+      widget.walletCount == 1 &&
+      !widget.coin.hasTokenSupport &&
+      ref.read(pWallets).wallets.any((e) => e.cryptoCurrency == widget.coin);
 
   bool _buttonLock = false;
   Future<void> _onPressedSingleWalletDesktop() async {
@@ -169,9 +172,9 @@ class _DesktopWalletSummaryRowState
       child: RoundedWhiteContainer(
         padding: const EdgeInsets.all(20),
         hoverColor: Colors.transparent,
-        onPressed: goStraightIntoWallet
-            ? _onPressedSingleWalletDesktop
-            : _onPressed,
+        onPressed: () => goStraightIntoWallet
+            ? _onPressedSingleWalletDesktop()
+            : _onPressed(),
         child: Row(
           children: [
             Expanded(

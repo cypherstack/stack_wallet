@@ -33,6 +33,7 @@ import '../../wallets/wallet/wallet.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
+import '../../widgets/failed_wallet_card.dart';
 import '../../widgets/icon_widgets/x_icon.dart';
 import '../../widgets/master_wallet_card.dart';
 import '../../widgets/rounded_white_container.dart';
@@ -70,6 +71,7 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
   String _searchString = "";
 
   final Map<String, WalletListItemData> wallets = {};
+  List<WalletInfo> _failed = [];
 
   List<WalletListItemData> _filter(String searchTerm) {
     // clean out deleted wallets
@@ -128,6 +130,9 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
     final walletsData = ref.read(pAllWalletsInfo).toList();
 
     walletsData.removeWhere((e) => e.coin != widget.coin);
+    final failedIds = ref.read(pWallets).failedWalletIds;
+    _failed = walletsData.where((e) => failedIds.contains(e.walletId)).toList();
+    walletsData.removeWhere((e) => failedIds.contains(e.walletId));
 
     if (widget.coin is Ethereum) {
       for (final data in walletsData) {
@@ -335,8 +340,19 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
             child: Builder(
               builder: (context) {
                 final data = _filter(_searchString);
+                final failed = _failed
+                    .where(
+                      (e) =>
+                          _elementContains(e.name, _searchString.toLowerCase()),
+                    )
+                    .toList();
                 return ListView.separated(
                   itemBuilder: (_, index) {
+                    if (index >= data.length) {
+                      return FailedWalletCard(
+                        info: failed[index - data.length],
+                      );
+                    }
                     final entry = data[index];
                     final wallet = entry.wallet;
 
@@ -387,7 +403,7 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
                   },
                   separatorBuilder: (_, __) =>
                       SizedBox(height: isDesktop ? 10 : 8),
-                  itemCount: data.length,
+                  itemCount: data.length + failed.length,
                 );
               },
             ),

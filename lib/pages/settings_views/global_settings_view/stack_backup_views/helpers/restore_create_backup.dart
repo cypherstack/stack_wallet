@@ -214,11 +214,20 @@ abstract class SWB {
   }
 
   /// [secureStorage] parameter exposed for testing purposes
+  ///
+  /// A wallet that failed to load is left out of the backup: throws while
+  /// there is one, unless [allowIncomplete].
   static Future<Map<String, dynamic>> createStackWalletJSON({
     required SecureStorageInterface secureStorage,
+    bool allowIncomplete = false,
   }) async {
     Logging.instance.d("Starting createStackWalletJSON...");
     final _wallets = Wallets.sharedInstance;
+    if (!allowIncomplete && _wallets.failedWalletIds.isNotEmpty) {
+      throw Exception(
+        "Wallets that failed to load would be left out of the backup",
+      );
+    }
     final Map<String, dynamic> backupJson = {};
     final NodeService nodeService = NodeService(
       secureStorageInterface: secureStorage,
@@ -759,6 +768,8 @@ abstract class SWB {
     Logging.instance.d("SWB creating temp backup");
     final preRestoreJSON = await createStackWalletJSON(
       secureStorage: secureStorageInterface,
+      // A revert takes its wallet ids from the database.
+      allowIncomplete: true,
     );
     Logging.instance.d("SWB temp backup created");
 
