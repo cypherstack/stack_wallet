@@ -111,6 +111,9 @@ class Xelis extends ElectrumCurrency {
   bool get torSupport => false;
 
   @override
+  bool get appliesNodeTorSettings => false;
+
+  @override
   bool validateAddress(String address) {
     try {
       return libXelis.isAddressValid(address: address, network: network);

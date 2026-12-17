@@ -52,6 +52,9 @@ class Mimblewimblecoin extends Bip39Currency {
   int get minConfirms => 3;
 
   @override
+  bool get appliesNodeTorSettings => false;
+
+  @override
   bool validateAddress(String address) {
     // Use libmwc for address validation.
     return libMwc.validateSendAddress(address: address);

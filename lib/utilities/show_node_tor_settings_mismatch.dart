@@ -18,6 +18,7 @@ Future<bool> checkShowNodeTorSettingsMismatch({
   required NodeService nodeService,
   required bool allowCancel,
 }) async {
+  if (!currency.appliesNodeTorSettings) return true;
   final node =
       nodeService.getPrimaryNodeFor(currency: currency) ??
       currency.defaultNode(isPrimary: true);
