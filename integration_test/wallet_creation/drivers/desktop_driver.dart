@@ -69,8 +69,11 @@ class DesktopDriver extends PlatformDriver {
       Key('DesktopWalletSummaryRow_key_${wallet.cryptoCurrency.identifier}'),
     );
     await ui.revealListRow(row, find.byType(WalletSummaryTable));
+    final opensWalletList =
+        wallet.cryptoCurrency.hasTokenSupport ||
+        ui.tester.widget<DesktopWalletSummaryRow>(row).walletCount > 1;
     await ui.tap(row);
-    if (wallet.cryptoCurrency.hasTokenSupport) {
+    if (opensWalletList) {
       final card = find.byWidgetPredicate(
         (widget) =>
             widget is SimpleWalletCard &&

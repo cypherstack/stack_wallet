@@ -2,16 +2,28 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mockito/mockito.dart';
+import 'package:platform/platform.dart';
+import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/isar/stack_theme.dart';
+import 'package:stackwallet/pages/home_view/home_view.dart';
 import 'package:stackwallet/pages/pinpad_views/lock_screen_view.dart';
+import 'package:stackwallet/pages/wallet_view/wallet_view.dart';
 import 'package:stackwallet/providers/global/duress_provider.dart';
+import 'package:stackwallet/providers/global/node_service_provider.dart';
 import 'package:stackwallet/providers/global/prefs_provider.dart';
+import 'package:stackwallet/providers/global/wallets_provider.dart';
+import 'package:stackwallet/services/wallets.dart';
 import 'package:stackwallet/themes/stack_colors.dart';
 import 'package:stackwallet/themes/theme_service.dart';
 import 'package:stackwallet/utilities/biometrics.dart';
+import 'package:stackwallet/utilities/prefs.dart';
+import 'package:stackwallet/utilities/util.dart';
+import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/widgets/custom_pin_put/pin_keyboard.dart';
 
 import '../sample_data/theme_json.dart';
+import '../support/wallet_opening_fakes.dart';
+import '../wallets/support/xelis_test_fakes.dart';
 import '../widget_tests/custom_loading_overlay_test.mocks.dart';
 import '../widget_tests/node_options_sheet_test.mocks.dart';
 import '../widget_tests/support/platform_test_overrides.dart';
@@ -30,6 +42,42 @@ class SpyBiometrics extends Biometrics {
   }) async {
     calls += 1;
     return result;
+  }
+}
+
+class _LoadedWallets extends ConfirmationWallets {
+  _LoadedWallets(super.wallet);
+
+  @override
+  Future<void> load(Prefs prefs, MainDB mainDB, bool isDuress) async {}
+}
+
+class _NoWallets extends Fake implements Wallets {
+  @override
+  Future<void> load(Prefs prefs, MainDB mainDB, bool isDuress) async {}
+
+  @override
+  Wallet getWallet(String walletId) => throw Exception("not found");
+
+  @override
+  Object? get loadError => null;
+}
+
+/// Its loading failed as a whole.
+class _UnloadedWallets extends _NoWallets {
+  @override
+  Object? get loadError => Exception("database unreadable");
+}
+
+class _FirstLoadWallets extends _NoWallets {
+  _FirstLoadWallets(this.firstLoad);
+
+  final Future<void> Function() firstLoad;
+  var loadings = 0;
+
+  @override
+  Future<void> load(Prefs prefs, MainDB mainDB, bool isDuress) async {
+    if (loadings++ == 0) await firstLoad();
   }
 }
 
@@ -60,6 +108,9 @@ void main() {
     required List<Override> overrides,
     required bool isDuress,
     VoidCallback? onSuccess,
+    String routeOnSuccess = '/unlocked',
+    String? startupWalletId,
+    bool isInitialAppLogin = false,
   }) async {
     final mockThemeService = MockThemeService();
     final theme = StackTheme.fromJson(json: lightThemeJsonMap);
@@ -84,9 +135,13 @@ void main() {
           theme: buildTheme(),
           routes: {
             '/unlocked': (_) => const Scaffold(body: Text('unlocked route')),
+            HomeView.routeName: (_) => const Text('home view'),
+            WalletView.routeName: (_) => const Text('wallet view'),
           },
           home: LockscreenView(
-            routeOnSuccess: '/unlocked',
+            routeOnSuccess: routeOnSuccess,
+            routeOnSuccessArguments: startupWalletId,
+            isInitialAppLogin: isInitialAppLogin,
             biometricsAuthenticationTitle: 'Unlock wallet',
             biometricsLocalizedReason: 'Unlock Stack Wallet',
             biometricsCancelButtonString: 'Cancel',
@@ -223,5 +278,118 @@ void main() {
     expect(find.text('unlocked route'), findsNothing);
 
     verifyNever(prefs.lastUnlocked = any);
+  });
+
+  Future<void> pumpStartupLock(
+    WidgetTester tester,
+    Wallets wallets,
+    String startupWalletId, {
+    bool useTor = false,
+  }) async {
+    final previousPlatform = Util.layoutPlatform;
+    addTearDown(() => Util.layoutPlatform = previousPlatform);
+    Util.layoutPlatform = FakePlatform(operatingSystem: 'android');
+    final prefs = MockPrefs();
+    final platformOverrides = await createPlatformTestOverrides(
+      secureStorageEntries: {kPinKey: '1234'},
+    );
+
+    stubPrefs(prefs);
+    when(prefs.useTor).thenReturn(useTor);
+
+    await pumpLockscreenView(
+      tester,
+      prefs: prefs,
+      biometrics: SpyBiometrics(),
+      overrides: [
+        ...platformOverrides.overrides,
+        pWallets.overrideWithValue(wallets),
+        nodeServiceChangeNotifierProvider.overrideWithValue(FakeNodeService()),
+      ],
+      isDuress: false,
+      routeOnSuccess: HomeView.routeName,
+      startupWalletId: startupWalletId,
+      isInitialAppLogin: true,
+    );
+  }
+
+  Future<void> unlockInto(
+    WidgetTester tester,
+    Wallets wallets,
+    String startupWalletId, {
+    bool useTor = false,
+  }) async {
+    await pumpStartupLock(tester, wallets, startupWalletId, useTor: useTor);
+    await enterAndSubmitPin(tester, '1234');
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+
+  testWidgets('a startup wallet that fails to open is still entered', (
+    tester,
+  ) async {
+    final wallet = UnopenableWallet();
+    await unlockInto(tester, _LoadedWallets(wallet), wallet.walletId);
+    await tester.pumpAndSettle();
+
+    expect(find.text('wallet view'), findsOneWidget);
+  });
+
+  for (final (button, view, inits) in [
+    ('Continue', 'wallet view', 1),
+    ('Cancel', 'home view', 0),
+  ]) {
+    testWidgets('$button on the Tor warning of a startup wallet leads to the '
+        '$view', (tester) async {
+      final wallet = TorlessWallet();
+      await unlockInto(
+        tester,
+        _LoadedWallets(wallet),
+        wallet.walletId,
+        useTor: true,
+      );
+      await tester.tap(find.text(button));
+      await tester.pumpAndSettle();
+
+      expect(find.text(view), findsOneWidget);
+      expect(wallet.inits, inits);
+    });
+  }
+
+  testWidgets('a startup wallet that is not loaded leads to the home view', (
+    tester,
+  ) async {
+    await unlockInto(tester, _NoWallets(), 'hidden wallet');
+    await tester.pumpAndSettle();
+
+    expect(find.text('home view'), findsOneWidget);
+  });
+
+  testWidgets('a failed wallet loading shows its error, then the app opens', (
+    tester,
+  ) async {
+    await unlockInto(tester, _UnloadedWallets(), 'wallet');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Wallets could not be loaded'), findsOneWidget);
+    expect(find.textContaining('database unreadable'), findsOneWidget);
+    expect(find.text('home view'), findsNothing);
+
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('home view'), findsOneWidget);
+  });
+
+  testWidgets('a PIN submitted during an unlock is ignored', (tester) async {
+    final wallets = _FirstLoadWallets(
+      () => Future<void>.delayed(const Duration(seconds: 1)),
+    );
+    await pumpStartupLock(tester, wallets, 'wallet');
+    await enterAndSubmitPin(tester, '1234');
+    await tester.tap(find.byType(SubmitKey));
+    await tester.pumpAndSettle(const Duration(seconds: 1));
+
+    expect(wallets.loadings, 1);
+    expect(find.byType(LockscreenView, skipOffstage: false), findsNothing);
   });
 }

@@ -93,6 +93,12 @@ class ConfirmationWallets extends Fake implements Wallets {
   final Wallet wallet;
   @override
   Wallet getWallet(String walletId) => wallet;
+
+  @override
+  List<Wallet> get wallets => [wallet];
+
+  @override
+  Object? get loadError => null;
 }
 
 class ConfirmationPrefs extends ChangeNotifier implements Prefs {

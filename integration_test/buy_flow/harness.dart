@@ -148,6 +148,7 @@ class BuyFlowTest {
   final TestUI ui;
   final coin = Bitcoin(CryptoCurrencyNetwork.main);
   late final ProviderContainer _app;
+  ProviderContainer get container => _app;
 
   static const _addressField = Key('buyViewReceiveAddressFieldKey');
 
