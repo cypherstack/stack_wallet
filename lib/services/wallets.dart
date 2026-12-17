@@ -728,12 +728,21 @@ class Wallets {
     final List<String> idsToRefresh = [];
     final List<Future<void>> walletInitFutures = asyncWalletIds
         .map(
-          (id) => _wallets[id]!.init().then((_) {
-            if (shouldSyncAllOnceOnStartup ||
-                walletIdsToSyncOnceOnStartup.contains(id)) {
-              idsToRefresh.add(id);
-            }
-          }),
+          (id) => _wallets[id]!
+              .init()
+              .then((_) {
+                if (shouldSyncAllOnceOnStartup ||
+                    walletIdsToSyncOnceOnStartup.contains(id)) {
+                  idsToRefresh.add(id);
+                }
+              })
+              .catchError(
+                (Object e, StackTrace s) => Logging.instance.e(
+                  "Failed to initialize wallet $id",
+                  error: e,
+                  stackTrace: s,
+                ),
+              ),
         )
         .toList();
 
