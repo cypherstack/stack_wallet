@@ -36,7 +36,7 @@ class EthTokenWallet extends Wallet {
   EthContract _tokenContract;
 
   late web3dart.DeployedContract _deployedContract;
-  late web3dart.ContractFunction _sendFunction;
+  web3dart.ContractFunction? _sendFunction;
 
   // ===========================================================================
 
@@ -213,6 +213,9 @@ class EthTokenWallet extends Wallet {
 
   @override
   Future<TxData> prepareSend({required TxData txData}) async {
+    // A failed init leaves the contract unloaded.
+    if (_sendFunction == null) await init();
+
     final amount = txData.recipients!.first.amount;
     final address = txData.recipients!.first.address;
 
@@ -240,7 +243,7 @@ class EthTokenWallet extends Wallet {
         txData.ethEIP1559Fee?.gasLimit ?? kEthereumTokenMinGasLimit;
     final tx = web3dart.Transaction.callContract(
       contract: _deployedContract,
-      function: _sendFunction,
+      function: _sendFunction!,
       parameters: [eth_wallet.EthereumAddress.fromHex(address), amount.raw],
       maxGas: gasLimit,
       nonce: prep.nonce,
