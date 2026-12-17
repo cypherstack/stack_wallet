@@ -14,6 +14,7 @@ import '../wallets/wallet/wallet.dart';
 import '../widgets/desktop/primary_button.dart';
 import '../widgets/dialogs/basic_dialog.dart';
 import 'logger.dart';
+import 'logout_wallet.dart';
 import 'show_loading.dart';
 import 'show_node_tor_settings_mismatch.dart';
 import 'util.dart';
@@ -39,6 +40,7 @@ Future<bool> openWallet(
     rootNavigator: Util.isDesktop,
   );
   if (!context.mounted) {
+    exitUnlessKeptSynced(wallet, wallet.prefs);
     return false;
   }
   return true;

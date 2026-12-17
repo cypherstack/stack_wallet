@@ -6,9 +6,11 @@ import '../providers/global/active_wallet_provider.dart';
 import '../providers/global/auto_swb_service_provider.dart';
 import '../providers/providers.dart';
 import '../providers/ui/transaction_filter_provider.dart';
+import '../wallets/wallet/wallet.dart';
 import 'enums/backup_frequency_type.dart';
 import 'enums/sync_type_enum.dart';
 import 'logger.dart';
+import 'prefs.dart';
 
 void logoutWallet(WidgetRef ref, String walletId) {
   clearCurrentWallet(ref);
@@ -30,6 +32,10 @@ void logoutWallet(WidgetRef ref, String walletId) {
     unawaited(ref.read(autoSWBServiceProvider).doBackup());
   }
 
+  exitUnlessKeptSynced(wallet, prefs);
+}
+
+void exitUnlessKeptSynced(Wallet wallet, Prefs prefs) {
   switch (prefs.syncType) {
     case SyncingType.currentWalletOnly:
       unawaited(wallet.exit());
