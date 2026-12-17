@@ -9,7 +9,7 @@
 //
 // (or -d linux / -d windows). Linux needs a desktop session, because
 // notifications use D-Bus. A test with `phone: true` needs a screen under
-// 800 px wide and an unlocked Secret Service keyring.
+// 800 px wide. It keeps secure storage in memory for that test process.
 //
 // Each test launches the real app against a throwaway folder, sets a password
 // through the UI and points Bitcoin at a fake ElectrumX server on this
@@ -27,6 +27,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:isar_community/isar.dart';
@@ -59,7 +60,6 @@ import 'package:window_size/window_size.dart';
 import '../wallet_creation/drivers/desktop_driver.dart';
 import '../wallet_creation/drivers/mobile_driver.dart';
 import '../wallet_creation/drivers/platform_driver.dart';
-import '../wallet_creation/storage.dart';
 import '../wallet_creation/ui.dart';
 import 'fake_electrumx.dart';
 
@@ -103,14 +103,8 @@ void buyFlowTest(
         }
       }
       if (phone) {
-        expect(
-          await mobileStore.readAll(),
-          isEmpty,
-          reason:
-              'The keyring item of account "<application id>.secureStorage" '
-              'already holds secrets',
-        );
-        addTearDown(mobileStore.deleteAll);
+        // The temporary data directory doesn't isolate the host keyring.
+        FlutterSecureStorage.setMockInitialValues(<String, String>{});
       }
       final temp = await Directory.systemTemp.createTemp(
         'stack_buy_flow_test_',
