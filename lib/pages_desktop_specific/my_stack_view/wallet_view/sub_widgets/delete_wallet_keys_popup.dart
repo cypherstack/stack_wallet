@@ -16,16 +16,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../notifications/show_flush_bar.dart';
 import '../../../../pages/add_wallet_views/new_wallet_recovery_phrase_view/sub_widgets/mnemonic_table.dart';
-import '../../../../providers/global/secure_store_provider.dart';
-import '../../../../providers/global/wallets_provider.dart';
+import '../../../../pages/settings_views/wallet_settings_view/wallet_settings_wallet_settings/delete_wallet.dart';
 import '../../../../route_generator.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/assets.dart';
 import '../../../../utilities/clipboard_interface.dart';
-import '../../../../utilities/logger.dart';
-import '../../../../utilities/logout_wallet.dart';
 import '../../../../utilities/text_styles.dart';
-import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../widgets/desktop/desktop_dialog.dart';
 import '../../../../widgets/desktop/desktop_dialog_close_button.dart';
 import '../../../../widgets/desktop/primary_button.dart';
@@ -148,7 +144,7 @@ class _DeleteWalletKeysPopup extends ConsumerState<DeleteWalletKeysPopup> {
                     label: "Continue",
                     onPressed: () async {
                       await Navigator.of(context).push(
-                        RouteGenerator.getRoute(
+                        RouteGenerator.getRoute<void>(
                           builder: (context) {
                             return ConfirmDelete(walletId: _walletId);
                           },
@@ -217,24 +213,13 @@ class _ConfirmDeleteState extends ConsumerState<ConfirmDelete> {
                     buttonHeight: ButtonHeight.xl,
                     label: "Continue",
                     onPressed: () async {
-                      clearCurrentWallet(ref);
-                      try {
-                        await ref
-                            .read(pWallets)
-                            .deleteWallet(
-                              ref.read(pWalletInfo(widget.walletId)),
-                              ref.read(secureStoreProvider),
-                            );
-                      } catch (e, s) {
-                        Logging.instance.f(
-                          "Wallet deletion errors",
-                          error: e,
-                          stackTrace: s,
-                        );
-                      }
-
+                      final deleted = await deleteWalletWithProgress(
+                        context,
+                        ref,
+                        widget.walletId,
+                      );
                       if (context.mounted) {
-                        Navigator.of(context, rootNavigator: true).pop(true);
+                        Navigator.of(context, rootNavigator: true).pop(deleted);
                       }
                     },
                   ),

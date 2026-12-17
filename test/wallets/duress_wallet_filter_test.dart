@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_community/isar.dart';
+import 'package:stackwallet/db/hive/db.dart';
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/providers/global/duress_provider.dart';
@@ -87,5 +88,71 @@ void main() {
         'not-favourite',
       );
     }
+
+    // An unloaded wallet is unavailable even if its record is marked
+    // visible in duress mode. The underlying lists must stay intact.
+    container.read(pUnavailableWalletIds.notifier).state = {'visible'};
+    expect(container.read(pAllWalletsInfo), hasLength(2));
+    expect(
+      container.read(pFavouriteWalletInfos(true)).single.walletId,
+      'hidden',
+    );
+    container.read(pDuress.notifier).state = true;
+    expect(container.read(pAllWalletsInfo), isEmpty);
+    expect(container.read(pFavouriteWalletInfos(true)), isEmpty);
+    expect(all, hasLength(3));
+    expect(favourites, hasLength(2));
+  });
+
+  test('wallet lists track queue changes without an Isar write', () async {
+    await initializeTestIsar();
+    final directory = await Directory.systemTemp.createTemp('queued-wallets-');
+    final hive = DB.instance.hive..init(directory.path);
+    final queue = await hive.openBox<String>(DB.boxNameWalletsToDeleteOnStart);
+    final isar = await Isar.open(
+      [WalletInfoSchema],
+      directory: directory.path,
+      name: 'queued-wallets',
+      inspector: false,
+    );
+    addTearDown(() async {
+      await isar.close();
+      await hive.close();
+      await directory.delete(recursive: true);
+    });
+    await MainDB.instance.initMainDB(mock: isar);
+    await isar.writeTxn(
+      () => isar.walletInfo.putAll([
+        for (final id in ['pending', 'keep'])
+          WalletInfo(
+            walletId: id,
+            name: id,
+            coinName: 'bitcoin',
+            mainAddressType: AddressType.p2wpkh,
+            favouriteOrderIndex: 0,
+          ),
+      ]),
+    );
+    await queue.add('pending');
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final all = container.listen(pAllWalletsInfo, (_, __) {});
+    final favourites = container.listen(
+      pFavouriteWalletInfos(true),
+      (_, __) {},
+    );
+    expect(all.read().single.walletId, 'keep');
+    expect(favourites.read().single.walletId, 'keep');
+    await container.pump();
+
+    final key = await queue.add('keep');
+    await container.pump();
+    expect(all.read(), isEmpty);
+    expect(favourites.read(), isEmpty);
+
+    await queue.delete(key);
+    await container.pump();
+    expect(all.read().single.walletId, 'keep');
+    expect(favourites.read().single.walletId, 'keep');
   });
 }

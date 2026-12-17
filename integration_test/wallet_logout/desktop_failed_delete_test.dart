@@ -1,25 +1,28 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:stackwallet/providers/global/active_wallet_provider.dart';
+import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/delete_wallet_keys_popup.dart';
 
 import '../buy_flow/harness.dart';
 import '../wallet_creation/drivers/desktop_driver.dart';
 import 'steps.dart';
 
 void main() {
-  buyFlowTest('a wallet whose deletion failed can be left', (t) async {
+  buyFlowTest('failed deletion returns to My Stack after confirmation', (
+    t,
+  ) async {
     await t.launch();
     final driver = DesktopDriver(t.ui);
     final app = await openWallet(t, driver);
 
-    t.ui.stage = 'fail the deletion';
-    await failDeletion(t, app);
-
-    t.ui.stage = 'leave with the back button';
-    await driver.backToHome();
-    await t.ui.until(
-      () => driver.walletScreen.evaluate().isEmpty,
-      'the wallet to leave the screen',
+    t.ui.stage = 'confirm deletion with unavailable storage';
+    await openDesktopDeleteConfirmation(t);
+    await expectFailedDeletion(
+      t,
+      app,
+      driver,
+      find.descendant(
+        of: find.byType(ConfirmDelete),
+        matching: find.text('Continue'),
+      ),
     );
-    expect(app.read(currentWalletIdProvider), isNull);
   });
 }

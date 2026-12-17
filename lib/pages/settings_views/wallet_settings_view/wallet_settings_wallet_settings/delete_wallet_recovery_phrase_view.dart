@@ -17,13 +17,10 @@ import 'package:flutter_svg/svg.dart';
 
 import '../../../../app_config.dart';
 import '../../../../notifications/show_flush_bar.dart';
-import '../../../../providers/global/secure_store_provider.dart';
-import '../../../../providers/global/wallets_provider.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/assets.dart';
 import '../../../../utilities/clipboard_interface.dart';
 import '../../../../utilities/constants.dart';
-import '../../../../utilities/logout_wallet.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
@@ -33,11 +30,10 @@ import '../../../../widgets/custom_buttons/simple_copy_button.dart';
 import '../../../../widgets/desktop/primary_button.dart';
 import '../../../../widgets/detail_item.dart';
 import '../../../../widgets/rounded_white_container.dart';
-import '../../../../widgets/stack_dialog.dart';
 import '../../../add_wallet_views/new_wallet_recovery_phrase_view/sub_widgets/mnemonic_table.dart';
-import '../../../home_view/home_view.dart';
 import '../../../wallet_view/transaction_views/tx_v2/transaction_v2_details_view.dart'
     as tdv;
+import 'delete_wallet.dart';
 
 class DeleteWalletRecoveryPhraseView extends ConsumerStatefulWidget {
   const DeleteWalletRecoveryPhraseView({
@@ -73,55 +69,12 @@ class _DeleteWalletRecoveryPhraseViewState
   late ClipboardInterface _clipboardInterface;
 
   bool _lock = false;
-  void _continuePressed() {
-    if (_lock) {
-      return;
-    }
+
+  Future<void> _continuePressed() async {
+    if (_lock) return;
     _lock = true;
     try {
-      showDialog<dynamic>(
-        barrierDismissible: true,
-        context: context,
-        builder: (_) => StackDialog(
-          title: "Thanks! Your wallet will be deleted.",
-          leftButton: TextButton(
-            style: Theme.of(context)
-                .extension<StackColors>()!
-                .getSecondaryEnabledButtonStyle(context),
-            onPressed: () {
-              Navigator.pop(context);
-            },
-            child: Text(
-              "Cancel",
-              style: STextStyles.button(context).copyWith(
-                color: Theme.of(context)
-                    .extension<StackColors>()!
-                    .accentColorDark,
-              ),
-            ),
-          ),
-          rightButton: TextButton(
-            style: Theme.of(context)
-                .extension<StackColors>()!
-                .getPrimaryEnabledButtonStyle(context),
-            onPressed: () async {
-              clearCurrentWallet(ref);
-              await ref
-                  .read(pWallets)
-                  .deleteWallet(
-                    ref.read(pWalletInfo(widget.walletId)),
-                    ref.read(secureStoreProvider),
-                  );
-
-              if (mounted) {
-                Navigator.of(context)
-                    .popUntil(ModalRoute.withName(HomeView.routeName));
-              }
-            },
-            child: Text("Ok", style: STextStyles.button(context)),
-          ),
-        ),
-      );
+      await confirmMobileWalletDeletion(context, ref, widget.walletId);
     } finally {
       _lock = false;
     }
