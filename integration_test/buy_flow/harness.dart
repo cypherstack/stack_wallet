@@ -8,8 +8,8 @@
 //   flutter test -d macos integration_test/buy_flow/taproot_wallet_test.dart
 //
 // (or -d linux / -d windows). Linux needs a desktop session, because
-// notifications use D-Bus, and a screen at least 800 px wide, otherwise the
-// app uses its mobile UI.
+// notifications use D-Bus. A test with `phone: true` needs a screen under
+// 800 px wide and an unlocked Secret Service keyring.
 //
 // Each test launches the real app against a throwaway folder, sets a password
 // through the UI and points Bitcoin at a fake ElectrumX server on this
@@ -32,6 +32,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:isar_community/isar.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:platform/platform.dart' show FakePlatform;
 import 'package:stackwallet/main.dart' as app;
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/keys/view_only_wallet_data.dart';
@@ -47,13 +48,18 @@ import 'package:stackwallet/services/event_bus/global_event_bus.dart';
 import 'package:stackwallet/services/notifications_api.dart';
 import 'package:stackwallet/services/wallets.dart';
 import 'package:stackwallet/utilities/stack_file_system.dart';
+import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/impl/bitcoin_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/extended_keys_interface.dart';
+import 'package:window_size/window_size.dart';
 
 import '../wallet_creation/drivers/desktop_driver.dart';
+import '../wallet_creation/drivers/mobile_driver.dart';
+import '../wallet_creation/drivers/platform_driver.dart';
+import '../wallet_creation/storage.dart';
 import '../wallet_creation/ui.dart';
 import 'fake_electrumx.dart';
 
@@ -74,14 +80,38 @@ const segwitAddress1 =
 const taprootAddress0 =
     'bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr'; // m/86'/0'/0'/0/0
 
+/// With [phone], the test drives the mobile UI.
 void buyFlowTest(
   String description,
-  Future<void> Function(BuyFlowTest t) body,
-) {
+  Future<void> Function(BuyFlowTest t) body, {
+  bool phone = false,
+}) {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
     description,
     (tester) async {
+      if (Platform.isLinux) {
+        final screen = await getCurrentScreen();
+        final narrow = screen != null && screen.frame.width < 800;
+        if (phone && !narrow) {
+          markTestSkipped('The mobile UI needs a screen under 800 px wide');
+          return;
+        }
+        if (!phone && narrow) {
+          // A platform where the app shows its desktop UI on any screen.
+          Util.layoutPlatform = FakePlatform(operatingSystem: 'windows');
+        }
+      }
+      if (phone) {
+        expect(
+          await mobileStore.readAll(),
+          isEmpty,
+          reason:
+              'The keyring item of account "<application id>.secureStorage" '
+              'already holds secrets',
+        );
+        addTearDown(mobileStore.deleteAll);
+      }
       final temp = await Directory.systemTemp.createTemp(
         'stack_buy_flow_test_',
       );
@@ -90,7 +120,7 @@ void buyFlowTest(
         Bitcoin(CryptoCurrencyNetwork.main),
       );
       try {
-        await body(BuyFlowTest._(tester, temp.path, electrumX));
+        await body(BuyFlowTest._(tester, temp.path, electrumX, phone));
       } finally {
         for (final wallet in Wallets.sharedInstance.wallets) {
           wallet.shouldAutoSync = false;
@@ -104,17 +134,20 @@ void buyFlowTest(
         await temp.delete(recursive: true);
       } on FileSystemException catch (_) {}
     },
-    skip: !(Platform.isLinux || Platform.isMacOS || Platform.isWindows),
+    skip: phone
+        ? !Platform.isLinux
+        : !(Platform.isLinux || Platform.isMacOS || Platform.isWindows),
     timeout: const Timeout(Duration(minutes: 10)),
   );
 }
 
 class BuyFlowTest {
-  BuyFlowTest._(this.tester, this._temp, this.electrumX)
+  BuyFlowTest._(this.tester, this._temp, this.electrumX, this._phone)
     : ui = TestUI(tester, reportPrefix: 'BUY_FLOW_');
 
   final WidgetTester tester;
   final String _temp;
+  final bool _phone;
 
   /// The server every Bitcoin wallet of the test talks to.
   final FakeElectrumX electrumX;
@@ -132,14 +165,18 @@ class BuyFlowTest {
     ui.errorLog = File(p.join(_temp, 'failure.txt'));
     // Keep the real notification plugin but avoid OS permission dialogs.
     await NotificationApi.init(requestPermissions: false);
-    await tester.binding.setSurfaceSize(const Size(1920, 1080));
+    if (_phone) {
+      setWindowFrame(const Rect.fromLTWH(0, 0, 480, 960));
+    } else {
+      await tester.binding.setSurfaceSize(const Size(1920, 1080));
+    }
     runZonedGuarded(
       () => app.main(const []),
       (error, stack) => ui.errors.add(error),
     );
 
     ui.stage = 'first launch';
-    final driver = DesktopDriver(ui);
+    final PlatformDriver driver = _phone ? MobileDriver(ui) : DesktopDriver(ui);
     await ui.waitFor(find.byType(IntroView));
     await ui.tap(find.byType(GetStartedButton));
     await ui.waitFor(find.byType(StackPrivacyCalls));
