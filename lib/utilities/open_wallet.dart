@@ -17,6 +17,7 @@ import '../widgets/dialogs/basic_dialog.dart';
 import '../widgets/dialogs/tor_warning_dialog.dart';
 import 'logger.dart';
 import 'logout_wallet.dart';
+import 'route_presentation.dart';
 import 'show_loading.dart';
 import 'show_node_tor_settings_mismatch.dart';
 import 'util.dart';
@@ -43,6 +44,8 @@ Future<bool> openWallet(
   if (!canContinue || !context.mounted) return false;
   // A second tap can land before the loading dialog covers the opener.
   if (!_loadingWalletIds.add(wallet.walletId)) return false;
+  final opener = modalRouteOfUnwatched(context);
+  final isOpenerOnTop = opener?.isCurrent ?? false;
   await showLoading(
     whileFuture: startWallet(wallet),
     context: context,
@@ -51,6 +54,11 @@ Future<bool> openWallet(
   );
   _loadingWalletIds.remove(wallet.walletId);
   if (!context.mounted) {
+    exitUnlessKeptSynced(wallet, wallet.prefs);
+    return false;
+  }
+  // The pop of a caller reaches the route on top of the opener.
+  if (isOpenerOnTop && !opener!.isCurrent) {
     exitUnlessKeptSynced(wallet, wallet.prefs);
     return false;
   }
