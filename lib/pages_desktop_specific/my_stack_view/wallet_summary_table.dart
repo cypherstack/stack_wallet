@@ -29,7 +29,6 @@ import '../../widgets/breathing.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/desktop/desktop_dialog.dart';
 import '../../widgets/desktop/desktop_dialog_close_button.dart';
-import '../../widgets/dialogs/tor_warning_dialog.dart';
 import '../../widgets/rounded_white_container.dart';
 import 'wallet_view/desktop_wallet_view.dart';
 
@@ -84,24 +83,6 @@ class DesktopWalletSummaryRow extends ConsumerStatefulWidget {
 
 class _DesktopWalletSummaryRowState
     extends ConsumerState<DesktopWalletSummaryRow> {
-  Future<void> _checkTor() async {
-    if (ref.read(prefsChangeNotifierProvider).useTor) {
-      // ... and if the coin supports Tor.
-      if (!widget.coin.torSupport) {
-        // If not, show a Tor warning dialog.
-        final shouldContinue =
-            await showDialog<bool>(
-              context: context,
-              builder: (_) => TorWarningDialog(coin: widget.coin),
-            ) ??
-            false;
-        if (!shouldContinue) {
-          return;
-        }
-      }
-    }
-  }
-
   bool get goStraightIntoWallet =>
       Util.isDesktop && widget.walletCount == 1 && !widget.coin.hasTokenSupport;
 
@@ -110,25 +91,20 @@ class _DesktopWalletSummaryRowState
     if (_buttonLock) return;
     _buttonLock = true;
     try {
-      await _checkTor();
+      final wallet = ref
+          .read(pWallets)
+          .wallets
+          .firstWhere(
+            (e) => e.cryptoCurrency.identifier == widget.coin.identifier,
+          );
+
+      if (!await openWallet(context, ref, wallet)) {
+        return;
+      }
 
       if (mounted) {
-        final wallet = ref
-            .read(pWallets)
-            .wallets
-            .firstWhere(
-              (e) => e.cryptoCurrency.identifier == widget.coin.identifier,
-            );
-
-        if (!await openWallet(context, ref, wallet)) {
-          return;
-        }
-
-        if (mounted) {
-          await Navigator.of(
-            context,
-          ).pushNamed(DesktopWalletView.routeName, arguments: wallet.walletId);
-        }
+        await Navigator.of(context)
+            .pushNamed(DesktopWalletView.routeName, arguments: wallet.walletId);
       }
     } finally {
       _buttonLock = false;
@@ -139,48 +115,43 @@ class _DesktopWalletSummaryRowState
     if (_buttonLock) return;
     _buttonLock = true;
     try {
-      // Check if Tor is enabled...
-      await _checkTor();
-
-      if (mounted) {
-        await showDialog<void>(
-          context: context,
-          builder: (_) => DesktopDialog(
-            maxHeight: 600,
-            maxWidth: 700,
-            child: Column(
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(left: 32),
-                      child: Text(
-                        "${widget.coin.prettyName} (${widget.coin.ticker}) wallets",
-                        style: STextStyles.desktopH3(context),
-                      ),
-                    ),
-                    const DesktopDialogCloseButton(),
-                  ],
-                ),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.only(
-                      left: 32,
-                      right: 32,
-                      bottom: 32,
-                    ),
-                    child: WalletsOverview(
-                      coin: widget.coin,
-                      navigatorState: Navigator.of(context),
+      await showDialog<void>(
+        context: context,
+        builder: (_) => DesktopDialog(
+          maxHeight: 600,
+          maxWidth: 700,
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(left: 32),
+                    child: Text(
+                      "${widget.coin.prettyName} (${widget.coin.ticker}) wallets",
+                      style: STextStyles.desktopH3(context),
                     ),
                   ),
+                  const DesktopDialogCloseButton(),
+                ],
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(
+                    left: 32,
+                    right: 32,
+                    bottom: 32,
+                  ),
+                  child: WalletsOverview(
+                    coin: widget.coin,
+                    navigatorState: Navigator.of(context),
+                  ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        );
-      }
+        ),
+      );
     } finally {
       _buttonLock = false;
     }

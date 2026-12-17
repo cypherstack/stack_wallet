@@ -24,7 +24,6 @@ import '../../../utilities/open_wallet.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
-import '../../../widgets/dialogs/tor_warning_dialog.dart';
 import '../../../widgets/rounded_white_container.dart';
 import '../../wallet_view/wallet_view.dart';
 import '../wallets_overview.dart';
@@ -62,23 +61,6 @@ class WalletListItem extends ConsumerWidget {
           ),
         ),
         onPressed: () async {
-          // Check if Tor is enabled...
-          if (ref.read(prefsChangeNotifierProvider).useTor) {
-            // ... and if the coin supports Tor.
-            if (!coin.torSupport) {
-              // If not, show a Tor warning dialog.
-              final shouldContinue =
-                  await showDialog<bool>(
-                    context: context,
-                    builder: (_) => TorWarningDialog(coin: coin),
-                  ) ??
-                  false;
-              if (!shouldContinue) {
-                return;
-              }
-            }
-          }
-
           // Check if we should show the wallets overview or open wallet directly.
           bool shouldShowWalletsOverview = walletCount > 1 || coin is Ethereum;
 

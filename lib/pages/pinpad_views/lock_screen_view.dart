@@ -102,6 +102,11 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
         // wallet isn't marked as duress, continue without loading into it
         return true;
       }
+      // A cancelled Tor warning leads to the home view.
+      if (!mounted ||
+          !await showTorSupportWarning(context, ref, wallet.cryptoCurrency)) {
+        return true;
+      }
 
       final canContinue =
           mounted &&

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/isar/models/contract.dart';
 import '../providers/providers.dart';
+import '../wallets/crypto_currency/crypto_currency.dart';
 import '../wallets/isar/providers/eth/current_token_wallet_provider.dart';
 import '../wallets/isar/providers/solana/current_sol_token_wallet_provider.dart';
 import '../wallets/wallet/impl/sub_wallets/eth_token_wallet.dart';
@@ -13,6 +14,7 @@ import '../wallets/wallet/intermediate/external_wallet.dart';
 import '../wallets/wallet/wallet.dart';
 import '../widgets/desktop/primary_button.dart';
 import '../widgets/dialogs/basic_dialog.dart';
+import '../widgets/dialogs/tor_warning_dialog.dart';
 import 'logger.dart';
 import 'logout_wallet.dart';
 import 'show_loading.dart';
@@ -25,6 +27,10 @@ Future<bool> openWallet(
   WidgetRef ref,
   Wallet wallet,
 ) async {
+  if (!await showTorSupportWarning(context, ref, wallet.cryptoCurrency) ||
+      !context.mounted) {
+    return false;
+  }
   final canContinue = await checkShowNodeTorSettingsMismatch(
     context: context,
     currency: wallet.cryptoCurrency,
@@ -44,6 +50,22 @@ Future<bool> openWallet(
     return false;
   }
   return true;
+}
+
+/// Returns false when the warning was cancelled.
+Future<bool> showTorSupportWarning(
+  BuildContext context,
+  WidgetRef ref,
+  CryptoCurrency currency,
+) async {
+  if (!ref.read(prefsChangeNotifierProvider).useTor || currency.torSupport) {
+    return true;
+  }
+  return await showDialog<bool>(
+        context: context,
+        builder: (_) => TorWarningDialog(coin: currency),
+      ) ??
+      false;
 }
 
 Future<void> startWallet(Wallet wallet) => wallet is ExternalWallet
