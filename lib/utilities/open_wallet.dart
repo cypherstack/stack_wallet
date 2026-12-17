@@ -38,6 +38,9 @@ Future<bool> openWallet(
     message: "Opening ${wallet.info.name}",
     rootNavigator: Util.isDesktop,
   );
+  if (!context.mounted) {
+    return false;
+  }
   return true;
 }
 
