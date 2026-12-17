@@ -84,5 +84,6 @@ Future<bool> checkShowNodeTorSettingsMismatch({
     ),
   );
 
-  return result ?? true;
+  // Null when the back button closed the dialog.
+  return result ?? !allowCancel;
 }
