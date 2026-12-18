@@ -10,6 +10,7 @@ import 'package:stackwallet/services/node_service.dart';
 import 'package:stackwallet/services/wallets.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/impl/grin_wallet.dart';
+import 'package:stackwallet/wallets/wallet/supporting/grin/grin_errors.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 
 import '../support/grin_fakes.dart';
@@ -123,11 +124,22 @@ void main() {
     });
   }
 
-  test('a wallet is removed although its files could not be '
-      'deleted', () async {
+  test('a native deletion error is reported and queued for retry', () async {
+    await h.wallet.init();
+    h.backend.deleteError = grinError(15);
+
+    await expectLater(
+      service.deleteWallet(h.wallet.info, h.secrets),
+      throwsA(isA<GrinWalletException>()),
+    );
+    expect(toDeleteOnStart(), [h.walletId]);
+    expect(h.secrets.values.containsKey(passwordKey()), isTrue);
+  });
+
+  test('a busy wallet is removed and its files are retried', () async {
     await h.wallet.init();
     final info = h.wallet.info;
-    h.backend.deleteError = grinError(15);
+    h.backend.deleteError = grinError(18);
 
     await service.deleteWallet(info, h.secrets);
 
@@ -150,5 +162,44 @@ void main() {
     expect(remaining, isEmpty);
     expect(h.backend.wallets, isEmpty);
     expect(h.secrets.values.containsKey(passwordKey()), isFalse);
+  });
+
+  bool hasMnemonic() =>
+      h.secrets.values.containsKey(Wallet.mnemonicKey(walletId: h.walletId));
+
+  test('a wallet whose removal fails after its recovery phrase is deleted '
+      'is queued for the next start', () async {
+    await h.wallet.init();
+    expect(hasMnemonic(), isTrue);
+    // The passphrase is deleted right after the recovery phrase.
+    h.secrets.failingDeleteKey = Wallet.mnemonicPassphraseKey(
+      walletId: h.walletId,
+    );
+
+    await expectLater(
+      service.deleteWallet(h.wallet.info, h.secrets),
+      throwsA(anything),
+    );
+
+    expect(hasMnemonic(), isFalse);
+    expect(await storedInfo(), isNotNull);
+    expect(toDeleteOnStart(), [h.walletId]);
+  });
+
+  test('a wallet that cannot be queued for the next start keeps its '
+      'recovery phrase', () async {
+    await h.wallet.init();
+    final queue = DB.instance.hive.box<String>(
+      DB.boxNameWalletsToDeleteOnStart,
+    );
+    await queue.close();
+
+    await expectLater(
+      service.deleteWallet(h.wallet.info, h.secrets),
+      throwsA(anything),
+    );
+
+    expect(hasMnemonic(), isTrue);
+    expect(await storedInfo(), isNotNull);
   });
 }

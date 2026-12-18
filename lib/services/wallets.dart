@@ -112,13 +112,33 @@ class Wallets {
   Future<void> deleteWallet(
     WalletInfo info,
     SecureStorageInterface secureStorage,
-  ) async {
+  ) => _removeWallet(info, secureStorage);
+
+  Future<void> discardNewWallet(Wallet wallet) async {
+    try {
+      await _removeWallet(
+        wallet.info,
+        wallet.secureStorageInterface,
+        newWallet: wallet,
+      );
+    } catch (e) {
+      // Once queued, the recovery phrase may be gone. Leave creation even
+      // if cleanup must finish on the next launch.
+      if (!pendingDeletionIds.contains(wallet.walletId)) rethrow;
+      Logging.instance.w("New wallet cleanup deferred (${e.runtimeType})");
+    }
+  }
+
+  Future<void> _removeWallet(
+    WalletInfo info,
+    SecureStorageInterface secureStorage, {
+    Wallet? newWallet,
+  }) async {
     final walletId = info.walletId;
     final isFrostWallet = info.coin is FrostCurrency;
     Logging.instance.d("deleteWallet called with walletId=$walletId");
 
-    final wallet = _wallets[walletId];
-    _wallets.remove(walletId);
+    final wallet = _wallets.remove(walletId) ?? newWallet;
     await wallet?.exit();
     // An Electrum wallet owns its connection; no other client will close it.
     try {
@@ -146,63 +166,143 @@ class Wallets {
       if (await directory.exists()) await directory.delete(recursive: true);
     }
 
-    await _deleteWalletSecrets(walletId, secureStorage);
-
-    if (isFrostWallet) {
-      await BitcoinFrostWallet.deleteSecureStorage(
-        walletId: walletId,
-        secureStorage: secureStorage,
-      );
-    }
-
-    if (info.coin is CryptonoteCurrency) {
-      await _deleteCryptonoteWalletFilesHelper(info);
-    } else if (info.coin is Epiccash) {
-      if (wallet is! EpiccashWallet) {
-        Logging.instance.e(
-          "epic wallet: $walletId does not appear to exist???",
-          error: Exception(),
-          stackTrace: StackTrace.current,
-        );
-      } else {
-        final deleteResult = await deleteEpicWallet(
-          wallet: wallet,
-          secureStore: secureStorage,
-        );
-        Logging.instance.d(
-          "epic wallet: $walletId deleted with result: $deleteResult",
-        );
-      }
-    } else if (info.coin is Mimblewimblecoin) {
-      final deleteResult = await deleteMimblewimblecoinWallet(
-        walletId: walletId,
-        secureStore: secureStorage,
-      );
-      Logging.instance.i(
-        "Mimblewimblecoin wallet: $walletId deleted with result: $deleteResult",
-      );
-    } else if (info.coin is Grin) {
-      // Also reaches an instance that is not registered yet, such as a
-      // restore being cancelled. A busy directory is retried at next load
-      // from the wallets-to-delete list below, and so is a delete that
-      // failed: the recovery phrase is gone by now, so the rest of the
-      // wallet has to go too.
-      final deleted = await _deleteGrinWalletFiles(walletId, secureStorage);
-      Logging.instance.i("Grin wallet: $walletId files deleted: $deleted");
-    }
-
-    // delete wallet data in main db
-    await MainDB.instance.deleteWalletBlockchainData(walletId);
-    await MainDB.instance.deleteAddressLabels(walletId);
-    await MainDB.instance.deleteTransactionNotes(walletId);
-
-    // box data may currently still be read/written to if wallet was refreshing
-    // when delete was requested so instead of deleting now we mark the wallet
-    // as needs delete by adding it's id to a list which gets checked on app start
+    // Record the deletion before removing any secrets. A partial deletion
+    // must stay out of the wallet list and be retried at startup.
     await DB.instance.add<String>(
       boxName: DB.boxNameWalletsToDeleteOnStart,
       value: walletId,
     );
+
+    await _deleteWalletSecrets(
+      walletId,
+      secureStorage,
+      includeFrost: isFrostWallet,
+    );
+
+    if (info.coin is Grin) {
+      // A busy directory is retried by ID even after the record is gone.
+      await GrinWallet.deleteWalletFiles(
+        walletId: walletId,
+        secureStore: secureStorage,
+      );
+    } else {
+      try {
+        await _deleteWalletFiles(walletId, info, secureStorage, wallet: wallet);
+      } on FileSystemException catch (e) {
+        // Windows sharing violations, byte-range locks and mapped files.
+        if (!Platform.isWindows ||
+            !const {32, 33, 1224}.contains(e.osError?.errorCode)) {
+          rethrow;
+        }
+        // CryptoNote needs the coin record to locate its files on retry.
+        if (info.coin is CryptonoteCurrency) return;
+      }
+    }
+    await _deleteWalletData(mainDB, walletId, includeFrost: isFrostWallet);
+
+    if (AppConfig.isSingleCoinApp) {
+      GlobalEventBus.instance.fire(WalletsChangedEvent());
+    }
+  }
+
+  Future<void> _deleteWalletFiles(
+    String walletId,
+    WalletInfo? info,
+    SecureStorageInterface secureStorage, {
+    Wallet? wallet,
+    bool unopened = false,
+  }) async {
+    final coin = info?.coin;
+    if (coin is CryptonoteCurrency) {
+      return _deleteCryptonoteWalletFilesHelper(info!);
+    }
+    if (coin != null && coin is! Epiccash && coin is! Mimblewimblecoin) return;
+
+    // At startup there is no open native handle. An interrupted creation
+    // may lack a usable config, and an old deletion may lack even the coin.
+    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(walletId)) {
+      throw StateError("Invalid native wallet ID");
+    }
+    final root = await StackFileSystem.applicationRootDirectory();
+    for (final name in [
+      if (coin == null || coin is Epiccash) 'epiccash',
+      if (coin == null || coin is Mimblewimblecoin) 'mimblewimblecoin',
+    ]) {
+      final parent = "${root.path}/$name";
+      final directory = Directory("$parent/$walletId");
+      if (await Link(parent).exists()) {
+        throw StateError("Unexpected link in wallet path");
+      }
+      final type = await FileSystemEntity.type(
+        directory.path,
+        followLinks: false,
+      );
+      if (type == FileSystemEntityType.notFound) continue;
+      if (type != FileSystemEntityType.directory) {
+        throw StateError("Expected a native wallet directory");
+      }
+      if (unopened) {
+        await directory.delete(recursive: true);
+        continue;
+      }
+
+      final String result;
+      if (coin is Epiccash) {
+        // Construct the Dart wallet without opening the native wallet.
+        wallet ??= await Wallet.load(
+          walletId: walletId,
+          mainDB: mainDB,
+          secureStorageInterface: secureStorage,
+          nodeService: nodeService,
+          prefs: Prefs.instance,
+        );
+        result = await deleteEpicWallet(
+          wallet: wallet as EpiccashWallet,
+          secureStore: secureStorage,
+        );
+      } else {
+        result = await deleteMimblewimblecoinWallet(
+          walletId: walletId,
+          walletDir: directory.path,
+          secureStore: secureStorage,
+        );
+      }
+      if (result != "deleted" && await directory.exists()) {
+        if (!Platform.isWindows) {
+          throw StateError("Native wallet deletion failed");
+        }
+        // The native libraries return strings even for locked files. Try
+        // the validated path directly to get the actual Windows error.
+        await directory.delete(recursive: true);
+      }
+    }
+    await _deleteEpicAndMwcSecrets(walletId, secureStorage);
+  }
+
+  static Future<void> _deleteEpicAndMwcSecrets(
+    String walletId,
+    SecureStorageInterface storage,
+  ) async {
+    for (final suffix in const [
+      'password',
+      'wallet',
+      'epicboxConfigNewNewNew',
+      'mwcmqsConfig',
+      'config',
+    ]) {
+      await storage.delete(key: '${walletId}_$suffix');
+    }
+  }
+
+  Future<void> _deleteWalletData(
+    MainDB mainDB,
+    String walletId, {
+    required bool includeFrost,
+  }) async {
+    // delete wallet data in main db
+    await mainDB.deleteWalletBlockchainData(walletId);
+    await mainDB.deleteAddressLabels(walletId);
+    await mainDB.deleteTransactionNotes(walletId);
 
     final lookupService = TradeSentFromStackService();
     for (final lookup in lookupService.all) {
@@ -224,15 +324,11 @@ class Wallets {
     }
 
     await mainDB.isar.writeTxn(() async {
-      if (isFrostWallet) {
+      if (includeFrost) {
         await mainDB.isar.frostWalletInfo.deleteByWalletId(walletId);
       }
       await mainDB.isar.walletInfo.deleteByWalletId(walletId);
     });
-
-    if (AppConfig.isSingleCoinApp) {
-      GlobalEventBus.instance.fire(WalletsChangedEvent());
-    }
   }
 
   Future<void> load(Prefs prefs, MainDB mainDB, bool isDuress) async {
@@ -470,6 +566,70 @@ class Wallets {
     await Future.wait(deleteFutures);
   }
 
+  static Set<String> get pendingDeletionIds {
+    const boxName = DB.boxNameWalletsToDeleteOnStart;
+    if (!DB.instance.hive.isBoxOpen(boxName)) return const {};
+    return DB.instance.values<String>(boxName: boxName).toSet();
+  }
+
+  Future<void> _retryQueuedDeletes(MainDB mainDB) async {
+    const boxName = DB.boxNameWalletsToDeleteOnStart;
+    final queued = DB.instance.hive.box<String>(boxName).toMap();
+    if (queued.isEmpty) return;
+
+    final ids = queued.values.toSet().toList();
+    final storage = nodeService.secureStorageInterface;
+    final remaining = <String>{};
+    for (final id in ids) {
+      try {
+        // A previous attempt may already have removed the coin metadata.
+        // All these keys, including FROST keys, are scoped to this ID.
+        await _deleteWalletSecrets(id, storage, includeFrost: true);
+      } catch (e) {
+        remaining.add(id);
+        Logging.instance.w(
+          "Wallet secret deletion deferred (${e.runtimeType})",
+        );
+      }
+
+      // Finish the independent cleanup even if the keyring is unavailable.
+      // Keep the coin record until its files and associated data are gone.
+      try {
+        final info = await mainDB.isar.walletInfo.getByWalletId(id);
+        await _deleteWalletFiles(id, info, storage, unopened: true);
+        await _deleteWalletData(mainDB, id, includeFrost: true);
+      } catch (e, stack) {
+        remaining.add(id);
+        Logging.instance.w(
+          "Wallet data deletion deferred (${e.runtimeType})",
+          stackTrace: stack,
+        );
+      }
+    }
+
+    remaining.addAll(
+      await GrinWallet.retryDeferredDeletes(
+        walletIds: ids,
+        secureStore: storage,
+      ),
+    );
+
+    // Remove only completed entries from the original snapshot. Failed and
+    // newly queued deletes stay durable even if the app stops mid-cleanup.
+    for (final entry in queued.entries) {
+      if (!remaining.contains(entry.value)) {
+        try {
+          await DB.instance.delete<String>(boxName: boxName, key: entry.key);
+        } catch (e) {
+          // A repeated deletion is safe. Keep loading the other wallets.
+          Logging.instance.w(
+            "Deletion queue update deferred (${e.runtimeType})",
+          );
+        }
+      }
+    }
+  }
+
   /// should be best performance
   Future<void> _loadV3(Prefs prefs, MainDB mainDB, bool isDuress) async {
     if (hasLoaded) {
@@ -477,36 +637,13 @@ class Wallets {
     }
     hasLoaded = true;
 
-    final idsToDelete = DB.instance
-        .values<String>(boxName: DB.boxNameWalletsToDeleteOnStart)
-        .toList();
-
-    // clear out any wallet hive boxes where the wallet was deleted in previous app run
-    for (final walletId in idsToDelete) {
-      await mainDB.isar.writeTxn(
-        () async => await mainDB.isar.walletInfo
-            .where()
-            .walletIdEqualTo(walletId)
-            .deleteAll(),
-      );
+    try {
+      await _retryQueuedDeletes(mainDB);
+    } catch (_) {
+      hasLoaded = false;
+      rethrow;
     }
-
-    // Grin wallet files whose delete found the directory busy.
-    final grinRemaining = await GrinWallet.retryDeferredDeletes(
-      walletIds: idsToDelete,
-      secureStore: nodeService.secureStorageInterface,
-    );
-
-    // clear list
-    await DB.instance.deleteAll<String>(
-      boxName: DB.boxNameWalletsToDeleteOnStart,
-    );
-    for (final walletId in grinRemaining) {
-      await DB.instance.add<String>(
-        boxName: DB.boxNameWalletsToDeleteOnStart,
-        value: walletId,
-      );
-    }
+    final pending = pendingDeletionIds;
 
     final walletInfoList = await mainDB.isar.walletInfo
         .where()
@@ -517,6 +654,7 @@ class Wallets {
         )
         .findAll();
 
+    walletInfoList.removeWhere((info) => pending.contains(info.walletId));
     if (isDuress) {
       walletInfoList.retainWhere((e) => e.isDuressVisible);
     }
@@ -741,12 +879,11 @@ class Wallets {
     }
   }
 
-  /// The recovery phrase, passphrase, private key and view-only data the
-  /// creation and restore paths write for every coin.
   static Future<void> _deleteWalletSecrets(
     String walletId,
-    SecureStorageInterface secureStorage,
-  ) async {
+    SecureStorageInterface secureStorage, {
+    required bool includeFrost,
+  }) async {
     await secureStorage.delete(key: Wallet.mnemonicKey(walletId: walletId));
     await secureStorage.delete(
       key: Wallet.mnemonicPassphraseKey(walletId: walletId),
@@ -755,6 +892,12 @@ class Wallets {
     await secureStorage.delete(
       key: Wallet.getViewOnlyWalletDataSecStoreKey(walletId: walletId),
     );
+    if (includeFrost) {
+      await BitcoinFrostWallet.deleteSecureStorage(
+        walletId: walletId,
+        secureStorage: secureStorage,
+      );
+    }
   }
 
   /// Removes a wallet whose creation was never finished.
@@ -772,13 +915,26 @@ class Wallets {
         ? null
         : AppConfig.getCryptoCurrencyFor(info.coinName);
     final isFrostWallet = coin is FrostCurrency;
-    // Creation wrote the recovery phrase before the user confirmed it.
-    await _deleteWalletSecrets(walletId, nodeService.secureStorageInterface);
-    if (isFrostWallet) {
-      await BitcoinFrostWallet.deleteSecureStorage(
-        walletId: walletId,
-        secureStorage: nodeService.secureStorageInterface,
+    final storage = nodeService.secureStorageInterface;
+    try {
+      // Creation wrote the recovery phrase before the user confirmed it.
+      await _deleteWalletSecrets(
+        walletId,
+        storage,
+        includeFrost: isFrostWallet,
       );
+      if (coin is Epiccash || coin is Mimblewimblecoin) {
+        await _deleteWalletFiles(walletId, info, storage, unopened: true);
+      }
+    } catch (e) {
+      Logging.instance.w(
+        "Unfinished wallet deletion deferred (${e.runtimeType})",
+      );
+      await DB.instance.add<String>(
+        boxName: DB.boxNameWalletsToDeleteOnStart,
+        value: walletId,
+      );
+      return;
     }
     if (coin is Grin) {
       // The native wallet and its password exist from the first open.
