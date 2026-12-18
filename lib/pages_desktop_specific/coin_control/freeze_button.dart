@@ -8,6 +8,8 @@
  *
  */
 
+import 'dart:async';
+
 import 'package:async/async.dart';
 import 'package:flutter/material.dart';
 import 'package:isar_community/isar.dart';
@@ -33,17 +35,23 @@ class _FreezeButtonState extends State<FreezeButton> {
   String _freezeLabel(Set<UtxoRowData> dataSet) {
     if (dataSet.isEmpty) return _freezeLabelCache;
 
+    // A selected coin that was spent since it was selected has no row any
+    // more, and is passed over.
+    bool hasCoin = false;
     bool hasUnblocked = false;
     for (final data in dataSet) {
-      if (!MainDB.instance.isar.utxos
+      final utxo = MainDB.instance.isar.utxos
           .where()
           .idEqualTo(data.utxoId)
-          .findFirstSync()!
-          .isBlocked) {
+          .findFirstSync();
+      if (utxo == null) continue;
+      hasCoin = true;
+      if (!utxo.isBlocked) {
         hasUnblocked = true;
         break;
       }
     }
+    if (!hasCoin) return _freezeLabelCache;
     _freezeLabelCache = hasUnblocked ? "Freeze" : "Unfreeze";
     return _freezeLabelCache;
   }
@@ -53,12 +61,11 @@ class _FreezeButtonState extends State<FreezeButton> {
     switch (_freezeLabelCache) {
       case "Freeze":
         for (final e in widget.selectedUTXOs) {
-          final utxo =
-              MainDB.instance.isar.utxos
-                  .where()
-                  .idEqualTo(e.utxoId)
-                  .findFirstSync()!;
-          if (!utxo.isBlocked) {
+          final utxo = MainDB.instance.isar.utxos
+              .where()
+              .idEqualTo(e.utxoId)
+              .findFirstSync();
+          if (utxo != null && !utxo.isBlocked) {
             utxosToUpdate.add(utxo.copyWith(isBlocked: true));
           }
         }
@@ -66,12 +73,11 @@ class _FreezeButtonState extends State<FreezeButton> {
 
       case "Unfreeze":
         for (final e in widget.selectedUTXOs) {
-          final utxo =
-              MainDB.instance.isar.utxos
-                  .where()
-                  .idEqualTo(e.utxoId)
-                  .findFirstSync()!;
-          if (utxo.isBlocked) {
+          final utxo = MainDB.instance.isar.utxos
+              .where()
+              .idEqualTo(e.utxoId)
+              .findFirstSync();
+          if (utxo != null && utxo.isBlocked) {
             utxosToUpdate.add(utxo.copyWith(isBlocked: false));
           }
         }
@@ -89,6 +95,7 @@ class _FreezeButtonState extends State<FreezeButton> {
   }
 
   late Stream<UTXO?> bigStream;
+  StreamSubscription<UTXO?>? _subscription;
 
   @override
   void initState() {
@@ -100,7 +107,7 @@ class _FreezeButtonState extends State<FreezeButton> {
     }
 
     bigStream = StreamGroup.merge(streams);
-    bigStream.listen((event) {
+    _subscription = bigStream.listen((event) {
       if (mounted) {
         WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
           setState(() {});
@@ -109,6 +116,12 @@ class _FreezeButtonState extends State<FreezeButton> {
     });
 
     super.initState();
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
   }
 
   @override
