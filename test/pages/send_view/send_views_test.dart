@@ -1561,6 +1561,81 @@ void main() {
         expect(find.byKey(const Key("sendViewMemoFieldKey")), findsNothing);
         expect(view.previewEnabled(tester), isFalse);
       });
+
+      testWithoutAnimation("the fee estimate is given the addresses of the "
+          "recipients ($view)", (tester) async {
+        final wallet = FakeZcashWallet();
+        await view.pump(tester, wallet: wallet);
+
+        await tester.enterText(find.byKey(view.cryptoAmountField), "1");
+        await tester.enterText(find.byKey(view.addressField), shielded);
+        await tester.pumpAndSettle();
+        expect(wallet.feeRecipients.last, [shielded]);
+
+        await tester.tap(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomTextButton && widget.text == "Add recipient",
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(wallet.feeRecipients.last, [shielded, ""]);
+      });
+
+      const transparent = "t1PKtYdJJHhc3Pxowmznkg7vdTwnhEsCvR4";
+      for (final (how, args) in <(String, ViewArgs?)>[
+        ("a second send", null),
+        (
+          "a send to a contact",
+          (
+            paynym: null,
+            clipboard: const ClipboardWrapper(),
+            autoFill: SendViewAutoFillData(
+              address: transparent,
+              contactLabel: "Contact",
+            ),
+          ),
+        ),
+      ]) {
+        testWithoutAnimation("$how over the form estimates each fee to the "
+            "recipient of its own form ($view)", (tester) async {
+          final wallet = FakeZcashWallet();
+          await view.pump(tester, wallet: wallet);
+          await enterField(tester, view.addressField, shielded);
+          await enterField(tester, view.cryptoAmountField, "1");
+          await settle(tester);
+          expect(wallet.feeRecipients.last, [shielded]);
+
+          final navigator = Navigator.of(
+            tester.element(find.byKey(view.addressField)),
+          );
+          final second = args == null
+              ? view.view(wallet)
+              : view.view(wallet, args);
+          unawaited(
+            navigator.push(
+              MaterialPageRoute<void>(
+                builder: (_) => view.desktop
+                    ? Scaffold(body: SingleChildScrollView(child: second))
+                    : second,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          if (args == null) {
+            await enterField(tester, view.addressField, transparent);
+          }
+          await enterField(tester, view.cryptoAmountField, "3");
+          await settle(tester);
+          expect(wallet.feeRecipients.last, [transparent]);
+
+          navigator.pop();
+          await tester.pumpAndSettle();
+          await enterField(tester, view.cryptoAmountField, "2");
+          await settle(tester);
+          expect(wallet.feeRecipients.last, [shielded]);
+        });
+      }
     }
   });
 

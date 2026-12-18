@@ -18,6 +18,7 @@ import '../../wallets/crypto_currency/intermediate/nano_currency.dart';
 import '../../wallets/isar/providers/eth/current_token_wallet_provider.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../wallets/wallet/wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/sync_dependent_fee_estimate_interface.dart';
 import '../global/wallets_provider.dart';
@@ -29,6 +30,7 @@ typedef _FeeKey = ({
   Amount? amount,
   bool isSpark,
   String? opReturnData,
+  List<String>? zcashRecipients,
   Object spendable,
 });
 
@@ -51,6 +53,7 @@ class SendFeeRates {
     required this._walletId,
     required this._isToken,
     this._opReturnData,
+    this._zcashRecipients,
   }) : _feesByRate = {};
 
   SendFeeRates._refreshed(SendFeeRates previous)
@@ -58,6 +61,7 @@ class SendFeeRates {
       _walletId = previous._walletId,
       _isToken = previous._isToken,
       _opReturnData = previous._opReturnData,
+      _zcashRecipients = previous._zcashRecipients,
       _feesByRate = previous._feesByRate;
 
   final Reader _read;
@@ -66,6 +70,10 @@ class SendFeeRates {
 
   /// Reads the OP_RETURN data of the send form's payment.
   final String? Function()? _opReturnData;
+
+  /// Reads the addresses the send form pays. The fee of a Zcash send depends
+  /// on the pools its recipients are paid in.
+  final List<String>? Function()? _zcashRecipients;
 
   /// Fees estimated at each fee rate, so fresh rates at the same rate reuse
   /// them, and Spark fees.
@@ -122,6 +130,7 @@ class SendFeeRates {
           : amount,
       isSpark: isSpark,
       opReturnData: coin is Firo && !isSpark ? _opReturnData?.call() : null,
+      zcashRecipients: coin is Zcash ? _zcashRecipients?.call() : null,
       // The fee depends on the coins the wallet can spend, or only on having
       // some when it ignores the amount.
       spendable: _isFeeAmountIndependent(coin)
@@ -139,6 +148,10 @@ class SendFeeRates {
       return _feesByRate[(key.amount, key.spendable)] ??= await _logged(
         () => (wallet as FiroWallet).estimateFeeForSpark(amount),
       );
+    }
+    if (wallet is ZcashWallet) {
+      // A Zcash fee has no rate, and counts the outputs of the recipients.
+      return _logged(() => wallet.estimateFeeTo(key.zcashRecipients, amount));
     }
     if (key.feeRateType.isCustom) {
       if (coin is CryptonoteCurrency) {

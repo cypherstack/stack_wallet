@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:cs_openalias/cs_openalias.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -66,6 +67,10 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// The OP_RETURN data of the payment request applied.
   String? get opReturnData => _opReturnData;
   String? _opReturnData;
+
+  /// The addresses a Zcash send pays, which its fee depends on.
+  List<String>? get zcashRecipients => _zcashRecipients;
+  List<String>? _zcashRecipients;
 
   String? get sendToAddress => _addressValue;
 
@@ -275,6 +280,9 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   /// Shows the total of the recipients' amounts as the amount to send.
   void multiRecipientsChanged() {
     final recipients = multiRecipients!;
+    _setZcashRecipients([
+      for (final recipient in recipients) recipient.address,
+    ]);
     _showAmount(recipients.total);
     final isValid = recipients.isValidFor(coin);
     // Runs at each key press of a recipient form.
@@ -486,7 +494,15 @@ mixin CoinSendAddress<T extends ConsumerStatefulWidget> on ConsumerState<T> {
         };
       }
     }
+    _setZcashRecipients([address]);
     setState(() {});
+  }
+
+  /// The fee estimate of a Zcash send depends on its recipients.
+  void _setZcashRecipients(List<String> addresses) {
+    if (coin is Zcash && mounted && !listEquals(_zcashRecipients, addresses)) {
+      setState(() => _zcashRecipients = addresses);
+    }
   }
 
   bool watchIsAddressInvalid() {
