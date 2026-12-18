@@ -226,6 +226,10 @@ void main(List<String> args) {
       expect(defines['grin_native'], {
         'enabled': app == 'stack_wallet',
       }, reason: 'only an app configured with GRIN builds grin-ffi');
+      expect(dependencies, contains('zcash_flutter'));
+      expect(defines['zcash_flutter'], {
+        'enabled': app == 'stack_wallet',
+      }, reason: 'only an app configured with ZCASH builds zcash-ffi');
     }
   }
 
@@ -233,7 +237,11 @@ void main(List<String> args) {
     final text = File(p.join(root.path, 'pubspec.yaml')).readAsStringSync();
     final pubspec = loadYaml(text) as YamlMap;
     final defines = (pubspec['hooks'] as YamlMap)['user_defines'] as YamlMap;
-    expect(defines.keys.toSet(), {...allPackages, 'grin_native'});
+    expect(defines.keys.toSet(), {
+      ...allPackages,
+      'grin_native',
+      'zcash_flutter',
+    });
     for (final package in allPackages) {
       expect(defines[package], {
         'build': mode,
