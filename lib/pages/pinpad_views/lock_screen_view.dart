@@ -135,7 +135,12 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
     return true;
   }
 
+  bool _isUnlocking = false;
+
   Future<void> _onUnlock() async {
+    if (_isUnlocking) return;
+    _isUnlocking = true;
+
     final now = DateTime.now().toUtc();
     ref.read(prefsChangeNotifierProvider).lastUnlocked =
         now.millisecondsSinceEpoch ~/ 1000;
@@ -165,6 +170,8 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
         );
 
         if (loadSuccess == null || loadSuccess == false) {
+          // The lock screen stays for the next PIN entry.
+          _isUnlocking = false;
           return;
         }
       }
