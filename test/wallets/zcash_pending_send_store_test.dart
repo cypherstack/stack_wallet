@@ -89,6 +89,67 @@ void main() {
     );
   });
 
+  test('the memos read from the chain are kept by every other save, and '
+      'keep what the others hold', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'zcash_pending_store_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final path = '${directory.path}/wallet.pending';
+    final store = ZcashEncryptedPendingSendStore(
+      path: path,
+      walletId: 'wallet-id',
+      network: 'main',
+      accountFingerprint: 'account-a',
+      secureStorage: MemorySecrets(),
+    );
+
+    // A file from before memos were kept has none.
+    await store.save(zcash.IronwoodPendingSendState());
+    expect(await store.loadMemos(), isEmpty);
+
+    await store.updateMoves(
+      (moves) => moves['aa' * 32] = const ZcashMoveRecord(
+        feeZatoshis: 15000,
+        expiryHeight: 90,
+      ),
+    );
+    await store.saveMemo('BB' * 32, 'thanks');
+    await store.saveMemo('cc' * 32, '');
+    expect(await store.loadMemos(), {'bb' * 32: 'thanks', 'cc' * 32: ''});
+    expect((await store.loadMoves()).keys, ['aa' * 32]);
+    expect(await File(path).readAsString(), isNot(contains('thanks')));
+
+    await store.save(zcash.IronwoodPendingSendState());
+    await store.updateMoves((moves) => moves.clear());
+    await store.saveOrchardMigration(null);
+    await store.updateMovesWithOrchardMigration((moves) => moves.clear(), null);
+    expect(await store.loadMemos(), {'bb' * 32: 'thanks', 'cc' * 32: ''});
+  });
+
+  test('a save that cannot read the key keeps the memos', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'zcash_pending_store_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final secrets = _KeyMissingOnce();
+    final store = ZcashEncryptedPendingSendStore(
+      path: '${directory.path}/wallet.pending',
+      walletId: 'wallet-id',
+      network: 'main',
+      accountFingerprint: 'account-a',
+      secureStorage: secrets,
+    );
+    await store.saveMemo('bb' * 32, 'thanks');
+
+    secrets.missingReads = 1;
+    await expectLater(
+      store.save(zcash.IronwoodPendingSendState()),
+      throwsA(isA<ZcashStatePersistenceException>()),
+    );
+    expect(await store.loadMemos(), {'bb' * 32: 'thanks'});
+  });
+
   test('a load during a save leaves the save intact', () async {
     final directory = await Directory.systemTemp.createTemp(
       'zcash_pending_store_',

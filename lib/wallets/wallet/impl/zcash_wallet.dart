@@ -32,6 +32,7 @@ import '../../crypto_currency/crypto_currency.dart';
 import '../../models/tx_data.dart';
 import '../intermediate/bip39_wallet.dart';
 import '../intermediate/zcash_account_session.dart';
+import '../intermediate/zcash_memo.dart';
 import '../intermediate/zcash_orchard_migration.dart';
 import '../intermediate/zcash_pending_send_store.dart';
 import '../intermediate/zcash_send.dart';
@@ -251,6 +252,139 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   /// next piece of blocks. Its [prepareSend] throws
   /// [ZcashPreparationCancelledException], and holds no notes.
   void cancelPreparation() => _preparation?.cancel();
+
+  ZcashMemoReader _memoReader = readZcashMemos;
+
+  /// Replaces the reading of a transaction's memos, which the backend does
+  /// with the wallet's viewing key.
+  @visibleForTesting
+  void configureMemoReader(ZcashMemoReader reader) => _memoReader = reader;
+
+  /// The memos looked up since the wallet was opened, by lower-case txid.
+  /// An empty one stands for a transaction that has none.
+  final _memos = <String, String>{};
+
+  /// The lookups under way, by lower-case txid and the height they were
+  /// asked with, so that details opened twice at once ask and read once.
+  final _memoLookups = <(String, int?), Future<String?>>{};
+
+  /// The memo of the transaction [txid], or null when it has none that the
+  /// wallet can read.
+  ///
+  /// A payment the wallet made has its memo on file with the send. For
+  /// another transaction that is in a block, at [minedHeight], the wallet
+  /// asks the node for the transaction and reads the memos of the outputs
+  /// its viewing key opens. The request tells the node which transaction is
+  /// looked at, so it is made from here, when the user opens that
+  /// transaction, and once: what was read is kept in the wallet's encrypted
+  /// file. No memo is written to the database, which is not encrypted.
+  ///
+  /// What it returns is the text [joinZcashMemos] makes of the memos.
+  Future<String?> memoOf(String txid, {int? minedHeight}) {
+    final lookup = (txid.toLowerCase(), minedHeight);
+    // A block body: a whenComplete callback that returned the removed
+    // future would wait for the future it completes.
+    return _memoLookups[lookup] ??= _lookUpMemo(lookup.$1, minedHeight)
+        .whenComplete(() {
+          _memoLookups.remove(lookup);
+        });
+  }
+
+  Future<String?> _lookUpMemo(String key, int? minedHeight) async {
+    try {
+      final known = _memos[key] ?? await _memoOnFile(key);
+      if (known != null) {
+        _memos[key] = known;
+        return known.isEmpty ? null : known;
+      }
+      final ufvk = _ufvk;
+      if (minedHeight == null || ufvk == null) return null;
+      // A step of a migration that is not on file, as after a restore, has
+      // no memo either, and the node is not asked for it.
+      if (await _shapedAsMigrationStep(key)) {
+        _memos[key] = '';
+        return null;
+      }
+      // Over the wallet's connection, which this opens when the wallet was
+      // opened a moment ago and has none yet.
+      await _synchronizer();
+      final memo = joinZcashMemos(
+        await _memoReader((
+          network: cryptoCurrency.nativeNetwork,
+          transactionHex: await _requireAccountSession().transactionHex(key),
+          ufvk: ufvk,
+          minedHeight: minedHeight,
+          regtestNu63ActivationHeight: _regtestNu63ActivationHeight,
+        )),
+      );
+      // Kept first, so that a file that cannot be written loses what was
+      // read only when the wallet is closed.
+      _memos[key] = memo;
+      // A wallet that was closed, to be deleted for instance, gets no file
+      // written.
+      if (!_exited) {
+        try {
+          await _pendingSendStore?.saveMemo(key, memo);
+        } catch (e, s) {
+          Logging.instance.w(
+            '$runtimeType could not keep the memo of a transaction in its '
+            'file',
+            error: e,
+            stackTrace: s,
+          );
+        }
+      }
+      return memo.isEmpty ? null : memo;
+    } catch (e, s) {
+      // The transaction is shown without it, and asked for again when it
+      // is next opened.
+      Logging.instance.w(
+        '$runtimeType could not read the memo of a transaction',
+        error: e,
+        stackTrace: s,
+      );
+      return null;
+    }
+  }
+
+  /// The memo on file for [txid]: that of the send the wallet made, or the
+  /// one read from the chain before. Empty when the transaction has none,
+  /// and null when the file does not say.
+  Future<String?> _memoOnFile(String txid) async {
+    final store = _pendingSendStore;
+    if (store == null) return null;
+    for (final record in (await store.load()).records) {
+      if (record.txid.toLowerCase() != txid) continue;
+      return joinZcashMemos([
+        for (final output in record.paymentOutputs)
+          zcashMemoText(output.memoHex),
+      ]);
+    }
+    // A move has none. A step of a migration went to the node on a circuit
+    // of its own, and asking for it would tie it to this wallet.
+    if ((await store.loadMoves()).containsKey(txid)) return '';
+    final read = (await store.loadMemos())[txid];
+    return read == null ? null : zcashMemoDisplayText(read);
+  }
+
+  /// Whether the transaction [txid] of the history has the shape of a step
+  /// of a ZIP 318 migration, which the history lists as a transfer to self.
+  Future<bool> _shapedAsMigrationStep(String txid) async {
+    final state = (await _stateStore?.load())?.syncState;
+    if (state == null) return false;
+    for (final entry in state.history().entries) {
+      if (entry.txid.toLowerCase() != txid) continue;
+      return ZcashStackStateMapper.isUnrecordedOrchardTransfer(
+            entry,
+            ZcashWalletSnapshot.ironwoodReceivedOf(state)[entry.protocolTxid],
+          ) ||
+          ZcashStackStateMapper.isUnrecordedOrchardPreparation(
+            entry,
+            _zip318Parameters.nu63ActivationHeight,
+          );
+    }
+    return false;
+  }
 
   @override
   int get isarTransactionVersion => 2;
