@@ -29,6 +29,20 @@ void main() {
     expect(text, isNot(contains('zatoshis')));
   });
 
+  test('a send that the funds do not cover, while no funds wait for '
+      'confirmations, is not told to wait for them', () {
+    expect(
+      zcashErrorText(
+        ZcashFundsShortException(
+          'this wallet has no Ironwood notes that are free to spend',
+        ),
+        amount,
+      ),
+      'The funds this wallet can spend now do not cover the amount and its '
+      'fee.',
+    );
+  });
+
   test('a memo for a transparent address says what to do about it', () {
     final text = zcashErrorText(
       const zcash.ProposalRoutingException(
@@ -50,6 +64,18 @@ void main() {
     );
 
     expect(zcashErrorText(refusal, amount), refusal.describe('1.5 ZEC'));
+  });
+
+  test('funds in other pools that would cover a send are named, with where '
+      'to move them', () {
+    const refusal = ZcashFundsOutsideIronwoodException(250000000);
+
+    expect(
+      zcashErrorText(refusal, amount),
+      'This wallet holds 2.5 ZEC in other pools, which a send cannot spend. '
+      "Move those funds to Ironwood first, from Migrate in the wallet's "
+      'menu.',
+    );
   });
 
   test('another error of the backend is shown without the name of its '
