@@ -806,22 +806,20 @@ abstract class _$WalletDatabase extends GeneratedDatabase {
   List<DatabaseSchemaEntity> get allSchemaEntities => [sparkNames, mwebUtxos];
 }
 
-typedef $$SparkNamesTableCreateCompanionBuilder =
-    SparkNamesCompanion Function({
-      required String name,
-      required String address,
-      required int validUntil,
-      Value<String?> additionalInfo,
-      Value<int> rowid,
-    });
-typedef $$SparkNamesTableUpdateCompanionBuilder =
-    SparkNamesCompanion Function({
-      Value<String> name,
-      Value<String> address,
-      Value<int> validUntil,
-      Value<String?> additionalInfo,
-      Value<int> rowid,
-    });
+typedef $$SparkNamesTableCreateCompanionBuilder = SparkNamesCompanion Function({
+  required String name,
+  required String address,
+  required int validUntil,
+  Value<String?> additionalInfo,
+  Value<int> rowid,
+});
+typedef $$SparkNamesTableUpdateCompanionBuilder = SparkNamesCompanion Function({
+  Value<String> name,
+  Value<String> address,
+  Value<int> validUntil,
+  Value<String?> additionalInfo,
+  Value<int> rowid,
+});
 
 class $$SparkNamesTableFilterComposer
     extends Composer<_$WalletDatabase, $SparkNamesTable> {
@@ -967,7 +965,16 @@ class $$SparkNamesTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$SparkNamesTable, SparkName>(table),
+                  BaseReferences<_$WalletDatabase, $SparkNamesTable, SparkName>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),
@@ -991,28 +998,26 @@ typedef $$SparkNamesTableProcessedTableManager =
       SparkName,
       PrefetchHooks Function()
     >;
-typedef $$MwebUtxosTableCreateCompanionBuilder =
-    MwebUtxosCompanion Function({
-      required String outputId,
-      required String address,
-      required int value,
-      required int height,
-      required int blockTime,
-      required bool blocked,
-      required bool used,
-      Value<int> rowid,
-    });
-typedef $$MwebUtxosTableUpdateCompanionBuilder =
-    MwebUtxosCompanion Function({
-      Value<String> outputId,
-      Value<String> address,
-      Value<int> value,
-      Value<int> height,
-      Value<int> blockTime,
-      Value<bool> blocked,
-      Value<bool> used,
-      Value<int> rowid,
-    });
+typedef $$MwebUtxosTableCreateCompanionBuilder = MwebUtxosCompanion Function({
+  required String outputId,
+  required String address,
+  required int value,
+  required int height,
+  required int blockTime,
+  required bool blocked,
+  required bool used,
+  Value<int> rowid,
+});
+typedef $$MwebUtxosTableUpdateCompanionBuilder = MwebUtxosCompanion Function({
+  Value<String> outputId,
+  Value<String> address,
+  Value<int> value,
+  Value<int> height,
+  Value<int> blockTime,
+  Value<bool> blocked,
+  Value<bool> used,
+  Value<int> rowid,
+});
 
 class $$MwebUtxosTableFilterComposer
     extends Composer<_$WalletDatabase, $MwebUtxosTable> {
@@ -1205,7 +1210,16 @@ class $$MwebUtxosTableTableManager
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
-              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .map(
+                (e) => (
+                  e.readTable<$MwebUtxosTable, MwebUtxo>(table),
+                  BaseReferences<_$WalletDatabase, $MwebUtxosTable, MwebUtxo>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
               .toList(),
           prefetchHooksCallback: null,
         ),

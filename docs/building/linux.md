@@ -7,7 +7,7 @@ These steps build the Linux desktop app and the Android app on Ubuntu 24.04
 
 | What | Needed for |
 |---|---|
-| [Flutter](https://docs.flutter.dev/install/manual) 3.47.2 | Every build |
+| [Flutter](https://docs.flutter.dev/install/manual) 3.50.1 | Every build |
 | The [Ubuntu packages](#ubuntu-packages) below | Every build |
 | [Rustup](https://rustup.rs/) | Every app, in both modes |
 | [Go](https://go.dev/doc/install) 1.24.1 or newer | Stack Wallet |
@@ -88,9 +88,9 @@ Use `flutter devices`, then `flutter run -d <device-id>`. For Android, use a
 physical device or an x86_64 emulator; 32-bit x86 emulators are not supported.
 Enable KVM for hardware-accelerated emulation.
 
-`build_app.sh` builds secp256k1 for the Linux app unless you pass `-i`. If you
-skipped it, run `(cd scripts/linux && bash build_secp256k1.sh)` before starting
-the app.
+`build_app.sh` builds a secp256k1 library into `build/libsecp256k1.so` for the Linux tests
+unless you pass `-i`; the bundle itself ships the one `coinlib_flutter` builds. If you skipped
+it, run `(cd scripts/linux && bash build_secp256k1.sh)` before running those tests.
 
 Android source builds through dnix need an x86_64 Linux host.
 

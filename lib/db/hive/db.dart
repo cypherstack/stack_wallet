@@ -78,8 +78,8 @@ class DB {
   Box<dynamic>? _boxPrefs;
   Box<TradeWalletLookup>? _boxTradeLookup;
   Box<dynamic>? _boxDBInfo;
-  late final Box<EpicBoxServerModel> _boxEpicBoxModels;
-  late final Box<EpicBoxServerModel> _boxPrimaryEpicBoxes;
+  late Box<EpicBoxServerModel> _boxEpicBoxModels;
+  late Box<EpicBoxServerModel> _boxPrimaryEpicBoxes;
   // Box<String>? _boxDesktopData;
 
   final Map<String, Box<dynamic>> _walletBoxes = {};

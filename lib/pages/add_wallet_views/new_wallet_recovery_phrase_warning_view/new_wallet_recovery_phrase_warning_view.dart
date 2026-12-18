@@ -205,6 +205,7 @@ class _NewWalletRecoveryPhraseWarningViewState
             if (coin is Epiccash ||
                 coin is Mimblewimblecoin ||
                 coin is Tezos ||
+                coin is Grin ||
                 coin is Solana) {
               mnemonicPassphrase = "";
             }

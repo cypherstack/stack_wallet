@@ -14,8 +14,8 @@ description: PLACEHOLDER
 version: PLACEHOLDER_V+PLACEHOLDER_B
 
 environment:
-  sdk: ">=3.13.0 <4.0.0"
-  flutter: ^3.47.2
+  sdk: ">=3.14.0 <4.0.0"
+  flutter: ^3.50.1
 
 dependencies:
   flutter:
@@ -63,6 +63,12 @@ dependencies:
 #      url: https://github.com/cypherstack/flutter_libmwc.git
 #      ref: d4852f3ebaaef20d71a8954098634af8e25c3b50
 # %%END_ENABLE_MWC%%
+
+# grin_native carries the Grin wallet API and builds the grin-ffi Rust
+# library in its hook. Every app depends on it because lib/ uses that API
+# directly; the GRIN flag decides whether the library is built and bundled
+# (hooks.user_defines below) and selects the native backend.
+  grin_native: ^0.0.1
 
 # %%ENABLE_TOR%%
 #  tor_ffi_plugin:
@@ -179,7 +185,7 @@ dependencies:
   wakelock_plus: ^1.2.8
   intl: ^0.19.0
   html: ^0.15.6
-  devicelocale: 0.9.1
+  cs_locale: ^0.1.0
   device_info_plus: ^12.4.0
   keyboard_dismisser: ^3.0.0
   another_flushbar: ^1.10.28
@@ -193,8 +199,8 @@ dependencies:
   lottie: ^3.3.2
   file_picker: ^10.3.3
   connectivity_plus: ^7.3.1
-  isar_community: 3.3.2
-  isar_community_flutter_libs: 3.3.2
+  isar_community: 3.4.1
+  isar_community_flutter_libs: 3.4.1
   dropdown_button2: ^2.1.3
   string_validator: ^0.3.0
   equatable: ^2.0.5
@@ -294,12 +300,12 @@ dev_dependencies:
   hive_test: ^1.0.1
   mockito: ^5.6.4
   mockingjay: ^0.2.0
-  analyzer: ^10.2.0
+  analyzer: ^14.0.0
   import_sorter: ^4.6.0
   flutter_lints: ^3.0.1
-  isar_community_generator: 3.3.2
-  # Later drift_dev releases require analyzer >=13; Isar supports <11.
-  drift_dev: 2.34.0
+  isar_community_generator: 3.4.1
+  # Keep drift_dev on the same minor version as drift.
+  drift_dev: 2.34.6
 
 flutter_native_splash:
   image: assets/icon/splash.png
@@ -346,7 +352,7 @@ dependency_overrides:
   decimal: ^3.2.4
 
   # xelis override
-  freezed: ^3.1.0
+  freezed: ^4.0.1
   freezed_annotation: ^3.1.0
 
 # %%ENABLE_ISAR%%
@@ -384,6 +390,10 @@ hooks:
     flutter_libmwc:
       build: PLACEHOLDER_DNIX_BUILD_MODE
       wsl_distribution: PLACEHOLDER_DNIX_WSL_DISTRIBUTION
+    # Not a dnix package. process_pubspec_deps.dart sets this to true only for
+    # apps configured with GRIN; the others neither build nor bundle grin-ffi.
+    grin_native:
+      enabled: PLACEHOLDER_IF_GRIN
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

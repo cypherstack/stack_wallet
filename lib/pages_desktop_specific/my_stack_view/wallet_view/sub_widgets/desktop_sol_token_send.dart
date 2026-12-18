@@ -20,24 +20,24 @@ import '../../../../models/isar/models/solana/sol_contract.dart';
 import '../../../../models/paynym/paynym_account_lite.dart';
 import '../../../../models/send_view_auto_fill_data.dart';
 import '../../../../pages/send_view/confirm_transaction_view.dart';
+import '../../../../pages/send_view/send_form/address.dart';
 import '../../../../pages/send_view/sub_widgets/building_transaction_dialog.dart';
 import '../../../../providers/providers.dart';
 import '../../../../providers/ui/preview_tx_button_state_provider.dart';
 import '../../../../themes/stack_colors.dart';
-import '../../../../utilities/address_utils.dart';
 import '../../../../utilities/amount/amount.dart';
 import '../../../../utilities/amount/amount_field_relocalization.dart';
 import '../../../../utilities/amount/amount_input_formatter.dart';
 import '../../../../utilities/amount/amount_unit.dart';
 import '../../../../utilities/clipboard_interface.dart';
 import '../../../../utilities/constants.dart';
-import '../../../../utilities/logger.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../wallets/isar/providers/solana/current_sol_token_wallet_provider.dart';
 import '../../../../wallets/isar/providers/solana/sol_token_balance_provider.dart';
 import '../../../../wallets/models/tx_data.dart';
+import '../../../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../../../widgets/custom_buttons/blue_text_button.dart';
 import '../../../../widgets/desktop/desktop_dialog.dart';
 import '../../../../widgets/desktop/desktop_dialog_close_button.dart';
@@ -47,6 +47,7 @@ import '../../../../widgets/icon_widgets/addressbook_icon.dart';
 import '../../../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../../../widgets/icon_widgets/x_icon.dart';
+import '../../../../widgets/invalid_address_text.dart';
 import '../../../../widgets/stack_text_field.dart';
 import '../../../../widgets/textfield_icon_button.dart';
 import '../../../desktop_home_view.dart';
@@ -89,17 +90,21 @@ class DesktopSolTokenSend extends ConsumerStatefulWidget {
       _DesktopSolTokenSendState();
 }
 
-class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
+class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend>
+    with TokenSendAddress {
   late final String walletId;
+  @override
   late final CryptoCurrency coin;
+  @override
   late final ClipboardInterface clipboard;
 
+  @override
   late TextEditingController sendToController;
+  @override
   late TextEditingController cryptoAmountController;
   late TextEditingController baseAmountController;
+  @override
   late TextEditingController memoController;
-
-  late final SendViewAutoFillData? _data;
 
   final _addressFocusNode = FocusNode();
   final _cryptoFocus = FocusNode();
@@ -107,12 +112,11 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
   final _memoFocusNode = FocusNode();
 
   String? _note;
+  @override
+  void applyRequestNote(String? note) => _note = note;
 
   Amount? _amountToSend;
   Amount? _cachedAmountToSend;
-  String? _address;
-
-  bool _addressToggleFlag = false;
 
   bool _cryptoAmountChangeLock = false;
   late VoidCallback onCryptoAmountChanged;
@@ -269,15 +273,14 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
         txData: TxData(
           recipients: [
             TxRecipient(
-              address: _address!,
+              address: address!,
               amount: amount,
               isChange: false,
-              addressType: tokenWallet.cryptoCurrency.getAddressType(
-                _address!,
-              )!,
+              addressType: tokenWallet.cryptoCurrency.getAddressType(address!)!,
             ),
           ],
           memo: memo,
+          solanaReferences: requestReferences,
         ),
       );
 
@@ -375,14 +378,11 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
   }
 
   void clearSendForm() {
-    sendToController.text = "";
     cryptoAmountController.text = "";
     baseAmountController.text = "";
     memoController.text = "";
-    _address = "";
-    _addressToggleFlag = false;
     if (mounted) {
-      setState(() {});
+      clearAddress();
     }
   }
 
@@ -447,116 +447,34 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
         baseAmountController.text = "";
       }
 
-      _updatePreviewButtonState(_address, _amountToSend);
+      updatePreviewButtonState();
     }
   }
 
-  String? _updateInvalidAddressText(String address) {
-    if (_data != null && _data!.contactLabel == address) {
-      return null;
-    }
-    if (address.isNotEmpty &&
-        !ref
-            .read(pWallets)
-            .getWallet(walletId)
-            .cryptoCurrency
-            .validateAddress(address)) {
-      return "Invalid address";
-    }
-    return null;
-  }
+  @override
+  Amount? get amountToSend => _amountToSend;
 
-  void _updatePreviewButtonState(String? address, Amount? amount) {
-    final wallet = ref.read(pWallets).getWallet(walletId);
+  @override
+  int get tokenDecimals => ref.read(pCurrentSolanaTokenWallet)!.tokenDecimals;
 
-    final isValidAddress = wallet.cryptoCurrency.validateAddress(address ?? "");
-    ref.read(previewTokenTxButtonStateProvider.state).state =
-        (isValidAddress && amount != null && amount > Amount.zero);
-  }
+  @override
+  String get tokenAddress => ref.read(pCurrentSolanaTokenWallet)!.tokenMint;
 
-  Future<void> scanQr() async {
-    if (FocusScope.of(context).hasFocus) {
-      FocusScope.of(context).unfocus();
-      await Future<void>.delayed(const Duration(milliseconds: 75));
-    }
+  @override
+  String get tokenSymbol => ref.read(pCurrentSolanaTokenWallet)!.tokenSymbol;
 
-    if (!mounted) return;
-    final qrResult = (await ref.read(pBarcodeScanner).scan(context: context))
-        .rawContent;
-
-    if (!mounted || qrResult == null) {
-      return;
-    }
-
-    final paymentData = AddressUtils.parsePaymentUri(
-      qrResult,
-      logging: Logging.instance,
-    );
-
-    if (paymentData != null && paymentData.coin?.uriScheme == coin.uriScheme) {
-      // auto fill address
-      _address = paymentData.address.trim();
-      sendToController.text = _address!;
-
-      // autofill notes field
-      if (paymentData.message != null) {
-        _note = paymentData.message!;
-      } else if (paymentData.label != null) {
-        _note = paymentData.label!;
-      }
-
-      // autofill amount field
-      if (paymentData.amount != null) {
-        final amount = Amount.tryParseCanonicalAmount(
-          paymentData.amount!,
-          fractionDigits: ref.read(pCurrentSolanaTokenWallet)!.tokenDecimals,
-          truncateOverprecision: true,
-        );
-        if (amount != null) {
-          cryptoAmountController.text = Amount.formatEditableDecimal(
-            amount.decimal,
-            locale: ref.read(localeServiceChangeNotifierProvider).locale,
-          );
-          _amountToSend = amount;
-        } else {
-          cryptoAmountController.clear();
-          _amountToSend = null;
-          _cachedAmountToSend = null;
-        }
-      }
-
-      _updatePreviewButtonState(_address, _amountToSend);
-      setState(() {
-        _addressToggleFlag = sendToController.text.isNotEmpty;
-      });
-
-      // now check for non standard encoded basic address
+  @override
+  void showRequestAmount(Amount? amount) {
+    if (amount != null) {
+      cryptoAmountController.text = Amount.formatEditableDecimal(
+        amount.decimal,
+        locale: ref.read(localeServiceChangeNotifierProvider).locale,
+      );
+      _amountToSend = amount;
     } else {
-      _address = qrResult.split("\n").first.trim();
-      sendToController.text = _address ?? "";
-
-      _updatePreviewButtonState(_address, _amountToSend);
-      setState(() {
-        _addressToggleFlag = sendToController.text.isNotEmpty;
-      });
-    }
-  }
-
-  Future<void> pasteAddress() async {
-    final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
-    if (data?.text != null && data!.text!.isNotEmpty) {
-      String content = data.text!.trim();
-      if (content.contains("\n")) {
-        content = content.substring(0, content.indexOf("\n"));
-      }
-
-      sendToController.text = content;
-      _address = content;
-
-      _updatePreviewButtonState(_address, _amountToSend);
-      setState(() {
-        _addressToggleFlag = sendToController.text.isNotEmpty;
-      });
+      cryptoAmountController.clear();
+      _amountToSend = null;
+      _cachedAmountToSend = null;
     }
   }
 
@@ -604,7 +522,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
       _cryptoAmountChangeLock = false;
     }
 
-    _updatePreviewButtonState(_address, _amountToSend);
+    updatePreviewButtonState();
   }
 
   Future<void> sendAllTapped() async {
@@ -629,7 +547,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
     });
 
     // _calculateFeesFuture = calculateFees(0);
-    _data = widget.autoFillData;
+    final data = widget.autoFillData;
     walletId = widget.walletId;
     final wallet = ref.read(pWallets).getWallet(walletId);
     coin = wallet.info.coin;
@@ -644,11 +562,11 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
     onCryptoAmountChanged = _cryptoAmountChanged;
     cryptoAmountController.addListener(onCryptoAmountChanged);
 
-    if (_data != null) {
-      if (_data!.amount != null) {
+    if (data != null) {
+      if (data.amount != null) {
         final tokenWallet = ref.read(pCurrentSolanaTokenWallet)!;
         final amount = Amount.fromDecimal(
-          _data!.amount!,
+          data.amount!,
           fractionDigits: tokenWallet.tokenDecimals,
         );
         cryptoAmountController.text = Amount.formatEditableDecimal(
@@ -656,9 +574,9 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
           locale: ref.read(localeServiceChangeNotifierProvider).locale,
         );
       }
-      sendToController.text = _data!.contactLabel;
-      _address = _data!.address;
-      _addressToggleFlag = true;
+      sendToController.text = data.contactLabel;
+      address = data.address;
+      addressToggleFlag = true;
     }
 
     super.initState();
@@ -745,12 +663,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
           key: const Key("amountInputFieldCryptoTextFieldKey"),
           controller: cryptoAmountController,
           focusNode: _cryptoFocus,
-          keyboardType: Util.isDesktop
-              ? null
-              : const TextInputType.numberWithOptions(
-                  signed: false,
-                  decimal: true,
-                ),
+          keyboardType: AmountKeypadHost.keyboardType,
           textAlign: TextAlign.right,
           inputFormatters: [
             AmountInputFormatter(
@@ -818,12 +731,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
             key: const Key("amountInputFieldFiatTextFieldKey"),
             controller: baseAmountController,
             focusNode: _baseFocus,
-            keyboardType: Util.isDesktop
-                ? null
-                : const TextInputType.numberWithOptions(
-                    signed: false,
-                    decimal: true,
-                  ),
+            keyboardType: AmountKeypadHost.keyboardType,
             textAlign: TextAlign.right,
             inputFormatters: [
               AmountInputFormatter(
@@ -908,14 +816,8 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
               paste: true,
               selectAll: false,
             ),
-            onChanged: (newValue) {
-              _address = newValue;
-              _updatePreviewButtonState(_address, _amountToSend);
-
-              setState(() {
-                _addressToggleFlag = newValue.isNotEmpty;
-              });
-            },
+            textInputAction: TextInputAction.done,
+            onChanged: onAddressChanged,
             focusNode: _addressFocusNode,
             style: STextStyles.desktopTextExtraSmall(context).copyWith(
               color: Theme.of(context)
@@ -944,22 +846,12 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: [
-                          _addressToggleFlag
+                          addressToggleFlag
                               ? TextFieldIconButton(
                                   key: const Key(
                                     "sendTokenViewClearAddressFieldButtonKey",
                                   ),
-                                  onTap: () {
-                                    sendToController.text = "";
-                                    _address = "";
-                                    _updatePreviewButtonState(
-                                      _address,
-                                      _amountToSend,
-                                    );
-                                    setState(() {
-                                      _addressToggleFlag = false;
-                                    });
-                                  },
+                                  onTap: clearAddress,
                                   child: const XIcon(),
                                 )
                               : TextFieldIconButton(
@@ -1018,18 +910,15 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
                                     );
 
                                 if (entry != null) {
-                                  sendToController.text =
-                                      entry.other ?? entry.label;
+                                  dropPaymentRequest();
+                                  sendToController.text = entry.otherOrLabel;
 
-                                  _address = entry.address;
+                                  address = entry.address;
 
-                                  _updatePreviewButtonState(
-                                    _address,
-                                    _amountToSend,
-                                  );
+                                  updatePreviewButtonState();
 
                                   setState(() {
-                                    _addressToggleFlag = true;
+                                    addressToggleFlag = true;
                                   });
                                 }
                               },
@@ -1039,7 +928,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
                             TextFieldIconButton(
                               semanticsLabel: "Scan QR Button. Opens Camera For Scanning QR Code.",
                               key: const Key("sendViewScanQrButtonKey"),
-                              onTap: scanQr,
+                              onTap: scanAddress,
                               child: const QrCodeIcon(),
                             ),
                         ],
@@ -1049,31 +938,7 @@ class _DesktopSolTokenSendState extends ConsumerState<DesktopSolTokenSend> {
                 ),
           ),
         ),
-        Builder(
-          builder: (_) {
-            final error = _updateInvalidAddressText(_address ?? "");
-
-            if (error == null || error.isEmpty) {
-              return Container();
-            } else {
-              return Align(
-                alignment: Alignment.topLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(left: 12.0, top: 4.0),
-                  child: Text(
-                    error,
-                    textAlign: TextAlign.left,
-                    style: STextStyles.label(context).copyWith(
-                      color: Theme.of(context)
-                          .extension<StackColors>()!
-                          .textError,
-                    ),
-                  ),
-                ),
-              );
-            }
-          },
-        ),
+        if (isAddressInvalid) InvalidAddressText(reason: requestRefusal),
         const SizedBox(height: 10),
         ClipRRect(
           borderRadius: BorderRadius.circular(

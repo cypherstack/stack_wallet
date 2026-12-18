@@ -16,12 +16,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:isar_community/isar.dart';
-import 'package:tuple/tuple.dart';
 
 import '../../../../models/isar/models/isar_models.dart';
 import '../../../../models/keys/view_only_wallet_data.dart';
 import '../../../../notifications/show_flush_bar.dart';
 import '../../../../pages/receive_view/generate_receiving_uri_qr_code_view.dart';
+import '../../../../pages/slatepack/request_invoice_view.dart';
 import '../../../../pages/slatepack/slatepack_view.dart';
 import '../../../../providers/providers.dart';
 import '../../../../providers/ui/preview_tx_button_state_provider.dart';
@@ -37,6 +37,8 @@ import '../../../../utilities/slatepack_terms.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/crypto_currency/crypto_currency.dart';
+import '../../../../wallets/isar/providers/eth/current_token_wallet_provider.dart';
+import '../../../../wallets/isar/providers/solana/current_sol_token_wallet_provider.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../wallets/wallet/impl/bitcoin_wallet.dart';
 import '../../../../wallets/wallet/intermediate/bip39_hd_wallet.dart';
@@ -81,6 +83,7 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
   late final bool showMultiType;
   late final SlatepackTerms _slatepackTerms;
   late final TextEditingController? _receiveSlateController;
+  SlatepackInterface? _slatepackWallet;
 
   int _currentIndex = 0;
 
@@ -276,6 +279,7 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
     _receiveSlateController = wallet is SlatepackInterface
         ? TextEditingController()
         : null;
+    _slatepackWallet = wallet is SlatepackInterface ? wallet : null;
 
     if (wallet is ViewOnlyOptionInterface && wallet.isViewOnly) {
       showMultiType = false;
@@ -332,6 +336,24 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
       subscription.cancel();
     }
     super.dispose();
+  }
+
+  /// The token to request, when this is a token's receive view.
+  PaymentUriToken? get _token {
+    if (widget.contractAddress == null) {
+      return null;
+    }
+    return switch (ref.read(pWalletCoin(widget.walletId))) {
+      Ethereum() => (
+        address: ref.read(pCurrentTokenWallet)!.tokenContract.address,
+        decimals: ref.read(pCurrentTokenWallet)!.tokenContract.decimals,
+      ),
+      Solana() => (
+        address: ref.read(pCurrentSolanaTokenWallet)!.tokenMint,
+        decimals: ref.read(pCurrentSolanaTokenWallet)!.tokenDecimals,
+      ),
+      _ => null,
+    };
   }
 
   @override
@@ -595,6 +617,22 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
             ),
           ),
 
+          if (_slatepackWallet?.receiveAddressNote != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _slatepackWallet!.receiveAddressNote!,
+              style: STextStyles.desktopTextExtraExtraSmall(context),
+            ),
+          ],
+          if (_slatepackWallet?.supportsInvoices ?? false) ...[
+            const SizedBox(height: 20),
+            SecondaryButton(
+              buttonHeight: ButtonHeight.l,
+              label: "Request payment",
+              onPressed: () => showRequestInvoice(context, walletId),
+            ),
+          ],
+
           if (canGen) const SizedBox(height: 20),
 
           if (canGen)
@@ -613,94 +651,101 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
           const SizedBox(height: 20),
           Center(
             child: QR(
-              data: AddressUtils.buildUriString(coin.uriScheme, address, {}),
+              data: _slatepackWallet?.receiveQrIsRawAddress ?? false
+                  ? address
+                  : AddressUtils.buildUriString(coin.uriScheme, address, {}),
               size: 200,
             ),
           ),
           const SizedBox(height: 32),
 
+          // Its QR codes are payment URIs, which a coin with a bare address
+          // QR does not use.
           // TODO: create transparent button class to account for hover
-          GestureDetector(
-            onTap: () async {
-              if (Util.isDesktop) {
-                await showDialog<void>(
-                  context: context,
-                  builder: (context) => DesktopDialog(
-                    maxHeight: double.infinity,
-                    maxWidth: 580,
-                    child: Column(
-                      children: [
-                        Row(
-                          children: [
-                            const AppBarBackButton(size: 40, iconSize: 24),
-                            Text(
-                              "Generate QR code",
-                              style: STextStyles.desktopH3(context),
-                            ),
-                          ],
-                        ),
-                        IntrinsicHeight(
-                          child: Navigator(
-                            onGenerateRoute: RouteGenerator.generateRoute,
-                            onGenerateInitialRoutes: (_, __) => [
-                              RouteGenerator.generateRoute(
-                                RouteSettings(
-                                  name: GenerateUriQrCodeView.routeName,
-                                  arguments: Tuple2(coin, address),
-                                ),
+          if (!(_slatepackWallet?.receiveQrIsRawAddress ?? false))
+            GestureDetector(
+              onTap: () async {
+                if (Util.isDesktop) {
+                  await showDialog<void>(
+                    context: context,
+                    builder: (context) => DesktopDialog(
+                      maxHeight: double.infinity,
+                      maxWidth: 580,
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              const AppBarBackButton(size: 40, iconSize: 24),
+                              Text(
+                                "Generate QR code",
+                                style: STextStyles.desktopH3(context),
                               ),
                             ],
                           ),
+                          IntrinsicHeight(
+                            child: Navigator(
+                              onGenerateRoute: RouteGenerator.generateRoute,
+                              onGenerateInitialRoutes: (_, __) => [
+                                RouteGenerator.generateRoute(
+                                  RouteSettings(
+                                    name: GenerateUriQrCodeView.routeName,
+                                    arguments: (coin, address, _token),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                } else {
+                  unawaited(
+                    Navigator.of(context).push(
+                      RouteGenerator.getRoute(
+                        shouldUseMaterialRoute:
+                            RouteGenerator.useMaterialPageRoute,
+                        builder: (_) => GenerateUriQrCodeView(
+                          coin: coin,
+                          receivingAddress: address,
+                          token: _token,
                         ),
-                      ],
-                    ),
-                  ),
-                );
-              } else {
-                unawaited(
-                  Navigator.of(context).push(
-                    RouteGenerator.getRoute(
-                      shouldUseMaterialRoute:
-                          RouteGenerator.useMaterialPageRoute,
-                      builder: (_) => GenerateUriQrCodeView(
-                        coin: coin,
-                        receivingAddress: address,
-                      ),
-                      settings: const RouteSettings(
-                        name: GenerateUriQrCodeView.routeName,
+                        settings: const RouteSettings(
+                          name: GenerateUriQrCodeView.routeName,
+                        ),
                       ),
                     ),
-                  ),
-                );
-              }
-            },
-            child: Container(
-              color: Colors.transparent,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  SvgPicture.asset(
-                    Assets.svg.qrcode,
-                    width: 14,
-                    height: 16,
-                    color: Theme.of(context)
-                        .extension<StackColors>()!
-                        .accentColorBlue,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    "Create new QR code",
-                    style: STextStyles.desktopTextExtraSmall(context).copyWith(
+                  );
+                }
+              },
+              child: Container(
+                color: Colors.transparent,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    SvgPicture.asset(
+                      Assets.svg.qrcode,
+                      width: 14,
+                      height: 16,
                       color: Theme.of(context)
                           .extension<StackColors>()!
                           .accentColorBlue,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Text(
+                      "Create new QR code",
+                      style: STextStyles.desktopTextExtraSmall(context)
+                          .copyWith(
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .accentColorBlue,
+                          ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
         ],
         if (isSlatepackMode)
           SlatepackImportForm(

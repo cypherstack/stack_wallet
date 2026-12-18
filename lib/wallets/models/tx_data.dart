@@ -83,6 +83,10 @@ class TxData {
   // Solana token-specific.
   final List<Instruction>? solInstructions;
 
+  /// The Solana Pay references of the request paid, which the transfer must
+  /// hold.
+  final List<String>? solanaReferences;
+
   // wownero and monero specific
   final CsPendingTransaction? pendingTransaction;
 
@@ -114,6 +118,13 @@ class TxData {
   final bool xelisSendAll;
 
   final TransactionV2? tempTx;
+
+  /// The armored Slatepack a send produced. Left out of [toString].
+  final String? slatepack;
+
+  // grin http sends
+  final bool grinClearnetAcknowledged;
+  final bool grinPlaintextAcknowledged;
 
   final bool ignoreCachedBalanceChecks;
   final bool subtractFeeFromAmount;
@@ -154,6 +165,7 @@ class TxData {
     this.nonce,
     this.chainId,
     this.solInstructions,
+    this.solanaReferences,
     this.pendingTransaction,
     this.pendingSalviumTransaction,
     this.tezosOperationsList,
@@ -165,6 +177,9 @@ class TxData {
     this.sparkSpends,
     this.usedSparkCoins,
     this.tempTx,
+    this.slatepack,
+    this.grinClearnetAcknowledged = false,
+    this.grinPlaintextAcknowledged = false,
     this.ignoreCachedBalanceChecks = false,
     this.subtractFeeFromAmount = false,
     this.opNameState,
@@ -303,6 +318,7 @@ class TxData {
     int? nonce,
     BigInt? chainId,
     List<Instruction>? solInstructions,
+    List<String>? solanaReferences,
     CsPendingTransaction? pendingTransaction,
     CsPendingTransaction? pendingSalviumTransaction,
     int? jMintValue,
@@ -318,6 +334,9 @@ class TxData {
     List<TxData>? sparkSpends,
     List<SparkCoin>? usedSparkCoins,
     TransactionV2? tempTx,
+    String? slatepack,
+    bool? grinClearnetAcknowledged,
+    bool? grinPlaintextAcknowledged,
     bool? ignoreCachedBalanceChecks,
     bool? subtractFeeFromAmount,
     NameOpState? opNameState,
@@ -358,6 +377,7 @@ class TxData {
       nonce: nonce ?? this.nonce,
       chainId: chainId ?? this.chainId,
       solInstructions: solInstructions ?? this.solInstructions,
+      solanaReferences: solanaReferences ?? this.solanaReferences,
       pendingTransaction: pendingTransaction ?? this.pendingTransaction,
       xelisPreparedTransaction:
           xelisPreparedTransaction ?? this.xelisPreparedTransaction,
@@ -370,6 +390,11 @@ class TxData {
       sparkSpends: sparkSpends ?? this.sparkSpends,
       usedSparkCoins: usedSparkCoins ?? this.usedSparkCoins,
       tempTx: tempTx ?? this.tempTx,
+      slatepack: slatepack ?? this.slatepack,
+      grinClearnetAcknowledged:
+          grinClearnetAcknowledged ?? this.grinClearnetAcknowledged,
+      grinPlaintextAcknowledged:
+          grinPlaintextAcknowledged ?? this.grinPlaintextAcknowledged,
       ignoreCachedBalanceChecks:
           ignoreCachedBalanceChecks ?? this.ignoreCachedBalanceChecks,
       subtractFeeFromAmount:
@@ -408,6 +433,7 @@ class TxData {
       'nonce: $nonce, '
       'chainId: $chainId, '
       'solInstructions: $solInstructions, '
+      'solanaReferences: $solanaReferences, '
       'pendingTransaction: $pendingTransaction, '
       'pendingSalviumTransaction: $pendingSalviumTransaction, '
       'tezosOperationsList: $tezosOperationsList, '

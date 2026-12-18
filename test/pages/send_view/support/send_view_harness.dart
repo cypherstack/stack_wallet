@@ -20,6 +20,8 @@ import 'package:stackwallet/themes/coin_icon_provider.dart';
 import 'package:stackwallet/themes/stack_colors.dart';
 import 'package:stackwallet/themes/theme_providers.dart';
 import 'package:stackwallet/utilities/amount/amount_unit.dart';
+import 'package:stackwallet/utilities/clipboard_interface.dart';
+import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/providers/eth/current_token_wallet_provider.dart';
@@ -32,6 +34,7 @@ import 'package:stackwallet/wallets/wallet/impl/sub_wallets/solana_token_wallet.
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 
 import '../../../sample_data/theme_json.dart';
+import '../../../support/isar_test_utils.dart';
 import '../../../utilities/fake_scanner.dart';
 import '../../../wallets/support/xelis_test_fakes.dart';
 import 'fake_wallets.dart';
@@ -153,6 +156,25 @@ List<Override> solTokenOverrides(SolanaTokenWallet tokenWallet) => [
   ),
 ];
 
+Future<FakeClipboard> clipboardWith(String text) async {
+  final clipboard = FakeClipboard();
+  await clipboard.setData(ClipboardData(text: text));
+  return clipboard;
+}
+
+/// A clipboard answering once the test calls [answer].
+class HeldClipboard implements ClipboardInterface {
+  final _data = Completer<ClipboardData?>();
+
+  void answer(String text) => _data.complete(ClipboardData(text: text));
+
+  @override
+  Future<ClipboardData?> getData(String format) => _data.future;
+
+  @override
+  Future<void> setData(ClipboardData data) async {}
+}
+
 /// Works on a view [pumpSendView] pumped, which fakes the scanner.
 FakeScanner scannerOf(WidgetTester tester) =>
     ProviderScope.containerOf(tester.element(find.byType(Scaffold).first))
@@ -222,4 +244,13 @@ Future<List<String?>> logs(Future<void> Function() body) async {
     restore();
   }
   return messages;
+}
+
+/// What the send view tests of a file share.
+Future<void> setUpSendViews() async {
+  final dir = await Directory.systemTemp.createTemp("send_views_");
+  StackFileSystem.setDesktopOverrideDir(dir.path);
+  addTearDown(() => dir.delete(recursive: true));
+  await initializeTestIsar();
+  await loadButtonFont();
 }

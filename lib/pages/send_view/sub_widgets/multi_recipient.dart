@@ -23,13 +23,7 @@ List<RecipientData>? parseUriRecipients(
 ) {
   final List<RecipientData> recipients = [];
   for (final recipient in paymentData.recipients) {
-    final amount = recipient.amount == null
-        ? null
-        : Amount.tryParseCanonicalAmount(
-            recipient.amount!,
-            fractionDigits: coin.fractionDigits,
-            truncateOverprecision: true,
-          );
+    final amount = recipient.amountFor(coin.fractionDigits);
     if (amount == null || amount <= Amount.zero) {
       return null;
     }

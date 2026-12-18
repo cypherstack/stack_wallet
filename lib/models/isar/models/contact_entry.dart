@@ -41,9 +41,7 @@ class ContactEntry {
     for (final coin in AppConfig.coins) {
       final slice = addresses.where((e) => e.coin == coin).toList();
       if (slice.isNotEmpty) {
-        slice.sort(
-          (a, b) => (a.other ?? a.label).compareTo(b.other ?? b.label),
-        );
+        slice.sort((a, b) => a.otherOrLabel.compareTo(b.otherOrLabel));
         sorted.addAll(slice);
       }
     }
@@ -104,6 +102,9 @@ class ContactAddressEntry {
 
   @ignore
   CryptoCurrency get coin => AppConfig.getCryptoCurrencyFor(coinName)!;
+
+  @ignore
+  String get otherOrLabel => other?.isNotEmpty == true ? other! : label;
 
   ContactAddressEntry();
 

@@ -12,7 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../frost_route_generator.dart';
-import '../../../../pages_desktop_specific/my_stack_view/exit_to_my_stack_button.dart';
+import '../../../../pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/logout_to_my_stack_button.dart';
 import '../../../../providers/db/main_db_provider.dart';
 import '../../../../providers/frost_wallet/frost_wallet_providers.dart';
 import '../../../../providers/global/wallets_provider.dart';
@@ -46,37 +46,36 @@ class FrostMSWalletOptionsView extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     return ConditionalParent(
       condition: Util.isDesktop,
-      builder:
-          (child) => DesktopScaffold(
-            background: Theme.of(context).extension<StackColors>()!.background,
-            appBar: const DesktopAppBar(
-              isCompactHeight: false,
-              leading: AppBarBackButton(),
-              trailing: ExitToMyStackButton(),
-            ),
-            body: SizedBox(width: 480, child: child),
-          ),
+      builder: (child) => DesktopScaffold(
+        background: Theme.of(context).extension<StackColors>()!.background,
+        appBar: DesktopAppBar(
+          isCompactHeight: false,
+          leading: const AppBarBackButton(),
+          trailing: LogoutToMyStackButton(walletId: walletId),
+        ),
+        body: SizedBox(width: 480, child: child),
+      ),
       child: ConditionalParent(
         condition: !Util.isDesktop,
-        builder:
-            (child) => Background(
-              child: Scaffold(
-                backgroundColor:
-                    Theme.of(context).extension<StackColors>()!.background,
-                appBar: AppBar(
-                  leading: AppBarBackButton(
-                    onPressed: () {
-                      Navigator.of(context).pop();
-                    },
-                  ),
-                  title: Text(
-                    "FROST Multisig options",
-                    style: STextStyles.navBarTitle(context),
-                  ),
-                ),
-                body: SafeArea(child: child),
+        builder: (child) => Background(
+          child: Scaffold(
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .background,
+            appBar: AppBar(
+              leading: AppBarBackButton(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                },
+              ),
+              title: Text(
+                "FROST Multisig options",
+                style: STextStyles.navBarTitle(context),
               ),
             ),
+            body: SafeArea(child: child),
+          ),
+        ),
         child: Padding(
           padding: const EdgeInsets.only(top: 12, left: 16, right: 16),
           child: SingleChildScrollView(
@@ -106,12 +105,11 @@ class FrostMSWalletOptionsView extends ConsumerWidget {
                     iconAssetName: Assets.svg.swap2,
                     onPressed: () {
                       // TODO: optimize this by creating watcher providers (similar to normal WalletInfo)
-                      final frostInfo =
-                          ref
-                              .read(mainDBProvider)
-                              .isar
-                              .frostWalletInfo
-                              .getByWalletIdSync(walletId)!;
+                      final frostInfo = ref
+                          .read(mainDBProvider)
+                          .isar
+                          .frostWalletInfo
+                          .getByWalletIdSync(walletId)!;
 
                       ref.read(pFrostMyName.state).state = frostInfo.myName;
 
@@ -132,12 +130,11 @@ class FrostMSWalletOptionsView extends ConsumerWidget {
                     iconSize: 16,
                     onPressed: () {
                       // TODO: optimize this by creating watcher providers (similar to normal WalletInfo)
-                      final frostInfo =
-                          ref
-                              .read(mainDBProvider)
-                              .isar
-                              .frostWalletInfo
-                              .getByWalletIdSync(walletId)!;
+                      final frostInfo = ref
+                          .read(mainDBProvider)
+                          .isar
+                          .frostWalletInfo
+                          .getByWalletIdSync(walletId)!;
 
                       ref.read(pFrostMyName.state).state = frostInfo.myName;
 
@@ -158,9 +155,8 @@ class FrostMSWalletOptionsView extends ConsumerWidget {
                         callerRouteName: FrostMSWalletOptionsView.routeName,
                       );
 
-                      Navigator.of(
-                        context,
-                      ).pushNamed(FrostStepScaffold.routeName);
+                      Navigator.of(context)
+                          .pushNamed(FrostStepScaffold.routeName);
                     },
                   ),
                 ),

@@ -78,6 +78,7 @@ import 'utilities/util.dart';
 import 'wallets/crypto_currency/crypto_currency.dart';
 import 'wallets/isar/providers/all_wallets_info_provider.dart';
 import 'wallets/wallet/wallet_mixin_interfaces/spark_interface.dart';
+import 'widgets/amount_keypad/amount_keypad_host.dart';
 import 'widgets/crypto_notifications.dart';
 import 'wl_gen/interfaces/cs_monero_interface.dart';
 import 'wl_gen/interfaces/cs_wownero_interface.dart';
@@ -529,11 +530,17 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
     }
 
     loadingCompleter = Completer();
+    // Added before MaterialApp builds, so that didPopRoute below is asked
+    // before the Navigator: the system's back closes the amount keypad
+    // before the screen's own back handling runs.
     WidgetsBinding.instance.addObserver(this);
     // load locale and prefs
-    ref
-        .read(localeServiceChangeNotifierProvider.notifier)
-        .loadLocale(notify: false);
+    ref.read(localeServiceChangeNotifierProvider.notifier)
+      ..useDecimalSeparator(
+        ref.read(prefsChangeNotifierProvider).decimalSeparator,
+        notify: false,
+      )
+      ..follow();
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       //Add themes path to provider
@@ -596,10 +603,7 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
   }
 
   @override
-  void didChangeLocales(List<Locale>? locales) {
-    ref.read(localeServiceChangeNotifierProvider).loadLocale();
-    super.didChangeLocales(locales);
-  }
+  Future<bool> didPopRoute() async => AmountKeypadHost.dismiss();
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) async {
@@ -755,6 +759,13 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
       );
     }
 
+    ref.listen<String?>(
+      prefsChangeNotifierProvider.select((value) => value.decimalSeparator),
+      (_, decimalSeparator) => ref
+          .read(localeServiceChangeNotifierProvider.notifier)
+          .useDecimalSeparator(decimalSeparator),
+    );
+
     final colorScheme = ref.watch(colorProvider.state).state;
 
     return MaterialApp(
@@ -763,6 +774,8 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
       title: AppConfig.appName,
       onGenerateRoute: RouteGenerator.generateRoute,
       theme: stackThemeData(colorScheme),
+      builder: (context, child) =>
+          Util.isDesktop ? child! : AmountKeypadHost(child: child!),
       home: CryptoNotifications(
         child: Util.isDesktop
             ? FutureBuilder(

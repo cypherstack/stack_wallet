@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 
 import '../../../../app_config.dart';
+import '../../../../pages/settings_views/global_settings_view/advanced_views/decimal_separator_select_sheet.dart';
 import '../../../../pages/settings_views/global_settings_view/advanced_views/manage_coin_units/manage_coin_units_view.dart';
 import '../../../../providers/global/prefs_provider.dart';
 import '../../../../themes/stack_colors.dart';
@@ -23,6 +24,7 @@ import '../../../../widgets/custom_buttons/draggable_switch_button.dart';
 import '../../../../widgets/desktop/primary_button.dart';
 import '../../../../widgets/rounded_white_container.dart';
 import 'debug_info_dialog.dart';
+import 'decimal_separator_dialog.dart';
 import 'desktop_manage_block_explorers_dialog.dart';
 import 'stack_privacy_dialog.dart';
 
@@ -339,6 +341,54 @@ class _AdvancedSettings extends ConsumerState<AdvancedSettings> {
                               barrierDismissible: true,
                               builder: (context) {
                                 return const ManageCoinUnitsView();
+                              },
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.all(10.0),
+                    child: Divider(thickness: 0.5),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              "Decimal separator",
+                              style: STextStyles.desktopTextExtraSmall(context)
+                                  .copyWith(
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .textDark,
+                                  ),
+                              textAlign: TextAlign.left,
+                            ),
+                            Text(
+                              chosenDecimalSeparatorName(ref),
+                              style: STextStyles.desktopTextExtraExtraSmall(
+                                context,
+                              ),
+                            ),
+                          ],
+                        ),
+                        PrimaryButton(
+                          buttonHeight: ButtonHeight.xs,
+                          label: "Change",
+                          width: 101,
+                          onPressed: () async {
+                            await showDialog<dynamic>(
+                              context: context,
+                              useSafeArea: false,
+                              barrierDismissible: true,
+                              builder: (context) {
+                                return const DecimalSeparatorDialog();
                               },
                             );
                           },

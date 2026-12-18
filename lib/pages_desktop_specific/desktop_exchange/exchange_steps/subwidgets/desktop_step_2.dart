@@ -15,6 +15,7 @@ import 'package:tuple/tuple.dart';
 
 import '../../../../app_config.dart';
 import '../../../../models/contact_address_entry.dart';
+import '../../../../pages/exchange_view/choose_address_from_stack_view.dart';
 import '../../../../providers/providers.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/address_utils.dart';
@@ -29,6 +30,7 @@ import '../../../../widgets/desktop/desktop_dialog_close_button.dart';
 import '../../../../widgets/icon_widgets/addressbook_icon.dart';
 import '../../../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../../../widgets/icon_widgets/x_icon.dart';
+import '../../../../widgets/invalid_address_text.dart';
 import '../../../../widgets/rounded_white_container.dart';
 import '../../../../widgets/stack_text_field.dart';
 import '../../../../widgets/textfield_icon_button.dart';
@@ -62,6 +64,10 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
   late final FocusNode _refundFocusNode;
   late final FocusNode _toMemoFocusNode;
   late final FocusNode _refundMemoFocusNode;
+
+  /// What a paste last read into each address field.
+  AddressRead? _toRead;
+  AddressRead? _refundRead;
 
   bool get _showRecipientMemo =>
       ref.read(efExchangeProvider).supportsExtraId &&
@@ -273,23 +279,32 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
     }
 
     final tuple = ref.read(exchangeSendFromWalletIdStateProvider.state).state;
+    bool canFill(String ticker) => canFillExchangeAddressFromWallet(
+      walletCoin: ref.read(pWallets).getWallet(tuple!.item1).info.coin,
+      ticker: ticker,
+    );
     if (tuple != null) {
-      if (ref.read(desktopExchangeModelProvider)!.receiveTicker.toLowerCase() ==
-          tuple.item2.ticker.toLowerCase()) {
-        _toController.text = ref
-            .read(pWallets)
-            .getWallet(tuple.item1)
-            .info
-            .cachedReceivingAddress;
+      final receiveTicker = ref
+          .read(desktopExchangeModelProvider)!
+          .receiveTicker;
+      if (receiveTicker.toLowerCase() == tuple.item2.ticker.toLowerCase()) {
+        if (canFill(receiveTicker)) {
+          _toController.text = ref
+              .read(pWallets)
+              .getWallet(tuple.item1)
+              .info
+              .cachedReceivingAddress;
 
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          ref.read(desktopExchangeModelProvider)!.recipientAddress =
-              _toController.text;
-        });
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            ref.read(desktopExchangeModelProvider)!.recipientAddress =
+                _toController.text;
+          });
+        }
       } else {
+        final sendTicker = ref.read(desktopExchangeModelProvider)!.sendTicker;
         if (doesRefundAddress &&
-            ref.read(desktopExchangeModelProvider)!.sendTicker.toUpperCase() ==
-                tuple.item2.ticker.toUpperCase()) {
+            sendTicker.toUpperCase() == tuple.item2.ticker.toUpperCase() &&
+            canFill(sendTicker)) {
           _refundController.text = ref
               .read(pWallets)
               .getWallet(tuple.item1)
@@ -435,18 +450,22 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
                                         .getData(Clipboard.kTextPlain);
                                     if (data?.text != null &&
                                         data!.text!.isNotEmpty) {
-                                      final content = data.text!.trim();
-                                      final paymentData =
-                                          AddressUtils.parsePaymentUri(
-                                            content,
-                                            logging: Logging.instance,
-                                          );
+                                      final read = AddressUtils.addressIn(
+                                        data.text!,
+                                        coin:
+                                            AppConfig.getCryptoCurrencyForTicker(
+                                              ref
+                                                  .read(
+                                                    desktopExchangeModelProvider,
+                                                  )!
+                                                  .receiveTicker,
+                                            ),
+                                      );
+                                      setState(() => _toRead = read);
+                                      _toController.text = read.address;
+                                      final paymentData = read.request;
                                       if (paymentData != null) {
-                                        _toController.text =
-                                            paymentData.address;
                                         _setRecipientMemo(paymentData.memo);
-                                      } else {
-                                        _toController.text = content;
                                       }
                                       ref
                                           .read(desktopExchangeModelProvider)!
@@ -479,6 +498,7 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
                 ),
           ),
         ),
+        RefusedRequestText(controller: _toController, read: _toRead),
         if (_showRecipientMemo) const SizedBox(height: 10),
         if (_showRecipientMemo)
           Text(
@@ -625,19 +645,21 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
                                           );
                                       if (data?.text != null &&
                                           data!.text!.isNotEmpty) {
-                                        final content = data.text!.trim();
-
-                                        final paymentData =
-                                            AddressUtils.parsePaymentUri(
-                                              content,
-                                              logging: Logging.instance,
-                                            );
+                                        final read = AddressUtils.addressIn(
+                                          data.text!,
+                                          coin: AppConfig.getCryptoCurrencyForTicker(
+                                            ref
+                                                .read(
+                                                  desktopExchangeModelProvider,
+                                                )!
+                                                .sendTicker,
+                                          ),
+                                        );
+                                        setState(() => _refundRead = read);
+                                        _refundController.text = read.address;
+                                        final paymentData = read.request;
                                         if (paymentData != null) {
-                                          _refundController.text =
-                                              paymentData.address;
                                           _setRefundMemo(paymentData.memo);
-                                        } else {
-                                          _refundController.text = content;
                                         }
                                         ref
                                             .read(desktopExchangeModelProvider)!
@@ -671,6 +693,8 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
                   ),
             ),
           ),
+        if (doesRefundAddress)
+          RefusedRequestText(controller: _refundController, read: _refundRead),
         if (doesRefundAddress && _showRefundMemo) const SizedBox(height: 10),
         if (doesRefundAddress && _showRefundMemo)
           Text(
