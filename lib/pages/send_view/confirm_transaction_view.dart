@@ -40,6 +40,7 @@ import '../../utilities/amount/fee_rate_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/slatepack_method.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/send_failure_text.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
@@ -50,6 +51,7 @@ import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
 import '../../wallets/wallet/impl/solana_wallet.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../wallets/wallet/supporting/grin/grin_errors.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/ordinals_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -361,8 +363,23 @@ class _ConfirmTransactionViewState
         return;
       }
 
-      const message = "Broadcast transaction failed";
+      // The node did not answer: the send may have left, and the wallet
+      // sends it again as it syncs. It keeps its note, as a send does.
+      final unanswered = e is ZcashSendUnansweredException;
+      final message = unanswered
+          ? "Transaction may have been sent"
+          : "Broadcast transaction failed";
       Logging.instance.e(message, error: e, stackTrace: s);
+      if (unanswered) {
+        for (final txid in widget.txData.txids) {
+          await ref
+              .read(mainDBProvider)
+              .putTransactionNote(
+                TransactionNote(walletId: walletId, txid: txid, value: note),
+              );
+        }
+        unawaited(wallet.refresh());
+      }
       // pop sending dialog
       if (context.mounted) {
         closeSendingDialog();
@@ -386,7 +403,11 @@ class _ConfirmTransactionViewState
                       Flexible(
                         child: SingleChildScrollView(
                           child: SelectableText(
-                            e.toString(),
+                            sendFailureText(
+                              coin,
+                              e,
+                              ref.read(pAmountFormatter(coin)),
+                            ),
                             style: STextStyles.smallMed14(context),
                           ),
                         ),
@@ -411,7 +432,11 @@ class _ConfirmTransactionViewState
             } else {
               return StackDialog(
                 title: message,
-                message: e.toString(),
+                message: sendFailureText(
+                  coin,
+                  e,
+                  ref.read(pAmountFormatter(coin)),
+                ),
                 rightButton: TextButton(
                   style: Theme.of(context)
                       .extension<StackColors>()!
@@ -578,6 +603,9 @@ class _ConfirmTransactionViewState
       clearnetAck: _clearnetAck,
       plaintextAck: _plaintextAck,
     );
+
+    // What the recipient reads with a Zcash payment, where the send has one.
+    final memo = coin is Zcash ? widget.txData.memo ?? "" : "";
 
     return ConditionalParent(
       condition: !isDesktop,
@@ -793,6 +821,22 @@ class _ConfirmTransactionViewState
                           const SizedBox(height: 4),
                           SelectableText(
                             feeRate,
+                            style: STextStyles.itemSubtitle12(context),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (memo.isNotEmpty) const SizedBox(height: 12),
+                  if (memo.isNotEmpty)
+                    RoundedWhiteContainer(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text("Memo", style: STextStyles.smallMed12(context)),
+                          const SizedBox(height: 4),
+                          SelectableText(
+                            memo,
+                            key: const Key("confirmTransactionMemo"),
                             style: STextStyles.itemSubtitle12(context),
                           ),
                         ],
@@ -1127,6 +1171,42 @@ class _ConfirmTransactionViewState
                           ],
                         ),
                       ),
+                      if (memo.isNotEmpty) ...[
+                        Container(
+                          height: 1,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .background,
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                "Memo",
+                                style: STextStyles.desktopTextExtraExtraSmall(
+                                  context,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              SelectableText(
+                                memo,
+                                key: const Key("confirmTransactionMemo"),
+                                style:
+                                    STextStyles.desktopTextExtraExtraSmall(
+                                      context,
+                                    ).copyWith(
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textDark,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       if (widget.isPaynymTransaction)
                         Container(
                           height: 1,

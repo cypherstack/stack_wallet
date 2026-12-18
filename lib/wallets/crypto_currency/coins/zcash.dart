@@ -173,4 +173,51 @@ class Zcash extends Bip39Currency {
       'Zcash regtest transactions do not have a public block explorer',
     ),
   };
+
+  /// The height Sapling activated at. A wallet holds nothing older.
+  int get saplingActivationHeight => switch (nativeNetwork) {
+    zcash.ZcashNetwork.mainnet => 419200,
+    zcash.ZcashNetwork.testnet => 280000,
+    // Regtest activates its upgrades where its node is told to.
+    zcash.ZcashNetwork.regtest => 1,
+  };
+
+  /// A height to restore a wallet made on [date] from. It errs low: a restore
+  /// from too early a height takes longer, one from too late a height misses
+  /// funds.
+  ///
+  /// Mainnet blocks come every 150 seconds before Blossom, every 75 seconds
+  /// after it and every 25 seconds after NU7. The estimate counts them from
+  /// the nearest of those upgrades to a week before [date]. Since NU7 it
+  /// counts one every 30 seconds: the chain has no pace on record there yet,
+  /// and counted at its target, a pace a tenth slower would put the estimate
+  /// above the wallet's first block within three months. Testnet blocks
+  /// keep no such pace, so a testnet restore from a date starts at Sapling
+  /// activation, as does one from a date before it.
+  int restoreHeightFromDate(DateTime date) {
+    if (nativeNetwork != zcash.ZcashNetwork.mainnet) {
+      return saplingActivationHeight;
+    }
+    // Each upgrade is put at the start of the day after its first block, so
+    // that the estimate errs low.
+    const blossomHeight = 653600;
+    final blossom = DateTime.utc(2019, 12, 12);
+    const nu7Height = 3543405;
+    final nu7 = DateTime.utc(2026, 11, 6);
+    final day = date.subtract(const Duration(days: 7));
+    final int height;
+    if (day.isBefore(blossom)) {
+      height = blossomHeight - (blossom.difference(day).inSeconds / 150).ceil();
+    } else if (day.isBefore(nu7)) {
+      // The 75-second blocks at the pace the chain kept between the two.
+      height =
+          blossomHeight +
+          (nu7Height - blossomHeight) *
+              day.difference(blossom).inSeconds ~/
+              nu7.difference(blossom).inSeconds;
+    } else {
+      height = nu7Height + day.difference(nu7).inSeconds ~/ 30;
+    }
+    return height < saplingActivationHeight ? saplingActivationHeight : height;
+  }
 }
