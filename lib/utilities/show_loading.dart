@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import '../themes/stack_colors.dart';
 import '../widgets/custom_loading_overlay.dart';
 import 'logger.dart';
+import 'route_presentation.dart';
 
 Future<T> minWaitFuture<T>(Future<T> future, {required Duration delay}) async {
   final results = await Future.wait([future, Future<dynamic>.delayed(delay)]);
@@ -84,4 +85,39 @@ Future<T?> showLoading<T>({
   }
 
   return result;
+}
+
+Future<
+  ({
+    T? value,
+    Object? error,
+    StackTrace? stackTrace,
+    bool canPresentResult,
+    bool aborted,
+  })
+>
+runWithLoadingOverlay<T>({
+  required BuildContext context,
+  required String message,
+  required Future<T> Function() action,
+  bool opaqueBG = false,
+}) {
+  return runWithCurrentAwareOverlay<T>(
+    context: context,
+    useSafeArea: false,
+    builder: (overlayContext) {
+      final overlayColor = Theme.of(overlayContext)
+          .extension<StackColors>()!
+          .overlay
+          .withValues(alpha: opaqueBG ? 1.0 : 0.6);
+      return PopScope(
+        canPop: false,
+        child: Container(
+          color: overlayColor,
+          child: CustomLoadingOverlay(message: message, eventBus: null),
+        ),
+      );
+    },
+    action: action,
+  );
 }

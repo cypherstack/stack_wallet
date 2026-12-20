@@ -9,6 +9,7 @@ import '../../utilities/amount/amount.dart';
 import '../../utilities/exception_message.dart';
 import '../../utilities/logger.dart';
 import '../../utilities/route_presentation.dart';
+import '../../utilities/show_loading.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import 'slatepack_dialog.dart';
 import 'slatepack_popup.dart';
@@ -47,7 +48,7 @@ abstract final class SlatepackSendFlow {
     ({Amount amount, Amount fee})? sendAllTerms;
     if (sendAll && wallet.supportsSlatepackSendAll) {
       final estimate =
-          await runWithSlatepackLoadingOverlay<({Amount amount, Amount fee})>(
+          await runWithLoadingOverlay<({Amount amount, Amount fee})>(
             context: context,
             message: "Estimating fee...",
             action: wallet.estimateSlatepackSendAll,
@@ -88,7 +89,7 @@ abstract final class SlatepackSendFlow {
     var noteSaved = localNote.isEmpty;
     var shouldRefresh = false;
 
-    final outcome = await runWithSlatepackLoadingOverlay<SlatepackResult>(
+    final outcome = await runWithLoadingOverlay<SlatepackResult>(
       context: context,
       message: "Building ${terms.noun}...",
       action: () async {

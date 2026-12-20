@@ -1,49 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../themes/stack_colors.dart';
-import '../../utilities/route_presentation.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
-import '../../widgets/custom_loading_overlay.dart';
 import '../../widgets/desktop/desktop_dialog.dart';
 import '../../widgets/desktop/desktop_dialog_close_button.dart';
 import '../../widgets/stack_dialog.dart';
-
-/// Pushes a current-aware loading overlay using the shared Slatepack scrim
-/// and [CustomLoadingOverlay].
-Future<
-  ({
-    T? value,
-    Object? error,
-    StackTrace? stackTrace,
-    bool canPresentResult,
-    bool aborted,
-  })
->
-runWithSlatepackLoadingOverlay<T>({
-  required BuildContext context,
-  required String message,
-  required Future<T> Function() action,
-}) {
-  return runWithCurrentAwareOverlay<T>(
-    context: context,
-    useSafeArea: false,
-    builder: (overlayContext) {
-      final overlayColor = Theme.of(overlayContext)
-          .extension<StackColors>()!
-          .overlay
-          .withValues(alpha: 0.6);
-      return PopScope(
-        canPop: false,
-        child: Container(
-          color: overlayColor,
-          child: CustomLoadingOverlay(message: message, eventBus: null),
-        ),
-      );
-    },
-    action: action,
-  );
-}
 
 /// Shows an informational dialog on mobile and desktop without popping
 /// [DesktopHomeView] off the root navigator.
