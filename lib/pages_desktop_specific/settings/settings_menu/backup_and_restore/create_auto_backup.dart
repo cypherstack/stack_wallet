@@ -9,15 +9,12 @@
  */
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:dropdown_button2/dropdown_button2.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
-import 'package:stack_wallet_backup/stack_wallet_backup.dart';
 import 'package:zxcvbn/zxcvbn.dart';
 
 import '../../../../app_config.dart';
@@ -30,8 +27,6 @@ import '../../../../utilities/assets.dart';
 import '../../../../utilities/constants.dart';
 import '../../../../utilities/enums/backup_frequency_type.dart';
 import '../../../../utilities/flutter_secure_storage_interface.dart';
-import '../../../../utilities/format.dart';
-import '../../../../utilities/fs.dart';
 import '../../../../utilities/logger.dart';
 import '../../../../utilities/show_loading.dart';
 import '../../../../utilities/text_styles.dart';
@@ -99,45 +94,12 @@ class _CreateAutoBackup extends ConsumerState<CreateAutoBackup> {
       final now = DateTime.now();
       Exception? ex;
       final savedPath = await showLoading(
-        whileFuture: () async {
-          String adkString;
-          int adkVersion;
-          try {
-            final adk = await compute(generateAdk, passphrase);
-            adkString = Format.uint8listToString(adk.item2);
-            adkVersion = adk.item1;
-          } on Exception catch (e, s) {
-            final String err = getErrorMessageFromSWBException(e);
-            Logging.instance.e(err, error: e, stackTrace: s);
-            rethrow;
-          }
-
-          await secureStore.write(key: "auto_adk_string", value: adkString);
-          await secureStore.write(
-            key: "auto_adk_version_string",
-            value: adkVersion.toString(),
-          );
-
-          final fileToSavePath = createAutoBackupFilename(pathToSave, now);
-
-          final backup = await SWB.createStackWalletJSON(
-            secureStorage: secureStore,
-          );
-
-          final encryptedDataString = await SWB.encryptStackWalletWithADK(
-            adkString,
-            jsonEncode(backup),
-            adkVersion,
-          );
-
-          await FS.writeStringToFile(
-            encryptedDataString,
-            pathToSave,
-            fileToSavePath.split("/").last,
-          );
-
-          return fileToSavePath;
-        }(),
+        whileFuture: setUpAutoBackup(
+          dirPath: pathToSave,
+          passphrase: passphrase,
+          date: now,
+          secureStore: secureStore,
+        ),
         context: context,
         message: "Encrypting initial backup",
         subMessage: "This shouldn't take long",
