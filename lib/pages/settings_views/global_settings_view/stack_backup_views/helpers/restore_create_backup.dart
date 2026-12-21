@@ -117,12 +117,6 @@ Future<String> setUpAutoBackup({
     rethrow;
   }
 
-  await secureStore.write(key: "auto_adk_string", value: adkString);
-  await secureStore.write(
-    key: "auto_adk_version_string",
-    value: adkVersion.toString(),
-  );
-
   final fileToSavePath = createAutoBackupFilename(dirPath, date);
 
   final backup = await SWB.createStackWalletJSON(secureStorage: secureStore);
@@ -137,6 +131,12 @@ Future<String> setUpAutoBackup({
     encryptedDataString,
     dirPath,
     fileToSavePath.split("/").last,
+  );
+
+  await secureStore.write(key: "auto_adk_string", value: adkString);
+  await secureStore.write(
+    key: "auto_adk_version_string",
+    value: adkVersion.toString(),
   );
 
   return fileToSavePath;
