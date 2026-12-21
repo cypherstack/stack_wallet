@@ -18,8 +18,11 @@ import '../../app_config.dart';
 import '../../db/db_version_migration.dart';
 import '../../db/hive/db.dart';
 import '../../notifications/show_flush_bar.dart';
+import '../../providers/db/main_db_provider.dart';
 import '../../providers/desktop/storage_crypto_handler_provider.dart';
+import '../../providers/global/prefs_provider.dart';
 import '../../providers/global/secure_store_provider.dart';
+import '../../providers/global/wallets_provider.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/constants.dart';
@@ -117,6 +120,13 @@ class _DesktopLoginViewState extends ConsumerState<DesktopLoginView> {
 
       // load data
       await widget.load?.call();
+      await ref
+          .read(pWallets)
+          .load(
+            ref.read(prefsChangeNotifierProvider),
+            ref.read(mainDBProvider),
+            false,
+          );
 
       // if no errors passphrase is correct
       if (mounted) {

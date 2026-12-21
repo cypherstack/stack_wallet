@@ -406,7 +406,7 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
     }
   }
 
-  Future<void> load(bool loadWallets) async {
+  Future<void> load() async {
     try {
       if (didLoad) {
         return;
@@ -437,15 +437,6 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
         prefs: ref.read(prefsChangeNotifierProvider),
       );
       ref.read(priceAnd24hChangeNotifierProvider).start(true);
-      if (loadWallets) {
-        await ref
-            .read(pWallets)
-            .load(
-              ref.read(prefsChangeNotifierProvider),
-              ref.read(mainDBProvider),
-              false,
-            );
-      }
       loadingCompleter.complete();
       // TODO: this should probably run unawaited. Keep commented out for now as proper community nodes ui hasn't been implemented yet
       //  unawaited(_nodeService.updateCommunityNodes());
@@ -794,7 +785,7 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
 
                       return DesktopLoginView(
                         startupWalletId: startupWalletId,
-                        load: () => load(true),
+                        load: load,
                       );
                     } else {
                       return const IntroView();
@@ -805,7 +796,7 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
                 },
               )
             : FutureBuilder(
-                future: load(false),
+                future: load(),
                 builder: (BuildContext context, AsyncSnapshot<void> snapshot) {
                   if (snapshot.connectionState == ConnectionState.done) {
                     // FlutterNativeSplash.remove();
