@@ -274,6 +274,11 @@ abstract class SWB {
         "Wallets that failed to load would be left out of the backup",
       );
     }
+    if (!allowIncomplete && _wallets.loadError != null) {
+      throw Exception(
+        "Wallets that could not be loaded would be left out of the backup",
+      );
+    }
     final Map<String, dynamic> backupJson = {};
     final NodeService nodeService = NodeService(
       secureStorageInterface: secureStorage,

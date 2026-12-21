@@ -79,6 +79,10 @@ class _RestoreFromFileViewState extends ConsumerState<CreateBackupView> {
   /// What a backup made now leaves out, null when it leaves nothing out.
   String? _leftOutOfBackup() {
     final failedIds = ref.read(pWallets).failedWalletIds;
+    if (failedIds.isEmpty && ref.read(pWallets).loadError != null) {
+      return "The wallets could not be loaded and will be left out of the "
+          "backup.";
+    }
     if (failedIds.isEmpty) return null;
     final names = ref
         .read(pAllWalletsInfo)

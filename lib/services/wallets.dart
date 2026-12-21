@@ -58,6 +58,9 @@ class Wallets {
   /// Wallets of the database whose loading threw at startup.
   final Set<String> failedWalletIds = {};
 
+  /// What made the loading at startup fail as a whole, if it did.
+  Object? loadError;
+
   final Map<String, Wallet> _wallets = {};
 
   Wallet getWallet(String walletId) {
@@ -335,7 +338,51 @@ class Wallets {
   }
 
   Future<void> load(Prefs prefs, MainDB mainDB, bool isDuress) async {
-    return await _loadV3(prefs, mainDB, isDuress);
+    try {
+      return await _loadV3(prefs, mainDB, isDuress);
+    } catch (e, s) {
+      Logging.instance.e("Failed to load the wallets", error: e, stackTrace: s);
+      loadError = e;
+      await _failUnloadedWallets(mainDB, isDuress);
+    }
+  }
+
+  /// The app opens after a failed loading, its wallets shown as failed.
+  Future<void> _failUnloadedWallets(MainDB mainDB, bool isDuress) async {
+    try {
+      final infos = await _walletInfosToLoad(mainDB, isDuress);
+      failedWalletIds.addAll(
+        infos.map((e) => e.walletId).where((id) => !_wallets.containsKey(id)),
+      );
+    } catch (e, s) {
+      Logging.instance.e(
+        "Failed to list the wallets left unloaded",
+        error: e,
+        stackTrace: s,
+      );
+    }
+  }
+
+  Future<List<WalletInfo>> _walletInfosToLoad(
+    MainDB mainDB,
+    bool isDuress,
+  ) async {
+    final pending = pendingDeletionIds;
+
+    final walletInfoList = await mainDB.isar.walletInfo
+        .where()
+        .filter()
+        .anyOf<String, CryptoCurrency>(
+          AppConfig.coins.map((e) => e.identifier),
+          (q, element) => q.coinNameMatches(element),
+        )
+        .findAll();
+
+    walletInfoList.removeWhere((info) => pending.contains(info.walletId));
+    if (isDuress) {
+      walletInfoList.retainWhere((e) => e.isDuressVisible);
+    }
+    return walletInfoList;
   }
 
   static Set<String> get pendingDeletionIds {
@@ -415,21 +462,8 @@ class Wallets {
       hasLoaded = false;
       rethrow;
     }
-    final pending = pendingDeletionIds;
 
-    final walletInfoList = await mainDB.isar.walletInfo
-        .where()
-        .filter()
-        .anyOf<String, CryptoCurrency>(
-          AppConfig.coins.map((e) => e.identifier),
-          (q, element) => q.coinNameMatches(element),
-        )
-        .findAll();
-
-    walletInfoList.removeWhere((info) => pending.contains(info.walletId));
-    if (isDuress) {
-      walletInfoList.retainWhere((e) => e.isDuressVisible);
-    }
+    final walletInfoList = await _walletInfosToLoad(mainDB, isDuress);
 
     if (walletInfoList.isEmpty) {
       return;
