@@ -716,7 +716,7 @@ class Wallets {
           });
         } else {
           // wallet creation was not completed by user so we remove it completely
-          deleteFutures.add(_deleteWallet(walletInfo.walletId));
+          deleteFutures.add(_deleteOrDefer(walletInfo.walletId));
         }
       } catch (e, s) {
         Logging.instance.w("$e $s", error: e, stackTrace: s);
@@ -960,5 +960,26 @@ class Wallets {
       }
       await mainDB.isar.walletInfo.deleteByWalletId(walletId);
     });
+  }
+
+  /// Leaves an unfinished wallet that cannot be deleted to the next start.
+  Future<void> _deleteOrDefer(String walletId) async {
+    try {
+      await _deleteWallet(walletId);
+    } catch (e, s) {
+      Logging.instance.w(
+        "Unfinished wallet deletion deferred (${e.runtimeType})",
+        stackTrace: s,
+      );
+      try {
+        await DB.instance.add<String>(
+          boxName: DB.boxNameWalletsToDeleteOnStart,
+          value: walletId,
+        );
+      } catch (e) {
+        // Still unfinished, the wallet is deleted by the next loading.
+        Logging.instance.w("Deletion queue update deferred (${e.runtimeType})");
+      }
+    }
   }
 }
