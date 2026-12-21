@@ -157,6 +157,9 @@ class WalletOptionsButton extends ConsumerWidget {
               );
               break;
             case _WalletOptions.deleteWallet:
+              // The wallet screen cannot rebuild once the wallet is unloaded,
+              // which unmounts this button: it is left through its navigator.
+              final navigator = Navigator.of(context);
               final result = await showDialog<bool?>(
                 context: context,
                 barrierDismissible: false,
@@ -176,10 +179,10 @@ class WalletOptionsButton extends ConsumerWidget {
                 ),
               );
 
-              if (result == true) {
-                if (context.mounted) {
-                  Navigator.of(context).pop();
-                }
+              // Only cancellation leaves the wallet open. A failed deletion
+              // can already have unloaded it.
+              if (result != null && navigator.mounted) {
+                navigator.pop();
               }
               break;
             case _WalletOptions.showSparkKey:

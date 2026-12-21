@@ -76,11 +76,17 @@ class FakeWallets implements Wallets {
   Wallet getWallet(String walletId) =>
       wallets.firstWhere((e) => e.walletId == walletId);
 
+  Object? deletionError;
+
   @override
   Future<void> deleteWallet(
     WalletInfo info,
     SecureStorageInterface secureStorage,
-  ) async {}
+  ) async {
+    // The real service unloads the wallet before deleting its data.
+    wallets.removeWhere((wallet) => wallet.walletId == info.walletId);
+    if (deletionError case final error?) throw error;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

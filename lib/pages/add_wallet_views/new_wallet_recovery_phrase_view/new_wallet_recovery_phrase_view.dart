@@ -20,7 +20,6 @@ import 'package:tuple/tuple.dart';
 import '../../../notifications/show_flush_bar.dart';
 import '../../../pages_desktop_specific/desktop_home_view.dart';
 import '../../../pages_desktop_specific/my_stack_view/exit_to_my_stack_button.dart';
-import '../../../providers/global/secure_store_provider.dart';
 import '../../../providers/providers.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/assets.dart';
@@ -81,12 +80,7 @@ class _NewWalletRecoveryPhraseViewState
     return true;
   }
 
-  Future<void> delete() async {
-    await _wallet.exit();
-    await ref
-        .read(pWallets)
-        .deleteWallet(_wallet.info, ref.read(secureStoreProvider));
-  }
+  Future<void> delete() => ref.read(pWallets).discardNewWallet(_wallet);
 
   Future<void> _copy() async {
     final words = _mnemonic;
@@ -156,8 +150,7 @@ class _NewWalletRecoveryPhraseViewState
                     child: AspectRatio(
                       aspectRatio: 1,
                       child: AppBarIconButton(
-                        semanticsLabel:
-                            "Copy Button. Copies The Recovery Phrase To Clipboard.",
+                        semanticsLabel: "Copy Button. Copies The Recovery Phrase To Clipboard.",
                         color: Theme.of(context)
                             .extension<StackColors>()!
                             .background,
@@ -182,8 +175,9 @@ class _NewWalletRecoveryPhraseViewState
           color: Theme.of(context).extension<StackColors>()!.background,
           width: isDesktop ? 600 : null,
           child: Padding(
-            padding:
-                isDesktop ? const EdgeInsets.all(0) : const EdgeInsets.all(16),
+            padding: isDesktop
+                ? const EdgeInsets.all(0)
+                : const EdgeInsets.all(16),
             child: ConditionalParent(
               condition: Util.isDesktop,
               builder: (child) => LayoutBuilder(
@@ -193,9 +187,7 @@ class _NewWalletRecoveryPhraseViewState
                       constraints: BoxConstraints(
                         minHeight: constraints.maxHeight,
                       ),
-                      child: IntrinsicHeight(
-                        child: child,
-                      ),
+                      child: IntrinsicHeight(child: child),
                     ),
                   );
                 },
@@ -203,25 +195,15 @@ class _NewWalletRecoveryPhraseViewState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (isDesktop)
-                    const Spacer(
-                      flex: 10,
-                    ),
-                  if (!isDesktop)
-                    const SizedBox(
-                      height: 4,
-                    ),
+                  if (isDesktop) const Spacer(flex: 10),
+                  if (!isDesktop) const SizedBox(height: 4),
                   if (!isDesktop)
                     Text(
                       ref.watch(pWalletName(_wallet.walletId)),
                       textAlign: TextAlign.center,
-                      style: STextStyles.label(context).copyWith(
-                        fontSize: 12,
-                      ),
+                      style: STextStyles.label(context).copyWith(fontSize: 12),
                     ),
-                  SizedBox(
-                    height: isDesktop ? 24 : 4,
-                  ),
+                  SizedBox(height: isDesktop ? 24 : 4),
                   Text(
                     "Recovery Phrase",
                     textAlign: TextAlign.center,
@@ -229,15 +211,13 @@ class _NewWalletRecoveryPhraseViewState
                         ? STextStyles.desktopH2(context)
                         : STextStyles.pageTitleH1(context),
                   ),
-                  const SizedBox(
-                    height: 16,
-                  ),
+                  const SizedBox(height: 16),
                   Container(
                     decoration: BoxDecoration(
                       color: isDesktop
                           ? Theme.of(context)
-                              .extension<StackColors>()!
-                              .background
+                                .extension<StackColors>()!
+                                .background
                           : Theme.of(context).extension<StackColors>()!.popupBG,
                       borderRadius: BorderRadius.circular(
                         Constants.size.circularBorderRadius,
@@ -260,9 +240,7 @@ class _NewWalletRecoveryPhraseViewState
                       ),
                     ),
                   ),
-                  SizedBox(
-                    height: isDesktop ? 21 : 8,
-                  ),
+                  SizedBox(height: isDesktop ? 21 : 8),
                   if (!isDesktop)
                     Expanded(
                       child: SingleChildScrollView(
@@ -273,13 +251,8 @@ class _NewWalletRecoveryPhraseViewState
                       ),
                     ),
                   if (isDesktop)
-                    MnemonicTable(
-                      words: _mnemonic,
-                      isDesktop: isDesktop,
-                    ),
-                  SizedBox(
-                    height: isDesktop ? 24 : 16,
-                  ),
+                    MnemonicTable(words: _mnemonic, isDesktop: isDesktop),
+                  SizedBox(height: isDesktop ? 24 : 16),
                   if (isDesktop)
                     SizedBox(
                       height: 70,
@@ -298,9 +271,7 @@ class _NewWalletRecoveryPhraseViewState
                                   .extension<StackColors>()!
                                   .buttonTextSecondary,
                             ),
-                            const SizedBox(
-                              width: 10,
-                            ),
+                            const SizedBox(width: 10),
                             Text(
                               "Copy to clipboard",
                               style: STextStyles.desktopButtonSecondaryEnabled(
@@ -311,14 +282,9 @@ class _NewWalletRecoveryPhraseViewState
                         ),
                       ),
                     ),
-                  if (isDesktop)
-                    const SizedBox(
-                      height: 16,
-                    ),
+                  if (isDesktop) const SizedBox(height: 16),
                   ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: isDesktop ? 70 : 0,
-                    ),
+                    constraints: BoxConstraints(minHeight: isDesktop ? 70 : 0),
                     child: TextButton(
                       onPressed: () async {
                         final int next = Random().nextInt(_mnemonic.length);
@@ -348,10 +314,7 @@ class _NewWalletRecoveryPhraseViewState
                       ),
                     ),
                   ),
-                  if (isDesktop)
-                    const Spacer(
-                      flex: 15,
-                    ),
+                  if (isDesktop) const Spacer(flex: 15),
                 ],
               ),
             ),

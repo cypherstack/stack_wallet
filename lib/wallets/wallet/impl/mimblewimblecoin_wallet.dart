@@ -1665,32 +1665,21 @@ class MimblewimblecoinWallet extends Bip39Wallet with SlatepackInterface {
 
 Future<String> deleteMimblewimblecoinWallet({
   required String walletId,
+  required String walletDir,
   required SecureStorageInterface secureStore,
 }) async {
-  await secureStore.delete(key: '${walletId}_wallet');
-
-  String? config = await secureStore.read(key: '${walletId}_config');
+  final config = await secureStore.read(key: '${walletId}_config');
   if (config == null) {
-    return "Tried to delete non existent mimblewimblecoin wallet file with walletId=$walletId";
+    throw StateError("Missing MWC configuration");
   }
-  if (Platform.isIOS) {
-    final Directory appDir = await StackFileSystem.applicationRootDirectory();
-
-    final path = "${appDir.path}/mimblewimblecoin";
-    final String name = walletId.trim();
-    final walletDir = '$path/$name';
-
-    final editConfig = jsonDecode(config);
-
-    editConfig["wallet_dir"] = walletDir;
-    config = jsonEncode(editConfig);
-  }
-
   try {
+    // The saved directory can be stale after a move or a restore.
+    final current = jsonDecode(config) as Map<String, dynamic>;
+    current["wallet_dir"] = walletDir;
     // Rust deleteWallet ignores the handle param.
-    return libMwc.deleteWallet(wallet: "", config: config);
+    return await libMwc.deleteWallet(wallet: "", config: jsonEncode(current));
   } catch (e, s) {
-    Logging.instance.e("$e\n$s");
+    Logging.instance.w("MWC deletion failed (${e.runtimeType})", stackTrace: s);
     return "deleteMimblewimblecoinWallet($walletId) failed...";
   }
 }
