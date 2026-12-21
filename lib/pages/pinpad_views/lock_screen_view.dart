@@ -26,6 +26,7 @@ import '../../utilities/logger.dart';
 import '../../utilities/open_wallet.dart';
 import '../../utilities/show_loading.dart';
 import '../../utilities/show_node_tor_settings_mismatch.dart';
+import '../../utilities/show_wallets_load_failure.dart';
 import '../../utilities/text_styles.dart';
 import '../../wallets/wallet/wallet.dart';
 import '../../widgets/background.dart';
@@ -179,6 +180,7 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
           _isUnlocking = false;
           return;
         }
+        if (mounted) await showWalletsLoadFailure(context, ref);
       }
 
       if (mounted) {

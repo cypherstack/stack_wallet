@@ -28,6 +28,7 @@ import '../../utilities/assets.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/flutter_secure_storage_interface.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/show_wallets_load_failure.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../widgets/app_icon.dart';
@@ -127,6 +128,7 @@ class _DesktopLoginViewState extends ConsumerState<DesktopLoginView> {
             ref.read(mainDBProvider),
             false,
           );
+      if (mounted) await showWalletsLoadFailure(context, ref);
 
       // if no errors passphrase is correct
       if (mounted) {
