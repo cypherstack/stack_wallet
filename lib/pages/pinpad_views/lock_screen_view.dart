@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mutex/mutex.dart';
 
 import '../../notifications/show_flush_bar.dart';
+import '../../providers/global/auto_swb_service_provider.dart';
 import '../../providers/global/secure_store_provider.dart';
 import '../../providers/providers.dart';
 import '../../themes/stack_colors.dart';
@@ -94,6 +95,12 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
           ref.read(mainDBProvider),
           ref.read(pDuress),
         );
+    // A backup made in duress mode holds only the wallets shown there.
+    if (!ref.read(pDuress)) {
+      ref
+          .read(autoSWBServiceProvider)
+          .start(ref.read(prefsChangeNotifierProvider));
+    }
 
     if (loadIntoWalletId != null) {
       final Wallet wallet;

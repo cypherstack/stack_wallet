@@ -20,6 +20,7 @@ import '../../db/hive/db.dart';
 import '../../notifications/show_flush_bar.dart';
 import '../../providers/db/main_db_provider.dart';
 import '../../providers/desktop/storage_crypto_handler_provider.dart';
+import '../../providers/global/auto_swb_service_provider.dart';
 import '../../providers/global/prefs_provider.dart';
 import '../../providers/global/secure_store_provider.dart';
 import '../../providers/global/wallets_provider.dart';
@@ -128,6 +129,11 @@ class _DesktopLoginViewState extends ConsumerState<DesktopLoginView> {
             ref.read(mainDBProvider),
             false,
           );
+      if (mounted) {
+        ref
+            .read(autoSWBServiceProvider)
+            .start(ref.read(prefsChangeNotifierProvider));
+      }
       if (mounted) await showWalletsLoadFailure(context, ref);
 
       // if no errors passphrase is correct

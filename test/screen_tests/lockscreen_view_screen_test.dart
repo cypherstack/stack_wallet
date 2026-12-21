@@ -8,14 +8,17 @@ import 'package:stackwallet/models/isar/stack_theme.dart';
 import 'package:stackwallet/pages/home_view/home_view.dart';
 import 'package:stackwallet/pages/pinpad_views/lock_screen_view.dart';
 import 'package:stackwallet/pages/wallet_view/wallet_view.dart';
+import 'package:stackwallet/providers/global/auto_swb_service_provider.dart';
 import 'package:stackwallet/providers/global/duress_provider.dart';
 import 'package:stackwallet/providers/global/node_service_provider.dart';
 import 'package:stackwallet/providers/global/prefs_provider.dart';
 import 'package:stackwallet/providers/global/wallets_provider.dart';
+import 'package:stackwallet/services/auto_swb_service.dart';
 import 'package:stackwallet/services/wallets.dart';
 import 'package:stackwallet/themes/stack_colors.dart';
 import 'package:stackwallet/themes/theme_service.dart';
 import 'package:stackwallet/utilities/biometrics.dart';
+import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
 import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
@@ -79,6 +82,28 @@ class _FirstLoadWallets extends _NoWallets {
   Future<void> load(Prefs prefs, MainDB mainDB, bool isDuress) async {
     if (loadings++ == 0) await firstLoad();
   }
+}
+
+/// Notes the end of its loading in [events].
+class _NotingWallets extends _NoWallets {
+  _NotingWallets(this.events);
+
+  final List<String> events;
+
+  @override
+  Future<void> load(Prefs prefs, MainDB mainDB, bool isDuress) async =>
+      events.add('wallets loaded');
+}
+
+/// Notes its start in [events].
+class _NotingBackups extends AutoSWBService {
+  _NotingBackups(this.events)
+    : super(secureStorageInterface: FakeSecureStorage());
+
+  final List<String> events;
+
+  @override
+  void start(Prefs prefs) => events.add('automatic backups started');
 }
 
 void main() {
@@ -296,6 +321,7 @@ void main() {
 
     stubPrefs(prefs);
     when(prefs.useTor).thenReturn(useTor);
+    when(prefs.isAutoBackupEnabled).thenReturn(false);
 
     await pumpLockscreenView(
       tester,
@@ -391,5 +417,52 @@ void main() {
 
     expect(wallets.loadings, 1);
     expect(find.byType(LockscreenView, skipOffstage: false), findsNothing);
+  });
+
+  /// Shows the lock screen of an app start. [events] gets what an unlock does.
+  Future<void> pumpBackupLock(WidgetTester tester, List<String> events) async {
+    final prefs = MockPrefs();
+    final platformOverrides = await createPlatformTestOverrides(
+      secureStorageEntries: {kPinKey: '1234', kDuressPinKey: '9876'},
+    );
+
+    stubPrefs(prefs);
+
+    await pumpLockscreenView(
+      tester,
+      prefs: prefs,
+      biometrics: SpyBiometrics(),
+      overrides: [
+        ...platformOverrides.overrides,
+        pWallets.overrideWithValue(_NotingWallets(events)),
+        autoSWBServiceProvider.overrideWithValue(_NotingBackups(events)),
+      ],
+      isDuress: false,
+      routeOnSuccess: HomeView.routeName,
+      isInitialAppLogin: true,
+    );
+  }
+
+  testWidgets('the first unlock of an app start loads the wallets, then '
+      'starts the automatic backups', (tester) async {
+    final events = <String>[];
+    await pumpBackupLock(tester, events);
+
+    await enterAndSubmitPin(tester, '1234');
+    await tester.pumpAndSettle();
+
+    expect(events, ['wallets loaded', 'automatic backups started']);
+  });
+
+  testWidgets('an unlock with the duress PIN starts no automatic backup', (
+    tester,
+  ) async {
+    final events = <String>[];
+    await pumpBackupLock(tester, events);
+
+    await enterAndSubmitPin(tester, '9876');
+    await tester.pumpAndSettle();
+
+    expect(events, ['wallets loaded']);
   });
 }
