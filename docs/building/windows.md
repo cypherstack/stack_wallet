@@ -31,7 +31,7 @@ Adjust the Nix path if you use a different installation. dnix finds Nix on the
 WSL distribution's PATH or in its standard profile paths. It invokes `wsl.exe`,
 translates paths, builds each Windows DLL in Nix, copies it back to Windows, and
 verifies it before Flutter bundles it. You don't need Flutter or Dart inside
-WSL, or to copy these four libraries by hand.
+WSL, or to copy these libraries by hand.
 
 Keep native checkouts in LF form and preserve symlinks and executable
 permissions; filesystem differences can cause a hash mismatch. See
@@ -103,8 +103,7 @@ dart scripts/windows/build_secp256k1.dart
 
 The helper builds secp256k1 **v0.5.0**
 (`e3a885d42a7800c1ccebad94ad1e2b82c4df5c65`) with MSVC and recompiles the DLL
-on every build. dnix's hash verification covers its four packages, not
-secp256k1.
+on every build. dnix verifies only the libraries it builds or downloads.
 
 ## Troubleshooting
 

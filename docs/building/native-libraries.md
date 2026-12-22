@@ -18,7 +18,7 @@ or flake.** Updating a package means updating its Git revision and resolving
 `pubspec.lock`; there are no app-level prebuilt manifest URLs to maintain.
 
 `build_app.sh` writes the selected mode into the generated `pubspec.yaml`, with
-entries for all four packages. Settings for packages the selected app doesn't
+entries for all five packages. Settings for packages the selected app doesn't
 use are ignored:
 
 ```yaml
@@ -56,12 +56,11 @@ to build them in `dev` mode.
 
 | Component | Requirements |
 |---|---|
-| The four dnix packages, source mode | [Nix](https://nixos.org/download/); on Windows, Nix inside WSL2; on a Mac, Xcode **27.0** for every target, including `flutter test`, as pinned by the packages |
-| The four dnix packages, `-d` | No Nix or package-specific Rust/C toolchain needed for these libraries |
+| dnix packages, source mode | [Nix](https://nixos.org/download/); on Windows, Nix inside WSL2; on a Mac, Xcode **27.0** for every target, including `flutter test`, as pinned by the packages |
+| dnix packages, `-d` | No Nix or package-specific Rust/C toolchain needed for these libraries |
 | Flutter and platform plugins | Target SDKs and the platform's C/C++ build tools in either mode |
 | OpenAlias / DNSSEC (every app) | Rustup on the Flutter host in both modes; `dnssec_resolver` builds from source with Rust **1.90.0** |
 | Xelis (Stack Wallet) | Rustup; its hook installs Rust **1.99.1** and the required target; Android needs NDK r28 or newer |
-| Grin (Stack Wallet) | Rustup; the `grin_native` hook installs Rust **1.99.1** and builds `grin-ffi` and its pinned sources from `cypherstack/grin-wallet` and `cypherstack/grin`, fetched over public HTTPS. Every app depends on `grin_native`, because `lib/` uses the API it includes, but only an app configured with the `GRIN` flag builds and bundles `grin-ffi`; the others turn the hook off with `hooks.user_defines.grin_native.enabled: false` |
 | Spark (Stack Wallet and Campfire) | CMake and a C++ compiler; its native-assets hook builds from source |
 | Coinlib secp256k1 | A separate platform build, described in each host guide |
 | MWEB (Stack Wallet) | Go **1.24.1** or newer; CI uses 1.24.13. The Windows executable has a separate WSL build (Go 1.24.0 or newer) or prebuilt download |
@@ -79,12 +78,16 @@ This build doesn't use the earlier manual steps for these packages: host Rust
 toolchain lists, `cbindgen`, `cargo-lipo`, building the Epic, MWC and Tor
 libraries by hand, the MXE setup, or the Epic-specific CMake upgrade.
 
-Stack Wallet depends only on `grin_native` from pub.dev, which includes the
-Grin wallet API; it does not depend on the separate `grin` Dart package. To
-build against a local `grin_native` checkout, edit the generated
-`pubspec.yaml` after configuration (it is not committed), replace the
-version with a `path:` to `packages/grin_native` in the checkout, and run
-`flutter pub get`.
+Every app imports the Dart API from `packages/grin_native` in the
+`grin_native` repository. Only Stack Wallet enables `GRIN` and bundles
+`grin-ffi` through dnix. Stack Duo and Campfire set
+`hooks.user_defines.grin_native.enabled` to `false`. The
+[Grin integration tests](testing.md#grin-integration-tests) use a separate
+Cargo build with `test_utils` enabled.
+
+To use a local Grin checkout, replace the `grin_native` dependency's
+`git:` block in the generated `pubspec.yaml` with a `path:` pointing to
+`packages/grin_native` in the checkout and run `flutter pub get`.
 
 ## When native hooks run
 
@@ -102,12 +105,12 @@ For the current packages, which lack a build-number pin,
 each exact Git revision. Updating a revision requires either an upstream
 build-number pin or a reviewed compatibility entry. The configuration check
 reads only the packages enabled for the selected app; the setup helper reads
-all four. On a fresh checkout, the metadata is downloaded from the pinned
+all five. On a fresh checkout, the metadata is downloaded from the pinned
 GitHub commits when it isn't in the pub cache.
 
 ## CI and Docker images
 
-Application CI uses `-d` for all three apps, so it verifies the four packages'
+Application CI uses `-d` for all three apps, so it verifies each app's enabled
 prebuilts without rebuilding their Nix recipes or installing Nix or WSL. Native
 source-build and reproducibility checks belong to the packages' own CI. Every
 app still builds DNSSEC with Rust 1.90.0, and Xelis, Spark and the other

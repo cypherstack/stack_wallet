@@ -45,7 +45,7 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      # -d selects verified dnix prebuilts for Frost, Tor, Epic and MWC.
+      # -d selects verified dnix prebuilts.
       # -s (CI only) skips building jsoncpp and libsecret; the image has them.
       - name: Configure app (prebuilt native assets)
         run: |
