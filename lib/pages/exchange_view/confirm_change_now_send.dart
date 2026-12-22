@@ -82,6 +82,9 @@ class _ConfirmChangeNowSendViewState
     extends ConsumerState<ConfirmChangeNowSendView> {
   late final String walletId;
   late final String routeOnSuccessName;
+
+  /// Releases a payment this view was closed without sending.
+  late final VoidCallback _release;
   late final Trade trade;
 
   final isDesktop = Util.isDesktop;
@@ -326,6 +329,14 @@ class _ConfirmChangeNowSendViewState
     routeOnSuccessName = widget.routeOnSuccessName;
     trade = widget.trade;
     super.initState();
+    final wallet = ref.read(pWallets).getWallet(walletId);
+    _release = () => releasePreparedSend(wallet, widget.txData);
+  }
+
+  @override
+  void dispose() {
+    _release();
+    super.dispose();
   }
 
   @override
