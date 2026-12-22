@@ -46,7 +46,7 @@ import '../../../widgets/rounded_container.dart';
 import '../../../widgets/rounded_white_container.dart';
 import '../../../widgets/stack_dialog.dart';
 import '../../home_view/home_view.dart';
-import '../../send_view/sub_widgets/building_transaction_dialog.dart';
+import '../../send_view/sub_widgets/building_transaction_route.dart';
 import '../../wallet_view/wallet_view.dart';
 import '../confirm_change_now_send.dart';
 import '../send_from_view.dart';
@@ -273,32 +273,13 @@ class _Step4ViewState extends ConsumerState<Step4View> {
     );
     final address = model.trade!.payInAddress;
 
-    bool wasCancelled = false;
+    if (!mounted) return;
+    final building = BuildingTransactionRoute.show(
+      context,
+      wallet: wallet,
+      isSpark: wallet is FiroWallet && !firoPublicSend,
+    );
     try {
-      if (!mounted) return;
-
-      unawaited(
-        showDialog<dynamic>(
-          context: context,
-          useSafeArea: false,
-          barrierDismissible: false,
-          builder: (context) {
-            return BuildingTransactionDialog(
-              coin: wallet.info.coin,
-              isSpark: wallet is FiroWallet && !firoPublicSend,
-              progress: wallet is ZcashWallet
-                  ? wallet.preparationProgress
-                  : null,
-              onCancel: () {
-                wasCancelled = true;
-                if (wallet is ZcashWallet) wallet.cancelPreparation();
-                Navigator.of(context).pop();
-              },
-            );
-          },
-        ),
-      );
-
       final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
 
       Future<TxData> txDataFuture;
@@ -348,13 +329,9 @@ class _Step4ViewState extends ConsumerState<Step4View> {
         await wallet.checkPaysExactly(txData, amount);
       }
 
-      if (!wasCancelled) {
-        // pop building dialog
-
-        if (mounted) {
-          Navigator.of(context).pop();
-        }
-
+      if (!await building.close()) {
+        await wallet.cancelSend(txData: txData);
+      } else {
         if (mounted) {
           unawaited(
             Navigator.of(context).push(
@@ -377,10 +354,7 @@ class _Step4ViewState extends ConsumerState<Step4View> {
       }
     } catch (e, s) {
       Logging.instance.e("$e\n$s", error: e, stackTrace: s);
-      if (mounted && !wasCancelled) {
-        // pop building dialog
-        Navigator.of(context).pop();
-
+      if (await building.close() && mounted) {
         unawaited(
           showDialog<dynamic>(
             context: context,

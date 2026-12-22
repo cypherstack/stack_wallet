@@ -21,6 +21,7 @@ import 'package:stackwallet/pages/exchange_view/confirm_change_now_send.dart';
 import 'package:stackwallet/pages/send_view/confirm_transaction_view.dart';
 import 'package:stackwallet/pages/send_view/frost_ms/recipient.dart';
 import 'package:stackwallet/pages/send_view/send_view.dart';
+import 'package:stackwallet/pages/send_view/sub_widgets/building_transaction_dialog.dart';
 import 'package:stackwallet/pages/send_view/sub_widgets/transaction_fee_selection_sheet.dart';
 import 'package:stackwallet/pages/slatepack/slatepack_dialog.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_auth_send.dart';
@@ -1323,6 +1324,98 @@ void main() {
     });
 
     for (final view in coinCases) {
+      testWithoutAnimation(
+        "a route opened over a Zcash preview stays, and the confirmation waits for it ($view)",
+        (tester) async {
+          final wallet = _PreviewWallet();
+          await view.pump(tester, wallet: wallet, balance: testBalance('3', 8));
+          await enterField(tester, view.addressField, shielded);
+          await enterAmount(tester, view, "1");
+          await tester.tap(find.text(view.previewLabel));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+          expect(wallet.prepared, isNotNull);
+          final nav = Navigator.of(
+            tester.element(find.byKey(view.addressField, skipOffstage: false)),
+            rootNavigator: true,
+          );
+          final newer = MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('New page')),
+          );
+          unawaited(nav.push(newer));
+          await tester.pumpAndSettle();
+          expect(newer.isCurrent, isTrue);
+          await tester.pump(const Duration(seconds: 3));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+          expect([newer.isActive, newer.isCurrent], [true, true]);
+          expect(find.byType(ConfirmTransactionView), findsNothing);
+
+          nav.pop();
+          await tester.pumpAndSettle();
+          expect(find.byType(ConfirmTransactionView), findsOneWidget);
+          expect(find.byType(BuildingTransactionDialog), findsNothing);
+          expect(wallet.released, isNull);
+        },
+      );
+
+      testWithoutAnimation(
+        "a failed Zcash preview leaves the route over it, and is told once "
+        "that is gone ($view)",
+        (tester) async {
+          final wallet = _PreviewWallet()..failure = StateError("No funds");
+          await view.pump(tester, wallet: wallet, balance: testBalance('3', 8));
+          await enterField(tester, view.addressField, shielded);
+          await enterAmount(tester, view, "1");
+          await tester.tap(find.text(view.previewLabel));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+          final nav = Navigator.of(
+            tester.element(find.byKey(view.addressField, skipOffstage: false)),
+            rootNavigator: true,
+          );
+          final newer = MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('New page')),
+          );
+          unawaited(nav.push(newer));
+          await tester.pump(const Duration(seconds: 3));
+          await tester.pumpAndSettle();
+          expect(newer.isCurrent, isTrue);
+          expect(find.text("Transaction failed"), findsNothing);
+          nav.pop();
+          await tester.pumpAndSettle();
+          expect(find.text("Transaction failed"), findsOneWidget);
+          expect(find.byType(BuildingTransactionDialog), findsNothing);
+        },
+      );
+
+      testWithoutAnimation(
+        "a Zcash preview whose screen is gone is released ($view)",
+        (tester) async {
+          final wallet = _PreviewWallet();
+          await view.pump(tester, wallet: wallet, balance: testBalance('3', 8));
+          await enterField(tester, view.addressField, shielded);
+          await enterAmount(tester, view, "1");
+          await tester.tap(find.text(view.previewLabel));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 500));
+          final nav = Navigator.of(
+            tester.element(find.byKey(view.addressField, skipOffstage: false)),
+            rootNavigator: true,
+          );
+          final other = MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('New page')),
+          );
+          unawaited(nav.pushAndRemoveUntil(other, (_) => false));
+          await tester.pump(const Duration(seconds: 3));
+          await tester.pumpAndSettle();
+          expect(other.isCurrent, isTrue);
+          expect(find.byType(ConfirmTransactionView), findsNothing);
+          expect(wallet.released, isNotNull);
+          expect(tester.takeException(), isNull);
+        },
+      );
+
       testWithoutAnimation("a scanned request fills the memo ($view)", (
         tester,
       ) async {
@@ -1953,6 +2046,26 @@ class _RecordingTradeLookup extends TradeSentFromStackService {
   @override
   Future<void> delete({required TradeWalletLookup tradeWalletLookup}) async =>
       all.remove(tradeWalletLookup);
+}
+
+class _PreviewWallet extends FakeZcashWallet {
+  Object? failure;
+  TxData? released;
+
+  @override
+  final preparationProgress = ValueNotifier<String?>(null);
+
+  @override
+  void cancelPreparation() {}
+
+  @override
+  Future<TxData> prepareSend({required TxData txData}) async {
+    if (failure case final failure?) throw failure;
+    return super.prepareSend(txData: txData);
+  }
+
+  @override
+  Future<void> cancelSend({required TxData txData}) async => released = txData;
 }
 
 class _FailingNotesDb extends Fake implements MainDB {

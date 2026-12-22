@@ -60,6 +60,9 @@ class _CakePayConfirmSendViewState
   late final String walletId;
   late final String routeOnSuccessName;
 
+  /// Releases a payment this view was closed without sending.
+  late final VoidCallback _release;
+
   final isDesktop = Util.isDesktop;
 
   Future<void> _attemptSend(BuildContext context) async {
@@ -244,6 +247,14 @@ class _CakePayConfirmSendViewState
     walletId = widget.walletId;
     routeOnSuccessName = widget.routeOnSuccessName;
     super.initState();
+    final wallet = ref.read(pWallets).getWallet(walletId);
+    _release = () => releasePreparedSend(wallet, widget.txData);
+  }
+
+  @override
+  void dispose() {
+    _release();
+    super.dispose();
   }
 
   @override

@@ -48,7 +48,7 @@ import '../../widgets/expandable.dart';
 import '../../widgets/rounded_white_container.dart';
 import '../../widgets/stack_dialog.dart';
 import '../home_view/home_view.dart';
-import '../send_view/sub_widgets/building_transaction_dialog.dart';
+import '../send_view/sub_widgets/building_transaction_route.dart';
 import 'confirm_change_now_send.dart';
 
 class SendFromView extends ConsumerStatefulWidget {
@@ -227,42 +227,14 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
   Future<void> _send({bool? shouldSendPublicFiroFunds}) async {
     final coin = ref.read(pWalletCoin(walletId));
 
-    bool wasCancelled = false;
+    final wallet = ref.read(pWallets).getWallet(walletId);
+    if (!mounted) return;
+    final building = BuildingTransactionRoute.show(
+      context,
+      wallet: wallet,
+      isSpark: wallet is FiroWallet && shouldSendPublicFiroFunds != true,
+    );
     try {
-      final wallet = ref.read(pWallets).getWallet(walletId);
-
-      unawaited(
-        showDialog<dynamic>(
-          context: context,
-          useSafeArea: false,
-          barrierDismissible: false,
-          builder: (context) {
-            return ConditionalParent(
-              condition: Util.isDesktop,
-              builder: (child) => DesktopDialog(
-                maxWidth: 400,
-                maxHeight: double.infinity,
-                child: Padding(padding: const EdgeInsets.all(32), child: child),
-              ),
-              child: BuildingTransactionDialog(
-                coin: coin,
-                isSpark:
-                    wallet is FiroWallet && shouldSendPublicFiroFunds != true,
-                progress: wallet is ZcashWallet
-                    ? wallet.preparationProgress
-                    : null,
-                onCancel: () {
-                  wasCancelled = true;
-                  if (wallet is ZcashWallet) wallet.cancelPreparation();
-
-                  Navigator.of(context).pop();
-                },
-              ),
-            );
-          },
-        ),
-      );
-
       // Currently most external wallets need to fully sync before they can
       // which will cause errors and things and stuff
       // TODO come back to this some day
@@ -274,7 +246,7 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
       // payment from it opens it again. One cancelled meanwhile stops here.
       if (wallet is ZcashWallet && wallet.isClosed) {
         await wallet.init();
-        if (wasCancelled) return;
+        if (building.isCancelled) return;
       }
 
       final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
@@ -343,13 +315,9 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
         await wallet.checkPaysExactly(txData, amount);
       }
 
-      if (!wasCancelled) {
-        // pop building dialog
-
-        if (mounted) {
-          Navigator.of(context, rootNavigator: Util.isDesktop).pop();
-        }
-
+      if (!await building.close()) {
+        await wallet.cancelSend(txData: txData);
+      } else {
         txData = txData.copyWith(
           note:
               "${trade.payInCurrency.toUpperCase()}/"
@@ -379,10 +347,7 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
       }
     } catch (e, s) {
       Logging.instance.e("$e\n$s", error: e, stackTrace: s);
-      if (mounted && !wasCancelled) {
-        // pop building dialog
-        Navigator.of(context, rootNavigator: Util.isDesktop).pop();
-
+      if (await building.close() && mounted) {
         await showDialog<dynamic>(
           context: context,
           useSafeArea: false,

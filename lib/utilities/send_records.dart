@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../wallets/models/tx_data.dart';
+import '../wallets/wallet/wallet.dart';
 import '../widgets/stack_dialog.dart';
 import 'logger.dart';
 import 'util.dart';
@@ -46,3 +48,15 @@ void warnSendRecordsNotSaved(NavigatorState navigator) {
     ),
   );
 }
+
+/// Releases what [wallet] holds for [txData], unless it was sent. Called when
+/// the screen that would have confirmed it closes.
+void releasePreparedSend(Wallet wallet, TxData txData) => unawaited(
+  wallet.cancelSend(txData: txData).catchError((Object e, StackTrace s) {
+    Logging.instance.e(
+      "Failed to release transaction preparation",
+      error: e,
+      stackTrace: s,
+    );
+  }),
+);

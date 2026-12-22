@@ -68,6 +68,45 @@ void main() {
     expect(find.text('Transaction failed'), findsNothing);
   });
 
+  testWithoutAnimation(
+    'a trade payment cancelled once it is prepared is released',
+    (tester) async {
+      final wallet = _ReadyWallet();
+      await pumpSendView(
+        tester,
+        wallet: wallet,
+        desktop: false,
+        view: SendFromCard(
+          walletId: wallet.walletId,
+          amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+          address: deposit,
+          trade: _trade(deposit),
+        ),
+        overrides: [
+          coinImageSecondaryProvider(wallet.cryptoCurrency)
+              .overrideWithValue('dummy.svg'),
+        ],
+      );
+
+      await tester.tap(
+        find.byKey(Key('walletsSheetItemButtonKey_${wallet.walletId}')),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(wallet.calls, ['init', 'prepareSend']);
+      expect(wallet.prepared!.recipients!.single.address, deposit);
+      expect(find.text('Transaction failed'), findsNothing);
+
+      wallet._preparing.complete(wallet.prepared!);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Cancel'));
+      await tester.pump(const Duration(seconds: 3));
+      expect(wallet.discarded, same(wallet.prepared));
+      expect(find.text('Transaction failed'), findsNothing);
+    },
+  );
+
   testWithoutAnimation('a trade that a Zcash wallet cannot pay says why in '
       'words, its amounts as the wallet shows them', (tester) async {
     final wallet = _ClosedZcashWallet()
@@ -171,5 +210,24 @@ class _ClosedZcashWallet extends FakeWallet<Zcash> implements ZcashWallet {
   void cancelPreparation() {
     calls.add('cancelPreparation');
     _preparing.completeError(StateError('The preparation was cancelled'));
+  }
+}
+
+class _ReadyWallet extends _ClosedZcashWallet {
+  TxData? discarded;
+
+  @override
+  void cancelPreparation() {
+    if (!_preparing.isCompleted) super.cancelPreparation();
+  }
+
+  @override
+  Future<void> checkPaysExactly(TxData prepared, Amount amount) async {
+    expect(prepared.amount, amount);
+  }
+
+  @override
+  Future<void> cancelSend({required TxData txData}) async {
+    discarded = txData;
   }
 }

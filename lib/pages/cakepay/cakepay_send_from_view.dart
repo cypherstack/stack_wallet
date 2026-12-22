@@ -34,7 +34,7 @@ import '../../widgets/stack_dialog.dart';
 import '../../pages_desktop_specific/desktop_home_view.dart';
 import '../../utilities/send_failure_text.dart';
 import '../home_view/home_view.dart';
-import '../send_view/sub_widgets/building_transaction_dialog.dart';
+import '../send_view/sub_widgets/building_transaction_route.dart';
 import 'cakepay_confirm_send_view.dart';
 
 class CakePaySendFromView extends ConsumerStatefulWidget {
@@ -223,41 +223,14 @@ class _CakePaySendFromCardState extends ConsumerState<_CakePaySendFromCard> {
       return;
     }
 
-    bool wasCancelled = false;
-
+    final wallet = ref.read(pWallets).getWallet(widget.walletId);
+    if (!mounted) return;
+    final building = BuildingTransactionRoute.show(
+      context,
+      wallet: wallet,
+      isSpark: false,
+    );
     try {
-      final wallet = ref.read(pWallets).getWallet(widget.walletId);
-
-      unawaited(
-        showDialog<dynamic>(
-          context: context,
-          useSafeArea: false,
-          barrierDismissible: false,
-          builder: (context) {
-            return ConditionalParent(
-              condition: Util.isDesktop,
-              builder: (child) => DesktopDialog(
-                maxWidth: 400,
-                maxHeight: double.infinity,
-                child: Padding(padding: const EdgeInsets.all(32), child: child),
-              ),
-              child: BuildingTransactionDialog(
-                coin: coin,
-                isSpark: false,
-                progress: wallet is ZcashWallet
-                    ? wallet.preparationProgress
-                    : null,
-                onCancel: () {
-                  wasCancelled = true;
-                  if (wallet is ZcashWallet) wallet.cancelPreparation();
-                  Navigator.of(context).pop();
-                },
-              ),
-            );
-          },
-        ),
-      );
-
       if (wallet is ExternalWallet) {
         await wallet.init();
         await wallet.open();
@@ -266,7 +239,7 @@ class _CakePaySendFromCardState extends ConsumerState<_CakePaySendFromCard> {
       // payment from it opens it again. One cancelled meanwhile stops here.
       if (wallet is ZcashWallet && wallet.isClosed) {
         await wallet.init();
-        if (wasCancelled) return;
+        if (building.isCancelled) return;
       }
 
       final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
@@ -299,11 +272,9 @@ class _CakePaySendFromCardState extends ConsumerState<_CakePaySendFromCard> {
         await wallet.checkPaysExactly(txData, sendAmount);
       }
 
-      if (!wasCancelled) {
-        if (mounted) {
-          Navigator.of(context, rootNavigator: true).pop();
-        }
-
+      if (!await building.close()) {
+        await wallet.cancelSend(txData: txData);
+      } else {
         if (mounted) {
           await Navigator.of(context).push(
             RouteGenerator.getRoute<dynamic>(
@@ -325,9 +296,7 @@ class _CakePaySendFromCardState extends ConsumerState<_CakePaySendFromCard> {
       }
     } catch (e, s) {
       Logging.instance.e("$e\n$s", error: e, stackTrace: s);
-      if (mounted && !wasCancelled) {
-        Navigator.of(context, rootNavigator: true).pop();
-
+      if (await building.close() && mounted) {
         await showDialog<dynamic>(
           context: context,
           useSafeArea: false,
