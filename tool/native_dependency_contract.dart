@@ -7,6 +7,7 @@ const dnixPackageNames = {
   'tor_ffi_plugin',
   'flutter_libepiccash',
   'flutter_libmwc',
+  'grin_native',
 };
 
 Set<String> enabledDnixPackages(String app) => switch (app) {
@@ -17,13 +18,27 @@ Set<String> enabledDnixPackages(String app) => switch (app) {
 };
 
 class NativeDependency {
-  const NativeDependency(this.name, this.repository, this.revision);
+  const NativeDependency(
+    this.name,
+    this.repository,
+    this.revision, {
+    this.path,
+  });
   final String name;
   final String repository;
   final String revision;
+  final String? path;
+
+  String get _subdirectory => path == null ? '' : '$path/';
+  String get cachePath => 'git/$repository-$revision/$_subdirectory';
+
+  Uri get metadataUri => Uri.https(
+    'raw.githubusercontent.com',
+    '/cypherstack/$repository/$revision/${_subdirectory}dnix.json',
+  );
 
   Directory cachedDirectory(Directory cache) =>
-      Directory.fromUri(cache.uri.resolve('git/$repository-$revision/'));
+      Directory.fromUri(cache.uri.resolve(cachePath));
 }
 
 /// Read just the fixed Git dependency blocks, not arbitrary YAML. Fail closed
@@ -36,10 +51,12 @@ List<NativeDependency> readNativeDependencies(Directory project) {
 }
 
 NativeDependency _readDependency(String template, String name) {
+  // Keep ref last so a misplaced path cannot be mistaken for a root package.
   final block = RegExp(
     '^  $name:\\r?\\n    git:\\r?\\n'
     r'      url: https://github\.com/cypherstack/([\w-]+?)(?:\.git)?\r?\n'
-    r'      ref: ([a-f0-9]{40})(?:\s*#[^\r\n]*)?\r?$',
+    r'(?:      path: ([\w-]+(?:/[\w-]+)*)\r?\n)?'
+    r'      ref: ([a-f0-9]{40})(?:[ \t]*#[^\r\n]*)?(?!\r?\n      )\r?$',
     multiLine: true,
   ).firstMatch(template);
   if (block == null) {
@@ -49,7 +66,7 @@ NativeDependency _readDependency(String template, String name) {
       'template layout changes.',
     );
   }
-  return NativeDependency(name, block[1]!, block[2]!);
+  return NativeDependency(name, block[1]!, block[3]!, path: block[2]);
 }
 
 Directory? pubCacheDirectory(Map<String, String> environment, String os) {
@@ -194,10 +211,7 @@ Future<Map<String, dynamic>> _readMetadata(
   }
   // A fresh checkout may not have run pub get. Read only the small metadata
   // file at its exact commit; do not resolve dependencies or launch hooks.
-  final uri = Uri.https(
-    'raw.githubusercontent.com',
-    '/cypherstack/${dependency.repository}/${dependency.revision}/dnix.json',
-  );
+  final uri = dependency.metadataUri;
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
   try {
     return await (() async {

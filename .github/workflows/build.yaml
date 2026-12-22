@@ -20,7 +20,7 @@ on:
 permissions:
   contents: read
 
-# Configure app uses -d for verified dnix prebuilts (Frost, Tor, Epic and MWC).
+# Configure app uses -d for verified dnix prebuilts.
 # Every app still builds dnssec_resolver with Rust 1.90.0; Stack Wallet also
 # builds Xelis with Rust 1.99.1, and Stack Wallet/Campfire build Spark with C++.
 jobs:
