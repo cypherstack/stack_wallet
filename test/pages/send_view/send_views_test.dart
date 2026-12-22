@@ -23,6 +23,7 @@ import 'package:stackwallet/pages/send_view/confirm_transaction_view.dart';
 import 'package:stackwallet/pages/send_view/frost_ms/recipient.dart';
 import 'package:stackwallet/pages/send_view/send_view.dart';
 import 'package:stackwallet/pages/send_view/sub_widgets/building_transaction_dialog.dart';
+import 'package:stackwallet/pages/send_view/sub_widgets/sending_transaction_dialog.dart';
 import 'package:stackwallet/pages/send_view/sub_widgets/transaction_fee_selection_sheet.dart';
 import 'package:stackwallet/pages/shopinbit/shopinbit_confirm_send_view.dart';
 import 'package:stackwallet/pages/slatepack/slatepack_dialog.dart';
@@ -1418,6 +1419,37 @@ void main() {
         },
       );
 
+      testWithoutAnimation(
+        "a request without an amount drops that of the one before ($view)",
+        (tester) async {
+          await view.pump(tester, wallet: FakeZcashWallet());
+          scannerOf(tester).rawContent = "zcash:$shielded?amount=2";
+          await tester.tap(find.byKey(view.scanButton));
+          await tester.pumpAndSettle();
+          expect(fieldText(tester, view.cryptoAmountField), "2");
+          await tester.tap(
+            find.byKey(const Key("sendViewClearAddressFieldButtonKey")),
+          );
+          await tester.pumpAndSettle();
+          scannerOf(tester).rawContent = "zcash:$shielded?memo=aGk";
+          await tester.tap(find.byKey(view.scanButton));
+          await tester.pumpAndSettle();
+          expect(fieldText(tester, memoField), "hi");
+          expect(fieldText(tester, view.cryptoAmountField), isEmpty);
+          expect(view.previewEnabled(tester), isFalse);
+
+          // An amount the user entered is not the request's.
+          await enterAmount(tester, view, "3");
+          await tester.tap(
+            find.byKey(const Key("sendViewClearAddressFieldButtonKey")),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(view.scanButton));
+          await tester.pumpAndSettle();
+          expect(fieldText(tester, view.cryptoAmountField), "3");
+        },
+      );
+
       testWithoutAnimation("a scanned request fills the memo ($view)", (
         tester,
       ) async {
@@ -1663,6 +1695,126 @@ void main() {
         expect(find.byKey(const Key("sendViewMemoFieldKey")), findsNothing);
         expect(view.previewEnabled(tester), isFalse);
       });
+
+      const transparent = "t1PKtYdJJHhc3Pxowmznkg7vdTwnhEsCvR4";
+      Future<void> scanRequest(WidgetTester tester, String request) async {
+        scannerOf(tester).rawContent = request;
+        await tester.tap(find.byKey(view.scanButton).last);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> clearAddress(WidgetTester tester) async {
+        await tester.tap(
+          find.byKey(const Key("sendViewClearAddressFieldButtonKey")).last,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tapLink(WidgetTester tester, String text) async {
+        await tester.tap(
+          find
+              .byWidgetPredicate((w) => w is CustomTextButton && w.text == text)
+              .first,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      String batch() =>
+          "zcash:?address=$shielded&amount=1"
+          "&address.1=$transparent&amount.1=2";
+
+      testWithoutAnimation(
+        "the amount left of a request for several is not kept for another "
+        "request ($view)",
+        (tester) async {
+          await view.pump(
+            tester,
+            wallet: FakeZcashWallet(),
+            balance: testBalance("10", 8),
+          );
+          await scanRequest(tester, batch());
+          await tapLink(tester, "Remove");
+          expect(fieldText(tester, view.cryptoAmountField), "2");
+
+          await clearAddress(tester);
+          await scanRequest(tester, "zcash:$shielded?memo=aGk");
+          expect(fieldText(tester, memoField), "hi");
+          expect(fieldText(tester, view.cryptoAmountField), isEmpty);
+          expect(view.previewEnabled(tester), isFalse);
+
+          // One the user entered is, also where it is the request's total.
+          await clearAddress(tester);
+          await scanRequest(tester, batch());
+          await tapLink(tester, "Remove");
+          await enterAmount(tester, view, "3");
+          await clearAddress(tester);
+          await scanRequest(tester, "zcash:$shielded?memo=aGk");
+          expect(fieldText(tester, view.cryptoAmountField), "3");
+          expect(view.previewEnabled(tester), isTrue);
+        },
+      );
+
+      testWithoutAnimation(
+        "one of several recipients does not keep the amount of a request for "
+        "another ($view)",
+        (tester) async {
+          await view.pump(
+            tester,
+            wallet: FakeZcashWallet(),
+            balance: testBalance("10", 8),
+          );
+          final amounts = find.descendant(
+            of: find.byType(Recipient),
+            matching: find.byKey(
+              const Key("amountInputFieldCryptoTextFieldKey"),
+            ),
+          );
+          String lastAmount() =>
+              tester.widget<TextField>(amounts.last).controller!.text;
+          const named = "zcash:$transparent?label=Replacement";
+
+          await scanRequest(tester, batch());
+          expect(lastAmount(), "2");
+          expect(view.previewEnabled(tester), isTrue);
+          await clearAddress(tester);
+          await scanRequest(tester, named);
+          expect(find.textContaining("Replacement"), findsOneWidget);
+          expect(lastAmount(), isEmpty);
+          expect(coinSendAmount(tester), isNull);
+          expect(view.previewEnabled(tester), isFalse);
+
+          // One the user entered is kept.
+          await tester.enterText(amounts.last, "2");
+          await tester.pumpAndSettle();
+          await clearAddress(tester);
+          await scanRequest(tester, named);
+          expect(lastAmount(), "2");
+          expect(view.previewEnabled(tester), isTrue);
+        },
+      );
+
+      testWithoutAnimation(
+        "a recipient added to a request leaves its amount the request's "
+        "($view)",
+        (tester) async {
+          await view.pump(tester, wallet: FakeZcashWallet());
+          await scanRequest(tester, "zcash:$shielded?amount=2");
+          await tapLink(tester, "Add recipient");
+          await tester.tap(
+            find
+                .byWidgetPredicate(
+                  (w) => w is CustomTextButton && w.text == "Remove",
+                )
+                .last,
+          );
+          await tester.pumpAndSettle();
+          expect(fieldText(tester, view.cryptoAmountField), "2");
+
+          await clearAddress(tester);
+          await scanRequest(tester, "zcash:$shielded");
+          expect(fieldText(tester, view.cryptoAmountField), isEmpty);
+        },
+      );
     }
   });
 
