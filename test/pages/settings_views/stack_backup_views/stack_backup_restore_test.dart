@@ -1,32 +1,72 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:platform/platform.dart';
 import 'package:stackwallet/app_config.dart';
 import 'package:stackwallet/db/drift/shared_db/shared_database.dart';
 import 'package:stackwallet/db/hive/db.dart';
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/exchange/response_objects/trade.dart';
+import 'package:stackwallet/models/isar/stack_theme.dart';
 import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/models/notification_model.dart';
+import 'package:stackwallet/models/stack_restoring_ui_state.dart';
 import 'package:stackwallet/models/trade_wallet_lookup.dart';
 import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/helpers/restore_create_backup.dart';
+import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/stack_backup_view.dart';
+import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/sub_views/stack_restore_progress_view.dart';
+import 'package:stackwallet/providers/global/secure_store_provider.dart';
+import 'package:stackwallet/providers/global/shopin_bit_service_provider.dart';
 import 'package:stackwallet/services/node_service.dart';
 import 'package:stackwallet/services/shopinbit/shopinbit_service.dart';
+import 'package:stackwallet/services/trade_notes_service.dart';
 import 'package:stackwallet/services/wallets.dart';
+import 'package:stackwallet/themes/stack_colors.dart';
+import 'package:stackwallet/themes/theme_providers.dart';
+import 'package:stackwallet/utilities/enums/backup_frequency_type.dart';
+import 'package:stackwallet/utilities/enums/stack_restoring_status.dart';
+import 'package:stackwallet/utilities/enums/sync_type_enum.dart';
 import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/utilities/stack_file_system.dart';
+import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_persistence.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 
+import '../../../sample_data/theme_json.dart';
 import '../../../support/isar_test_utils.dart';
+import '../../../support/wakelock_stand_in.dart';
 import '../../../wallets/support/xelis_test_fakes.dart';
 import '../../../wallets/support/zcash_test_coins.dart';
 
 class _NoShop extends Fake implements ShopInBitService {}
+
+/// Cancels the restore it shows once the preferences are restored, or [late],
+/// when its wallets are loaded.
+class _Cancelling extends StackRestoringUIState {
+  _Cancelling({this.late = false});
+
+  final bool late;
+  Future<bool>? cancelled;
+
+  @override
+  set preferences(StackRestoringStatus state) {
+    super.preferences = state;
+    if (!late) cancelled ??= SWB.cancelRestore();
+  }
+
+  @override
+  List<Wallet> get wallets {
+    cancelled ??= SWB.cancelRestore();
+    return super.wallets;
+  }
+}
 
 /// What the app holds after the restore of a backup.
 void main() {
@@ -37,6 +77,7 @@ void main() {
   late MemorySecrets secrets;
 
   setUpAll(() async {
+    standInForWakelock();
     root = await Directory.systemTemp.createTemp('stack_swb_restore_');
     StackFileSystem.setDesktopOverrideDir(root.path);
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -72,14 +113,168 @@ void main() {
     await root.delete(recursive: true);
   });
 
-  Future<Map<String, dynamic>> state() async {
-    final json = jsonDecode(
-      jsonEncode(await SWB.createStackWalletJSON(secureStorage: secrets)),
-    ) as Map<String, dynamic>;
-    // Written in a form that a restore does not read.
-    (json['prefs'] as Map).remove('backupFrequencyType');
-    return json;
-  }
+  Future<Map<String, dynamic>> state() async => jsonDecode(
+    jsonEncode(await SWB.createStackWalletJSON(secureStorage: secrets)),
+  ) as Map<String, dynamic>;
+
+  test('a backup that fails half way changes nothing', () async {
+    Prefs.instance
+      ..backupFrequencyType = BackupFrequencyType.everyTenMinutes
+      ..syncType = SyncingType.selectedWalletsAtStartup;
+    await TradeNotesService().set(tradeId: 'trade', note: 'newer');
+    final before = await state();
+    final backup = jsonDecode(jsonEncode(before)) as Map<String, dynamic>;
+    (backup['prefs'] as Map)['currency'] = 'EUR';
+    backup['tradeNotes'] = {'trade': 'older', 'other': 'added'};
+    backup['addressBookEntries'] = [
+      {
+        'id': 'contact',
+        'name': 'Contact',
+        'emoji': null,
+        'isFavorite': false,
+        'addresses': [
+          {'coin': 'bitcoin', 'address': 'address', 'label': 'label'},
+        ],
+      },
+    ];
+    // The last thing read before the wallets are restored.
+    backup['wallets'] = [
+      {'id': 'nameless', 'coinName': 'bitcoin'},
+    ];
+    await expectLater(
+      SWB.restoreStackWalletJSON(jsonEncode(backup), null, secrets, _NoShop()),
+      throwsA(isA<TypeError>()),
+    );
+    expect(await state(), before);
+  });
+
+  test('a restore that is cancelled is undone when the cancel returns, and one '
+      'that is past that is kept', () async {
+    // Nothing is restored, and this does not cancel the next restore.
+    expect(await SWB.cancelRestore(), isTrue);
+
+    final before = await state();
+    final backup = jsonDecode(jsonEncode(before)) as Map<String, dynamic>;
+    (backup['prefs'] as Map)['currency'] = 'EUR';
+    Future<(bool?, bool)> restoreAndCancel(_Cancelling ui) async {
+      final restored = await SWB.restoreStackWalletJSON(
+        jsonEncode(backup),
+        ui,
+        secrets,
+        _NoShop(),
+      );
+      return (
+        restored,
+        await ui.cancelled!.timeout(const Duration(minutes: 1)),
+      );
+    }
+
+    expect(await restoreAndCancel(_Cancelling()), (false, true));
+    expect(await state(), before);
+
+    expect(await restoreAndCancel(_Cancelling(late: true)), (true, false));
+    expect(Prefs.instance.currency, 'EUR');
+  });
+
+  test('a restore does not start while another one is under way', () async {
+    final backup = jsonEncode(await state());
+    Future<bool?> restore() =>
+        SWB.restoreStackWalletJSON(backup, null, secrets, _NoShop());
+    final first = restore();
+    await expectLater(restore(), throwsStateError);
+    // The first one goes on, and a cancel reaches it.
+    expect(await SWB.cancelRestore(), isTrue);
+    expect(await first, isFalse);
+  });
+
+  testWidgets('the view of a restore closes once it is cancelled, stays when '
+      'that comes too late, and starts none beside another', (tester) async {
+    final layout = Util.layoutPlatform;
+    addTearDown(() => Util.layoutPlatform = layout);
+    Util.layoutPlatform = FakePlatform(operatingSystem: 'android');
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final backup = jsonEncode(await tester.runAsync(state));
+    final theme = StackTheme.fromJson(json: lightThemeJsonMap);
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          secureStoreProvider.overrideWithValue(secrets),
+          pShopinBitService.overrideWithValue(_NoShop()),
+          themeProvider.overrideWithProvider(StateProvider((_) => theme)),
+        ],
+        child: MaterialApp(
+          theme: ThemeData(
+            extensions: [StackColors.fromStackColorTheme(theme)],
+          ),
+          navigatorKey: navigator,
+          initialRoute: StackBackupView.routeName,
+          onGenerateRoute: (settings) => MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) => const SizedBox(),
+          ),
+        ),
+      ),
+    );
+
+    Future<void> pumpUntil(bool Function() done) async {
+      for (var i = 0; i < 4000 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(done(), isTrue);
+    }
+
+    final view = find.byType(StackRestoreProgressView);
+    Future<void> show() async {
+      unawaited(
+        navigator.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (_) => StackRestoreProgressView(jsonString: backup),
+          ),
+        ),
+      );
+      // The restore starts here, and works on files: not on the test's clock.
+      await tester.runAsync(tester.pump);
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    for (final late in [false, true]) {
+      await show();
+      await tester.tap(find.text('Cancel restore process'));
+      await tester.pump(const Duration(seconds: 1));
+      // The restore ends while the user is asked.
+      if (late) await pumpUntil(() => find.text('OK').evaluate().isNotEmpty);
+      await tester.tap(find.text('Yes, cancel'));
+      if (!late) {
+        await pumpUntil(() => view.evaluate().isEmpty);
+      } else {
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.textContaining('Cancelling restore'), findsNothing);
+        expect(ModalRoute.of(tester.element(view))!.isCurrent, isTrue);
+      }
+    }
+    navigator.currentState!.popUntil((route) => route.isFirst);
+    await tester.pump(const Duration(seconds: 1));
+
+    late final Future<bool?> other;
+    await tester.runAsync(() async {
+      other = SWB.restoreStackWalletJSON(backup, null, secrets, _NoShop());
+    });
+    await show();
+    expect(
+      find.text('Another backup is still being restored.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('OK'));
+    await pumpUntil(() => view.evaluate().isEmpty);
+    expect(await tester.runAsync(() => other), isTrue);
+  });
 
   test('an undone restore removes its Zcash wallets with their files and keys, '
       'at the next start if they are busy', () async {

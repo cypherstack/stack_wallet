@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/app_config.dart';
 import 'package:stackwallet/db/hive/db.dart';
+import 'package:stackwallet/models/trade_wallet_lookup.dart';
 import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/helpers/restore_create_backup.dart';
 import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
@@ -35,6 +36,32 @@ void main() {
     expect(ids['open'], isNot('open'));
     expect(ids['deleted'], isNot(ids['open']));
     expect(ids['new'], 'new');
+  });
+
+  test('a trade restored twice keeps each wallet that paid it', () async {
+    final hive = DB.instance.hive;
+    final adapter = TradeWalletLookupAdapter();
+    if (!hive.isAdapterRegistered(adapter.typeId)) {
+      hive.registerAdapter(adapter);
+    }
+    await hive.openBox<TradeWalletLookup>(DB.boxNameTradeLookup);
+    final backup = [
+      TradeWalletLookup(
+        uuid: 'uuid',
+        txid: 'txid',
+        tradeId: 'trade',
+        walletIds: ['old'],
+      ).toMap(),
+    ];
+    for (final id in ['first', 'second', 'second']) {
+      await SWB.restoreTradesLookUpDataForTesting(backup, {'old': id});
+    }
+    await hive.box<TradeWalletLookup>(DB.boxNameTradeLookup).close();
+    await hive.openBox<TradeWalletLookup>(DB.boxNameTradeLookup);
+    final saved = DB.instance.values<TradeWalletLookup>(
+      boxName: DB.boxNameTradeLookup,
+    );
+    expect(saved.single.walletIds, ['first', 'second']);
   });
 
   test(
