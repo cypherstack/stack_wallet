@@ -436,7 +436,7 @@ void main() {
     await h.wallet.init();
     final config = h.backend.creates.single.config;
     expect(config.networkEnabled, isFalse);
-    expect(config.nodeUrl, 'https://grinnode.live:3413');
+    expect(config.nodeUrl, 'https://grin.stackwallet.com:3413');
     expect(config.nodeApiSecret, isNull);
     await expectLater(h.wallet.updateChainHeight(), throwsException);
     expect(h.backend.nodeTests, isEmpty);
