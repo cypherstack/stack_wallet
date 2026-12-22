@@ -68,7 +68,17 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
   }
 
   Future<void> _retry() async {
-    final wallet = ref.read(provider).wallet!;
+    final wallet = ref.read(provider).wallet;
+    if (wallet == null) {
+      // It failed before the wallet was made. Without the Sapling parameters
+      // a Zcash wallet fails again, and its card says why.
+      if (ref.read(provider).coin is Zcash) {
+        await ensureZcashSaplingParameters(context: context);
+        if (!mounted) return;
+      }
+      await ref.read(provider).restoreAgain?.call();
+      return;
+    }
     try {
       ref
           .read(stackRestoringUIStateProvider)
@@ -201,10 +211,17 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
       provider.select((value) => value.restoringState),
       (_, status) => _checkSaplingParameters(status),
     );
-    final failure = _withoutSaplingParameters
-        ? "Unable to restore without the Sapling parameters. Tap icon to "
-              "retry."
-        : "Unable to restore. Tap icon to retry.";
+    // Not while the restore can still be cancelled, which would leave the
+    // wallet that is restored again.
+    final canRetry =
+        restoringStatus == StackRestoringStatus.failed &&
+        ref.watch(stackRestoringUIStateProvider.select((ui) => ui.loaded));
+    final failure = [
+      _withoutSaplingParameters
+          ? "Unable to restore without the Sapling parameters."
+          : "Unable to restore.",
+      if (canRetry) "Tap icon to retry.",
+    ].join(" ");
     return !Util.isDesktop
         ? RestoringItemCard(
             left: SizedBox(
@@ -222,9 +239,7 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
                 ),
               ),
             ),
-            onRightTapped: restoringStatus == StackRestoringStatus.failed
-                ? _retry
-                : null,
+            onRightTapped: canRetry ? _retry : null,
             right: SizedBox(
               width: 20,
               height: 20,
@@ -308,9 +323,7 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
                   ),
                 ),
               ),
-              onRightTapped: restoringStatus == StackRestoringStatus.failed
-                  ? _retry
-                  : null,
+              onRightTapped: canRetry ? _retry : null,
               right: SizedBox(
                 width: 20,
                 height: 20,

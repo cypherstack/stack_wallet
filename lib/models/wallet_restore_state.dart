@@ -9,6 +9,7 @@
  */
 
 import 'package:flutter/material.dart';
+
 import '../utilities/enums/stack_restoring_status.dart';
 import '../wallets/crypto_currency/crypto_currency.dart';
 import '../wallets/wallet/wallet.dart';
@@ -23,6 +24,10 @@ class WalletRestoreState extends ChangeNotifier {
   String? mnemonic;
   String? mnemonicPassphrase;
   int? height;
+
+  /// Restores the wallet from the backup from the start, for one that failed
+  /// before there was a [wallet] to try again with.
+  final Future<void> Function()? restoreAgain;
 
   StackRestoringStatus get restoringState => _restoringStatus;
   set restoringState(StackRestoringStatus restoringStatus) {
@@ -40,6 +45,7 @@ class WalletRestoreState extends ChangeNotifier {
     this.mnemonic,
     this.mnemonicPassphrase,
     this.height,
+    this.restoreAgain,
   }) {
     _restoringStatus = restoringStatus;
   }
@@ -59,6 +65,7 @@ class WalletRestoreState extends ChangeNotifier {
       mnemonic: mnemonic,
       mnemonicPassphrase: mnemonicPassphrase,
       height: this.height,
+      restoreAgain: restoreAgain,
     );
   }
 }

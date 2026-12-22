@@ -16,6 +16,16 @@ import '../wallets/wallet/wallet.dart';
 import 'wallet_restore_state.dart';
 
 class StackRestoringUIState extends ChangeNotifier {
+  bool _loaded = false;
+
+  /// Whether the restore has ended and its [wallets] are loaded. Until then it
+  /// can be cancelled, and none of them is restored again.
+  bool get loaded => _loaded;
+  set loaded(bool loaded) {
+    _loaded = loaded;
+    notifyListeners();
+  }
+
   bool _walletsWasSet = false;
   bool get done {
     if (!_walletsWasSet) {

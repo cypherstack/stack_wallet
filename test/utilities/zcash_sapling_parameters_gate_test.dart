@@ -18,6 +18,7 @@ import 'package:stackwallet/pages/add_wallet_views/restore_wallet_view/restore_w
 import 'package:stackwallet/pages/add_wallet_views/restore_wallet_view/sub_widgets/restoring_dialog.dart';
 import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/stack_backup_view.dart';
 import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/sub_views/stack_restore_progress_view.dart';
+import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/sub_widgets/restoring_item_card.dart';
 import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/sub_widgets/restoring_wallet_card.dart';
 import 'package:stackwallet/providers/global/secure_store_provider.dart';
 import 'package:stackwallet/providers/stack_restore/stack_restoring_ui_state_provider.dart';
@@ -803,6 +804,21 @@ void main() {
           coinIconProvider(bitcoin).overrideWithValue(icon),
         ],
       );
+      // Until the restore has ended, which can still be cancelled, neither
+      // offers to try again.
+      expect(
+        find.text('Unable to restore without the Sapling parameters.'),
+        findsOneWidget,
+      );
+      expect(find.text('Unable to restore.'), findsOneWidget);
+      expect(
+        tester
+            .widgetList<RestoringItemCard>(find.byType(RestoringItemCard))
+            .map((card) => card.onRightTapped),
+        [null, null],
+      );
+      uiState.loaded = true;
+      await tester.pump();
       const without =
           'Unable to restore without the Sapling parameters. Tap icon to '
           'retry.';
