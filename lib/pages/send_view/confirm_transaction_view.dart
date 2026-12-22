@@ -41,6 +41,7 @@ import '../../utilities/constants.dart';
 import '../../utilities/enums/slatepack_method.dart';
 import '../../utilities/logger.dart';
 import '../../utilities/send_failure_text.dart';
+import '../../utilities/send_records.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
@@ -208,6 +209,14 @@ class _ConfirmTransactionViewState
     Future<TxData> txDataFuture;
 
     final note = noteController.text;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final db = ref.read(mainDBProvider);
+    Future<bool> saveNotes(Iterable<String> txids) => saveSendRecords([
+      for (final txid in txids)
+        () => db.putTransactionNote(
+          TransactionNote(walletId: walletId, txid: txid, value: note),
+        ),
+    ]);
 
     try {
       if (widget.isTokenTx) {
@@ -279,14 +288,7 @@ class _ConfirmTransactionViewState
         ref.refresh(desktopUseUTXOs);
       }
 
-      // save note
-      for (final txid in txids) {
-        await ref
-            .read(mainDBProvider)
-            .putTransactionNote(
-              TransactionNote(walletId: walletId, txid: txid, value: note),
-            );
-      }
+      final saved = await saveNotes(txids);
 
       if (widget.isTokenTx) {
         if (wallet is SolanaWallet) {
@@ -310,6 +312,7 @@ class _ConfirmTransactionViewState
           widget.onSuccessInsteadOfRouteOnSuccess!.call();
         }
       }
+      if (!saved) warnSendRecordsNotSaved(navigator);
     } on BadHttpAddressException catch (_) {
       if (context.mounted) {
         // pop building dialog
@@ -370,20 +373,16 @@ class _ConfirmTransactionViewState
           ? "Transaction may have been sent"
           : "Broadcast transaction failed";
       Logging.instance.e(message, error: e, stackTrace: s);
-      if (unanswered) {
-        for (final txid in widget.txData.txids) {
-          await ref
-              .read(mainDBProvider)
-              .putTransactionNote(
-                TransactionNote(walletId: walletId, txid: txid, value: note),
-              );
-        }
-        unawaited(wallet.refresh());
-      }
+      final saved = !unanswered || await saveNotes(widget.txData.txids);
+      if (unanswered) unawaited(wallet.refresh());
       // pop sending dialog
       if (context.mounted) {
         closeSendingDialog();
 
+        final text = [
+          sendFailureText(coin, e, ref.read(pAmountFormatter(coin))),
+          if (!saved) sendRecordsNotSaved,
+        ].join("\n\n");
         await showDialog<void>(
           context: context,
           useSafeArea: false,
@@ -403,11 +402,7 @@ class _ConfirmTransactionViewState
                       Flexible(
                         child: SingleChildScrollView(
                           child: SelectableText(
-                            sendFailureText(
-                              coin,
-                              e,
-                              ref.read(pAmountFormatter(coin)),
-                            ),
+                            text,
                             style: STextStyles.smallMed14(context),
                           ),
                         ),
@@ -432,11 +427,7 @@ class _ConfirmTransactionViewState
             } else {
               return StackDialog(
                 title: message,
-                message: sendFailureText(
-                  coin,
-                  e,
-                  ref.read(pAmountFormatter(coin)),
-                ),
+                message: text,
                 rightButton: TextButton(
                   style: Theme.of(context)
                       .extension<StackColors>()!

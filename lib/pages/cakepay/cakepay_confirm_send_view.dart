@@ -13,6 +13,7 @@ import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/logger.dart';
 import '../../utilities/send_failure_text.dart';
+import '../../utilities/send_records.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
@@ -84,6 +85,14 @@ class _CakePayConfirmSendViewState
     final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
 
     final String note = widget.txData.note ?? "";
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final db = ref.read(mainDBProvider);
+    Future<bool> saveRecords(Iterable<String> txids) => saveSendRecords([
+      for (final txid in txids)
+        () => db.putTransactionNote(
+          TransactionNote(walletId: walletId, txid: txid, value: note),
+        ),
+    ]);
 
     try {
       final txidFuture = parentWallet.confirmSend(txData: widget.txData);
@@ -96,13 +105,7 @@ class _CakePayConfirmSendViewState
       await Future<void>.delayed(const Duration(seconds: 5));
 
       final confirmedTx = results.first as TxData;
-      for (final txid in confirmedTx.txids) {
-        await ref
-            .read(mainDBProvider)
-            .putTransactionNote(
-              TransactionNote(walletId: walletId, txid: txid, value: note),
-            );
-      }
+      final saved = await saveRecords(confirmedTx.txids);
 
       if (context.mounted) {
         // pop sending dialog (pushed via showDialog which uses root navigator)
@@ -125,6 +128,7 @@ class _CakePayConfirmSendViewState
           );
         }
       }
+      if (!saved) warnSendRecordsNotSaved(navigator);
     } catch (e, s) {
       Logging.instance.e(
         "Broadcast transaction failed: ",
@@ -134,15 +138,7 @@ class _CakePayConfirmSendViewState
       // The node did not answer: the send may have left, and the wallet
       // sends it again as it syncs. It keeps its note, as a send does.
       final unanswered = e is ZcashSendUnansweredException;
-      if (unanswered) {
-        for (final txid in widget.txData.txids) {
-          await ref
-              .read(mainDBProvider)
-              .putTransactionNote(
-                TransactionNote(walletId: walletId, txid: txid, value: note),
-              );
-        }
-      }
+      final saved = !unanswered || await saveRecords(widget.txData.txids);
 
       if (context.mounted) {
         Navigator.of(context, rootNavigator: true).pop();
@@ -156,11 +152,10 @@ class _CakePayConfirmSendViewState
               title: unanswered
                   ? "Transaction may have been sent"
                   : "Broadcast transaction failed",
-              message: sendFailureText(
-                coin,
-                e,
-                ref.read(pAmountFormatter(coin)),
-              ),
+              message: [
+                sendFailureText(coin, e, ref.read(pAmountFormatter(coin))),
+                if (!saved) sendRecordsNotSaved,
+              ].join("\n\n"),
               rightButton: TextButton(
                 style: Theme.of(context)
                     .extension<StackColors>()!
