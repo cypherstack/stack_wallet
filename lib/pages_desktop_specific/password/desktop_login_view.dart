@@ -18,13 +18,18 @@ import '../../app_config.dart';
 import '../../db/db_version_migration.dart';
 import '../../db/hive/db.dart';
 import '../../notifications/show_flush_bar.dart';
+import '../../providers/db/main_db_provider.dart';
 import '../../providers/desktop/storage_crypto_handler_provider.dart';
+import '../../providers/global/auto_swb_service_provider.dart';
+import '../../providers/global/prefs_provider.dart';
 import '../../providers/global/secure_store_provider.dart';
+import '../../providers/global/wallets_provider.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/flutter_secure_storage_interface.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/show_wallets_load_failure.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../widgets/app_icon.dart';
@@ -38,11 +43,7 @@ import '../desktop_home_view.dart';
 import 'forgot_password_desktop_view.dart';
 
 class DesktopLoginView extends ConsumerStatefulWidget {
-  const DesktopLoginView({
-    super.key,
-    this.startupWalletId,
-    this.load,
-  });
+  const DesktopLoginView({super.key, this.startupWalletId, this.load});
 
   static const String routeName = "/desktopLogin";
 
@@ -63,7 +64,8 @@ class _DesktopLoginViewState extends ConsumerState<DesktopLoginView> {
 
   Future<void> _checkDesktopMigrate() async {
     if (Util.isDesktop) {
-      final int dbVersion = DB.instance.get<dynamic>(
+      final int dbVersion =
+          DB.instance.get<dynamic>(
             boxName: DB.boxNameDBInfo,
             key: "hive_data_version",
           ) as int? ??
@@ -100,12 +102,7 @@ class _DesktopLoginViewState extends ConsumerState<DesktopLoginView> {
           builder: (context) => const Column(
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              LoadingIndicator(
-                width: 200,
-                height: 200,
-              ),
-            ],
+            children: [LoadingIndicator(width: 200, height: 200)],
           ),
         ),
       );
@@ -125,6 +122,19 @@ class _DesktopLoginViewState extends ConsumerState<DesktopLoginView> {
 
       // load data
       await widget.load?.call();
+      await ref
+          .read(pWallets)
+          .load(
+            ref.read(prefsChangeNotifierProvider),
+            ref.read(mainDBProvider),
+            false,
+          );
+      if (mounted) {
+        ref
+            .read(autoSWBServiceProvider)
+            .start(ref.read(prefsChangeNotifierProvider));
+      }
+      if (mounted) await showWalletsLoadFailure(context, ref);
 
       // if no errors passphrase is correct
       if (mounted) {
@@ -192,19 +202,10 @@ class _DesktopLoginViewState extends ConsumerState<DesktopLoginView> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const AppIcon(
-                  width: 100,
-                ),
-                const SizedBox(
-                  height: 42,
-                ),
-                Text(
-                  AppConfig.appName,
-                  style: STextStyles.desktopH1(context),
-                ),
-                const SizedBox(
-                  height: 24,
-                ),
+                const AppIcon(width: 100),
+                const SizedBox(height: 42),
+                Text(AppConfig.appName, style: STextStyles.desktopH1(context)),
+                const SizedBox(height: 24),
                 SizedBox(
                   width: 350,
                   child: Text(
@@ -213,9 +214,7 @@ class _DesktopLoginViewState extends ConsumerState<DesktopLoginView> {
                     style: STextStyles.desktopSubtitleH1(context),
                   ),
                 ),
-                const SizedBox(
-                  height: 24,
-                ),
+                const SizedBox(height: 24),
                 RoundedContainer(
                   padding: EdgeInsets.zero,
                   height: 74,
@@ -243,74 +242,71 @@ class _DesktopLoginViewState extends ConsumerState<DesktopLoginView> {
                             login();
                           }
                         },
-                        decoration: standardInputDecoration(
-                          "Enter password",
-                          passwordFocusNode,
-                          context,
-                        ).copyWith(
-                          isDense: true,
-                          fillColor: Colors.transparent,
-                          focusColor: Colors.transparent,
-                          hoverColor: Colors.transparent,
-                          enabledBorder: OutlineInputBorder(
-                            borderSide: const BorderSide(
-                              color: Colors.transparent,
-                              width: 1,
-                            ),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderSide: const BorderSide(
-                              color: Colors.transparent,
-                              width: 1,
-                            ),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          contentPadding: const EdgeInsets.only(
-                            top: 0,
-                            left: 16,
-                            right: 16,
-                            bottom: 0,
-                          ),
-                          suffixIcon: UnconstrainedBox(
-                            child: SizedBox(
-                              height: 40,
-                              child: Row(
-                                children: [
-                                  const SizedBox(
-                                    width: 20,
-                                  ),
-                                  GestureDetector(
-                                    key: const Key(
-                                      "restoreFromFilePasswordFieldShowPasswordButtonKey",
-                                    ),
-                                    onTap: () async {
-                                      setState(() {
-                                        hidePassword = !hidePassword;
-                                      });
-                                    },
-                                    child: MouseRegion(
-                                      cursor: SystemMouseCursors.click,
-                                      child: SvgPicture.asset(
-                                        hidePassword
-                                            ? Assets.svg.eye
-                                            : Assets.svg.eyeSlash,
-                                        color: Theme.of(context)
-                                            .extension<StackColors>()!
-                                            .textDark3,
-                                        width: 20,
-                                        height: 20,
+                        decoration:
+                            standardInputDecoration(
+                              "Enter password",
+                              passwordFocusNode,
+                              context,
+                            ).copyWith(
+                              isDense: true,
+                              fillColor: Colors.transparent,
+                              focusColor: Colors.transparent,
+                              hoverColor: Colors.transparent,
+                              enabledBorder: OutlineInputBorder(
+                                borderSide: const BorderSide(
+                                  color: Colors.transparent,
+                                  width: 1,
+                                ),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderSide: const BorderSide(
+                                  color: Colors.transparent,
+                                  width: 1,
+                                ),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              contentPadding: const EdgeInsets.only(
+                                top: 0,
+                                left: 16,
+                                right: 16,
+                                bottom: 0,
+                              ),
+                              suffixIcon: UnconstrainedBox(
+                                child: SizedBox(
+                                  height: 40,
+                                  child: Row(
+                                    children: [
+                                      const SizedBox(width: 20),
+                                      GestureDetector(
+                                        key: const Key(
+                                          "restoreFromFilePasswordFieldShowPasswordButtonKey",
+                                        ),
+                                        onTap: () async {
+                                          setState(() {
+                                            hidePassword = !hidePassword;
+                                          });
+                                        },
+                                        child: MouseRegion(
+                                          cursor: SystemMouseCursors.click,
+                                          child: SvgPicture.asset(
+                                            hidePassword
+                                                ? Assets.svg.eye
+                                                : Assets.svg.eyeSlash,
+                                            color: Theme.of(context)
+                                                .extension<StackColors>()!
+                                                .textDark3,
+                                            width: 20,
+                                            height: 20,
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      const SizedBox(width: 12),
+                                    ],
                                   ),
-                                  const SizedBox(
-                                    width: 12,
-                                  ),
-                                ],
+                                ),
                               ),
                             ),
-                          ),
-                        ),
                         onChanged: (newValue) {
                           setState(() {
                             _continueEnabled =
@@ -321,24 +317,19 @@ class _DesktopLoginViewState extends ConsumerState<DesktopLoginView> {
                     ),
                   ),
                 ),
-                const SizedBox(
-                  height: 24,
-                ),
+                const SizedBox(height: 24),
                 PrimaryButton(
                   label: "Continue",
                   enabled: _continueEnabled,
                   onPressed: login,
                 ),
-                const SizedBox(
-                  height: 60,
-                ),
+                const SizedBox(height: 60),
                 CustomTextButton(
                   text: "Forgot password?",
                   textSize: 20,
                   onTap: () {
-                    Navigator.of(context).pushNamed(
-                      ForgotPasswordDesktopView.routeName,
-                    );
+                    Navigator.of(context)
+                        .pushNamed(ForgotPasswordDesktopView.routeName);
                   },
                 ),
               ],

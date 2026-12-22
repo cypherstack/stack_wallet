@@ -64,6 +64,10 @@ abstract class CryptoCurrency {
   // Override in subclass if the currency has Tor support:
   bool get torSupport => false;
 
+  // Override in subclass if the wallet connects to its node whatever the Tor
+  // and clearnet settings of that node.
+  bool get appliesNodeTorSettings => true;
+
   // Override in subclass if the currency supports OpenAlias: the application
   // of its records, e.g. "xmr" for `oa1:xmr` records.
   String? get openAliasApplication => null;

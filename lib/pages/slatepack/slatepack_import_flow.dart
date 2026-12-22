@@ -8,6 +8,7 @@ import '../../route_generator.dart';
 import '../../utilities/amount/amount.dart';
 import '../../utilities/exception_message.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/show_loading.dart';
 import '../../utilities/slatepack_text.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
@@ -760,7 +761,7 @@ abstract final class SlatepackImportFlow {
   }) async {
     final root = Navigator.of(context, rootNavigator: true);
 
-    final outcome = await runWithSlatepackLoadingOverlay<T>(
+    final outcome = await runWithLoadingOverlay<T>(
       context: context,
       message: message,
       action: action,

@@ -33,6 +33,7 @@ import '../../wallets/wallet/wallet.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
+import '../../widgets/failed_wallet_card.dart';
 import '../../widgets/icon_widgets/x_icon.dart';
 import '../../widgets/master_wallet_card.dart';
 import '../../widgets/rounded_white_container.dart';
@@ -70,6 +71,7 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
   String _searchString = "";
 
   final Map<String, WalletListItemData> wallets = {};
+  List<WalletInfo> _failed = [];
 
   List<WalletListItemData> _filter(String searchTerm) {
     // clean out deleted wallets
@@ -128,6 +130,9 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
     final walletsData = ref.read(pAllWalletsInfo).toList();
 
     walletsData.removeWhere((e) => e.coin != widget.coin);
+    final failedIds = ref.read(pWallets).failedWalletIds;
+    _failed = walletsData.where((e) => failedIds.contains(e.walletId)).toList();
+    walletsData.removeWhere((e) => failedIds.contains(e.walletId));
 
     if (widget.coin is Ethereum) {
       for (final data in walletsData) {
@@ -229,9 +234,9 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
       condition: !isDesktop && !AppConfig.isSingleCoinApp,
       builder: (child) => Background(
         child: Scaffold(
-          backgroundColor: Theme.of(
-            context,
-          ).extension<StackColors>()!.background,
+          backgroundColor: Theme.of(context)
+              .extension<StackColors>()!
+              .background,
           appBar: AppBar(
             leading: const AppBarBackButton(),
             title: Text(
@@ -246,9 +251,9 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
                     Assets.svg.plus,
                     width: 18,
                     height: 18,
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.topNavIconPrimary,
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .topNavIconPrimary,
                   ),
                   onPressed: () {
                     Navigator.of(context).pushNamed(
@@ -283,9 +288,9 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
               },
               style: isDesktop
                   ? STextStyles.desktopTextExtraSmall(context).copyWith(
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.textFieldActiveText,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .textFieldActiveText,
                       height: 1.8,
                     )
                   : STextStyles.field(context),
@@ -335,8 +340,19 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
             child: Builder(
               builder: (context) {
                 final data = _filter(_searchString);
+                final failed = _failed
+                    .where(
+                      (e) =>
+                          _elementContains(e.name, _searchString.toLowerCase()),
+                    )
+                    .toList();
                 return ListView.separated(
                   itemBuilder: (_, index) {
+                    if (index >= data.length) {
+                      return FailedWalletCard(
+                        info: failed[index - data.length],
+                      );
+                    }
                     final entry = data[index];
                     final wallet = entry.wallet;
 
@@ -365,9 +381,9 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
                             vertical: 14,
                             horizontal: 20,
                           ),
-                          borderColor: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.backgroundAppBar,
+                          borderColor: Theme.of(context)
+                              .extension<StackColors>()!
+                              .backgroundAppBar,
                           child: child,
                         ),
                         child: SimpleWalletCard(
@@ -387,7 +403,7 @@ class _EthWalletsOverviewState extends ConsumerState<WalletsOverview> {
                   },
                   separatorBuilder: (_, __) =>
                       SizedBox(height: isDesktop ? 10 : 8),
-                  itemCount: data.length,
+                  itemCount: data.length + failed.length,
                 );
               },
             ),

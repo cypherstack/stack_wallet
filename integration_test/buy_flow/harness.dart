@@ -40,10 +40,13 @@ import 'package:stackwallet/models/keys/view_only_wallet_data.dart';
 import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/pages/buy_view/buy_form.dart';
 import 'package:stackwallet/pages/exchange_view/choose_address_from_stack_view.dart';
+import 'package:stackwallet/pages/home_view/home_view.dart';
 import 'package:stackwallet/pages/intro_view.dart';
+import 'package:stackwallet/pages/pinpad_views/lock_screen_view.dart';
 import 'package:stackwallet/pages/stack_privacy_calls.dart';
 import 'package:stackwallet/providers/global/secure_store_provider.dart';
 import 'package:stackwallet/providers/providers.dart';
+import 'package:stackwallet/route_generator.dart';
 import 'package:stackwallet/services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import 'package:stackwallet/services/event_bus/global_event_bus.dart';
 import 'package:stackwallet/services/notifications_api.dart';
@@ -148,6 +151,7 @@ class BuyFlowTest {
   final TestUI ui;
   final coin = Bitcoin(CryptoCurrencyNetwork.main);
   late final ProviderContainer _app;
+  ProviderContainer get container => _app;
 
   static const _addressField = Key('buyViewReceiveAddressFieldKey');
 
@@ -201,6 +205,28 @@ class BuyFlowTest {
     );
     await nodes.save(node, null, false);
     await nodes.setPrimaryNodeFor(coin: coin, node: node);
+  }
+
+  /// Shows the lock screen of an app start, whose unlock loads the wallets.
+  void showAppStartLockScreen() {
+    Wallets.hasLoaded = false;
+    unawaited(
+      _app
+          .read(pNavKey)
+          .currentState!
+          .pushAndRemoveUntil(
+            RouteGenerator.getRoute<void>(
+              builder: (_) => const LockscreenView(
+                isInitialAppLogin: true,
+                routeOnSuccess: HomeView.routeName,
+                biometricsAuthenticationTitle: 'Unlock',
+                biometricsLocalizedReason: 'Unlock',
+                biometricsCancelButtonString: 'Cancel',
+              ),
+            ),
+            (_) => false,
+          ),
+    );
   }
 
   /// Restores a wallet from [testMnemonic], as the restore screens do.

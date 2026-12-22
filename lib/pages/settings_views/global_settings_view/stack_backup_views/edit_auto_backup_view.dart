@@ -8,15 +8,12 @@
  *
  */
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:dropdown_button2/dropdown_button2.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
-import 'package:stack_wallet_backup/stack_wallet_backup.dart';
 import 'package:zxcvbn/zxcvbn.dart';
 
 import '../../../../app_config.dart';
@@ -28,7 +25,6 @@ import '../../../../utilities/constants.dart';
 import '../../../../utilities/enums/backup_frequency_type.dart';
 import '../../../../utilities/flutter_secure_storage_interface.dart';
 import '../../../../utilities/format.dart';
-import '../../../../utilities/fs.dart';
 import '../../../../utilities/logger.dart';
 import '../../../../utilities/show_loading.dart';
 import '../../../../utilities/text_styles.dart';
@@ -101,45 +97,12 @@ class _EditAutoBackupViewState extends ConsumerState<EditAutoBackupView> {
       final now = DateTime.now();
       Exception? ex;
       final savedPath = await showLoading(
-        whileFuture: () async {
-          String adkString;
-          int adkVersion;
-          try {
-            final adk = await compute(generateAdk, passphrase);
-            adkString = Format.uint8listToString(adk.item2);
-            adkVersion = adk.item1;
-          } on Exception catch (e, s) {
-            final String err = getErrorMessageFromSWBException(e);
-            Logging.instance.e(err, error: e, stackTrace: s);
-            rethrow;
-          }
-
-          await secureStore.write(key: "auto_adk_string", value: adkString);
-          await secureStore.write(
-            key: "auto_adk_version_string",
-            value: adkVersion.toString(),
-          );
-
-          final fileToSavePath = createAutoBackupFilename(pathToSave, now);
-
-          final backup = await SWB.createStackWalletJSON(
-            secureStorage: secureStore,
-          );
-
-          final encryptedDataString = await SWB.encryptStackWalletWithADK(
-            adkString,
-            jsonEncode(backup),
-            adkVersion,
-          );
-
-          await FS.writeStringToFile(
-            encryptedDataString,
-            pathToSave,
-            fileToSavePath.split("/").last,
-          );
-
-          return fileToSavePath;
-        }(),
+        whileFuture: setUpAutoBackup(
+          dirPath: pathToSave,
+          passphrase: passphrase,
+          date: now,
+          secureStore: secureStore,
+        ),
         context: context,
         message: "Updating Auto Backup",
         subMessage: "This shouldn't take long",
@@ -170,9 +133,8 @@ class _EditAutoBackupViewState extends ConsumerState<EditAutoBackupView> {
             passwordRepeatController.text = "";
 
             if (!Util.isDesktop) {
-              Navigator.of(
-                context,
-              ).popUntil(ModalRoute.withName(AutoBackupView.routeName));
+              Navigator.of(context)
+                  .popUntil(ModalRoute.withName(AutoBackupView.routeName));
             }
           }
         } else {
@@ -243,9 +205,9 @@ class _EditAutoBackupViewState extends ConsumerState<EditAutoBackupView> {
       condition: !isDesktop,
       builder: (child) => Background(
         child: Scaffold(
-          backgroundColor: Theme.of(
-            context,
-          ).extension<StackColors>()!.background,
+          backgroundColor: Theme.of(context)
+              .extension<StackColors>()!
+              .background,
           appBar: AppBar(
             leading: AppBarBackButton(
               onPressed: () {
@@ -325,9 +287,9 @@ class _EditAutoBackupViewState extends ConsumerState<EditAutoBackupView> {
                       const SizedBox(width: 16),
                       SvgPicture.asset(
                         Assets.svg.folder,
-                        color: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.textDark3,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .textDark3,
                         width: 16,
                         height: 16,
                       ),
@@ -394,9 +356,9 @@ class _EditAutoBackupViewState extends ConsumerState<EditAutoBackupView> {
                               hidePassword
                                   ? Assets.svg.eye
                                   : Assets.svg.eyeSlash,
-                              color: Theme.of(
-                                context,
-                              ).extension<StackColors>()!.textDark3,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .textDark3,
                               width: 16,
                               height: 16,
                             ),
@@ -473,15 +435,15 @@ class _EditAutoBackupViewState extends ConsumerState<EditAutoBackupView> {
                 fillColor: passwordStrength < 0.51
                     ? Theme.of(context).extension<StackColors>()!.accentColorRed
                     : passwordStrength < 1
-                    ? Theme.of(
-                        context,
-                      ).extension<StackColors>()!.accentColorYellow
-                    : Theme.of(
-                        context,
-                      ).extension<StackColors>()!.accentColorGreen,
-                backgroundColor: Theme.of(
-                  context,
-                ).extension<StackColors>()!.buttonBackSecondary,
+                    ? Theme.of(context)
+                          .extension<StackColors>()!
+                          .accentColorYellow
+                    : Theme.of(context)
+                          .extension<StackColors>()!
+                          .accentColorGreen,
+                backgroundColor: Theme.of(context)
+                    .extension<StackColors>()!
+                    .buttonBackSecondary,
                 percent: passwordStrength < 0.25 ? 0.03 : passwordStrength,
               ),
             ),
@@ -524,9 +486,9 @@ class _EditAutoBackupViewState extends ConsumerState<EditAutoBackupView> {
                               hidePassword
                                   ? Assets.svg.eye
                                   : Assets.svg.eyeSlash,
-                              color: Theme.of(
-                                context,
-                              ).extension<StackColors>()!.textDark3,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .textDark3,
                               width: 16,
                               height: 16,
                             ),
@@ -547,9 +509,9 @@ class _EditAutoBackupViewState extends ConsumerState<EditAutoBackupView> {
             "Auto Backup frequency",
             style: isDesktop
                 ? STextStyles.desktopTextExtraSmall(context).copyWith(
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.textDark3,
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .textDark3,
                   )
                 : STextStyles.smallMed12(context),
           ),
@@ -604,18 +566,18 @@ class _EditAutoBackupViewState extends ConsumerState<EditAutoBackupView> {
                     Assets.svg.chevronDown,
                     width: 10,
                     height: 5,
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.textDark3,
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .textDark3,
                   ),
                 ),
                 dropdownStyleData: DropdownStyleData(
                   offset: const Offset(0, -10),
                   elevation: 0,
                   decoration: BoxDecoration(
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.textFieldDefaultBG,
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .textFieldDefaultBG,
                     borderRadius: BorderRadius.circular(
                       Constants.size.circularBorderRadius,
                     ),
@@ -637,9 +599,9 @@ class _EditAutoBackupViewState extends ConsumerState<EditAutoBackupView> {
                 ),
                 Positioned.fill(
                   child: RawMaterialButton(
-                    splashColor: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.highlight,
+                    splashColor: Theme.of(context)
+                        .extension<StackColors>()!
+                        .highlight,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(
                         Constants.size.circularBorderRadius,
@@ -676,9 +638,9 @@ class _EditAutoBackupViewState extends ConsumerState<EditAutoBackupView> {
                             padding: const EdgeInsets.only(right: 4.0),
                             child: SvgPicture.asset(
                               Assets.svg.chevronDown,
-                              color: Theme.of(
-                                context,
-                              ).extension<StackColors>()!.textSubtitle2,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .textSubtitle2,
                               width: 12,
                               height: 6,
                             ),

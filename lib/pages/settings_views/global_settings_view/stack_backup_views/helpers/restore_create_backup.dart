@@ -13,6 +13,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:isar_community/isar.dart';
 import 'package:stack_wallet_backup/stack_wallet_backup.dart';
@@ -47,6 +48,7 @@ import '../../../../../utilities/enums/stack_restoring_status.dart';
 import '../../../../../utilities/enums/sync_type_enum.dart';
 import '../../../../../utilities/flutter_secure_storage_interface.dart';
 import '../../../../../utilities/format.dart';
+import '../../../../../utilities/fs.dart';
 import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/prefs.dart';
 import '../../../../../utilities/util.dart';
@@ -94,6 +96,50 @@ String createAutoBackupFilename(String dirPath, DateTime date) {
   return "$dirPath/stackautobackup_"
       "${date.year}_${date.month}_${date.day}_${date.hour}"
       "_${date.minute}_${date.second}.swb";
+}
+
+/// Returns the path of the written backup.
+Future<String> setUpAutoBackup({
+  required String dirPath,
+  required String passphrase,
+  required DateTime date,
+  required SecureStorageInterface secureStore,
+}) async {
+  String adkString;
+  int adkVersion;
+  try {
+    final adk = await compute(generateAdk, passphrase);
+    adkString = Format.uint8listToString(adk.item2);
+    adkVersion = adk.item1;
+  } on Exception catch (e, s) {
+    final String err = getErrorMessageFromSWBException(e);
+    Logging.instance.e(err, error: e, stackTrace: s);
+    rethrow;
+  }
+
+  final fileToSavePath = createAutoBackupFilename(dirPath, date);
+
+  final backup = await SWB.createStackWalletJSON(secureStorage: secureStore);
+
+  final encryptedDataString = await SWB.encryptStackWalletWithADK(
+    adkString,
+    jsonEncode(backup),
+    adkVersion,
+  );
+
+  await FS.writeStringToFile(
+    encryptedDataString,
+    dirPath,
+    fileToSavePath.split("/").last,
+  );
+
+  await secureStore.write(key: "auto_adk_string", value: adkString);
+  await secureStore.write(
+    key: "auto_adk_version_string",
+    value: adkVersion.toString(),
+  );
+
+  return fileToSavePath;
 }
 
 bool validateFail(
@@ -214,11 +260,25 @@ abstract class SWB {
   }
 
   /// [secureStorage] parameter exposed for testing purposes
+  ///
+  /// A wallet that failed to load is left out of the backup: throws while
+  /// there is one, unless [allowIncomplete].
   static Future<Map<String, dynamic>> createStackWalletJSON({
     required SecureStorageInterface secureStorage,
+    bool allowIncomplete = false,
   }) async {
     Logging.instance.d("Starting createStackWalletJSON...");
     final _wallets = Wallets.sharedInstance;
+    if (!allowIncomplete && _wallets.failedWalletIds.isNotEmpty) {
+      throw Exception(
+        "Wallets that failed to load would be left out of the backup",
+      );
+    }
+    if (!allowIncomplete && _wallets.loadError != null) {
+      throw Exception(
+        "Wallets that could not be loaded would be left out of the backup",
+      );
+    }
     final Map<String, dynamic> backupJson = {};
     final NodeService nodeService = NodeService(
       secureStorageInterface: secureStorage,
@@ -759,6 +819,8 @@ abstract class SWB {
     Logging.instance.d("SWB creating temp backup");
     final preRestoreJSON = await createStackWalletJSON(
       secureStorage: secureStorageInterface,
+      // A revert takes its wallet ids from the database.
+      allowIncomplete: true,
     );
     Logging.instance.d("SWB temp backup created");
 

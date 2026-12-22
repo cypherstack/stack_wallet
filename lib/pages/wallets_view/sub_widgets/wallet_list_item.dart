@@ -20,15 +20,10 @@ import '../../../themes/coin_icon_provider.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/amount/amount.dart';
 import '../../../utilities/constants.dart';
-import '../../../utilities/show_loading.dart';
-import '../../../utilities/show_node_tor_settings_mismatch.dart';
+import '../../../utilities/open_wallet.dart';
 import '../../../utilities/text_styles.dart';
-import '../../../utilities/util.dart';
-import '../../../wallets/crypto_currency/coins/solana.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
-import '../../../wallets/wallet/intermediate/external_wallet.dart';
-import '../../../widgets/dialogs/tor_warning_dialog.dart';
 import '../../../widgets/rounded_white_container.dart';
 import '../../wallet_view/wallet_view.dart';
 import '../wallets_overview.dart';
@@ -46,8 +41,9 @@ class WalletListItem extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     // debugPrint("BUILD: $runtimeType");
-    final walletCountString =
-        walletCount == 1 ? "$walletCount wallet" : "$walletCount wallets";
+    final walletCountString = walletCount == 1
+        ? "$walletCount wallet"
+        : "$walletCount wallets";
     final currency = ref.watch(
       prefsChangeNotifierProvider.select((value) => value.currency),
     );
@@ -65,72 +61,33 @@ class WalletListItem extends ConsumerWidget {
           ),
         ),
         onPressed: () async {
-          // Check if Tor is enabled...
-          if (ref.read(prefsChangeNotifierProvider).useTor) {
-            // ... and if the coin supports Tor.
-            if (!coin.torSupport) {
-              // If not, show a Tor warning dialog.
-              final shouldContinue =
-                  await showDialog<bool>(
-                    context: context,
-                    builder: (_) => TorWarningDialog(coin: coin),
-                  ) ??
-                  false;
-              if (!shouldContinue) {
-                return;
-              }
-            }
-          }
-
           // Check if we should show the wallets overview or open wallet directly.
+          final wallet = ref
+              .read(pWallets)
+              .wallets
+              .where((e) => e.info.coin == coin)
+              .firstOrNull;
           bool shouldShowWalletsOverview = walletCount > 1 || coin is Ethereum;
 
           // For Solana and other token-supporting coins, check if any wallet has tokens.
-          if (!shouldShowWalletsOverview && coin.hasTokenSupport) {
-            final wallet = ref
-                .read(pWallets)
-                .wallets
-                .firstWhere((e) => e.info.coin == coin);
-
-            final tokenAddresses = ref.read(pWalletTokenAddresses(wallet.walletId));
+          if (wallet != null &&
+              !shouldShowWalletsOverview &&
+              coin.hasTokenSupport) {
+            final tokenAddresses = ref.read(
+              pWalletTokenAddresses(wallet.walletId),
+            );
             if (tokenAddresses.isNotEmpty) {
               shouldShowWalletsOverview = true;
             }
           }
 
-          if (walletCount == 1 && !shouldShowWalletsOverview) {
-            final wallet = ref
-                .read(pWallets)
-                .wallets
-                .firstWhere((e) => e.info.coin == coin);
-
-            final canContinue = await checkShowNodeTorSettingsMismatch(
-              context: context,
-              currency: coin,
-              prefs: ref.read(prefsChangeNotifierProvider),
-              nodeService: ref.read(nodeServiceChangeNotifierProvider),
-              allowCancel: true,
-              rootNavigator: Util.isDesktop,
-            );
-
-            if (!canContinue) {
+          if (wallet != null &&
+              walletCount == 1 &&
+              !shouldShowWalletsOverview) {
+            if (!await openWallet(context, ref, wallet)) {
               return;
             }
 
-            final Future<void> loadFuture;
-            if (wallet is ExternalWallet) {
-              loadFuture = wallet.init().then(
-                (value) async => await (wallet).open(),
-              );
-            } else {
-              loadFuture = wallet.init();
-            }
-            await showLoading(
-              whileFuture: loadFuture,
-              context: context,
-              message: 'Opening ${wallet.info.name}',
-              rootNavigator: Util.isDesktop,
-            );
             if (context.mounted) {
               unawaited(
                 Navigator.of(
@@ -140,9 +97,8 @@ class WalletListItem extends ConsumerWidget {
             }
           } else {
             unawaited(
-              Navigator.of(
-                context,
-              ).pushNamed(WalletsOverview.routeName, arguments: coin),
+              Navigator.of(context)
+                  .pushNamed(WalletsOverview.routeName, arguments: coin),
             );
           }
         },
@@ -157,8 +113,9 @@ class WalletListItem extends ConsumerWidget {
             Expanded(
               child: Consumer(
                 builder: (_, ref, __) {
-                  Color percentChangedColor =
-                      Theme.of(context).extension<StackColors>()!.textDark;
+                  Color percentChangedColor = Theme.of(context)
+                      .extension<StackColors>()!
+                      .textDark;
                   String? priceString;
                   double? percentChange;
                   if (ref.watch(
@@ -183,15 +140,13 @@ class WalletListItem extends ConsumerWidget {
                       percentChange = price.change24h;
 
                       if (percentChange > 0) {
-                        percentChangedColor =
-                            Theme.of(
-                              context,
-                            ).extension<StackColors>()!.accentColorGreen;
+                        percentChangedColor = Theme.of(context)
+                            .extension<StackColors>()!
+                            .accentColorGreen;
                       } else if (percentChange < 0) {
-                        percentChangedColor =
-                            Theme.of(
-                              context,
-                            ).extension<StackColors>()!.accentColorRed;
+                        percentChangedColor = Theme.of(context)
+                            .extension<StackColors>()!
+                            .accentColorRed;
                       }
                     }
                   }
@@ -224,9 +179,8 @@ class WalletListItem extends ConsumerWidget {
                           if (percentChange != null)
                             Text(
                               "${percentChange.toStringAsFixed(2)}%",
-                              style: STextStyles.itemSubtitle(
-                                context,
-                              ).copyWith(color: percentChangedColor),
+                              style: STextStyles.itemSubtitle(context)
+                                  .copyWith(color: percentChangedColor),
                             ),
                         ],
                       ),

@@ -16,6 +16,7 @@ import 'package:flutter/foundation.dart';
 import 'package:tuple/tuple.dart';
 
 import '../pages/settings_views/global_settings_view/stack_backup_views/helpers/restore_create_backup.dart';
+import '../utilities/enums/backup_frequency_type.dart';
 import '../utilities/flutter_secure_storage_interface.dart';
 import '../utilities/fs.dart';
 import '../utilities/logger.dart';
@@ -169,6 +170,24 @@ class AutoSWBService extends ChangeNotifier {
     while (files.length > numberToKeep) {
       final fileToDelete = files.removeLast().item2;
       fileToDelete.deleteSync();
+    }
+  }
+
+  /// Starts the backups of the frequency chosen in [prefs]. A backup holds the
+  /// wallets loaded when it is made.
+  void start(Prefs prefs) {
+    if (prefs.isAutoBackupEnabled) {
+      switch (prefs.backupFrequencyType) {
+        case BackupFrequencyType.everyTenMinutes:
+          startPeriodicBackupTimer(duration: const Duration(minutes: 10));
+          break;
+        case BackupFrequencyType.everyAppStart:
+          unawaited(doBackup());
+          break;
+        case BackupFrequencyType.afterClosingAWallet:
+          // ignore this case here
+          break;
+      }
     }
   }
 

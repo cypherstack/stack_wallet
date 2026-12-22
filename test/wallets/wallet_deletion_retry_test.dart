@@ -331,10 +331,8 @@ void main() {
 
   test('a failed queue read allows a later load to retry', () async {
     await DB.instance.hive.box<String>(queue).close();
-    await expectLater(
-      wallets.load(SessionPrefs(), db, false),
-      throwsA(anything),
-    );
+    await wallets.load(SessionPrefs(), db, false);
+    expect(wallets.loadError, isNotNull);
     expect(Wallets.hasLoaded, isFalse);
     await DB.instance.hive.openBox<String>(queue);
     await wallets.load(SessionPrefs(), db, false);

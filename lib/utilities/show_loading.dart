@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import '../themes/stack_colors.dart';
 import '../widgets/custom_loading_overlay.dart';
 import 'logger.dart';
+import 'route_presentation.dart';
 
 Future<T> minWaitFuture<T>(Future<T> future, {required Duration delay}) async {
   final results = await Future.wait([future, Future<dynamic>.delayed(delay)]);
@@ -39,23 +40,29 @@ Future<T?> showLoading<T>({
         !(whileFuture == null && whileFutureAlt == null),
   );
 
+  final overlayColor = Theme.of(context)
+      .extension<StackColors>()!
+      .overlay
+      .withOpacity(opaqueBG ? 1.0 : 0.6);
+  ModalRoute<Object?>? loadingRoute;
   unawaited(
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => WillPopScope(
-        onWillPop: () async => false,
-        child: Container(
-          color: Theme.of(
-            context,
-          ).extension<StackColors>()!.overlay.withOpacity(opaqueBG ? 1.0 : 0.6),
-          child: CustomLoadingOverlay(
-            message: message,
-            subMessage: subMessage,
-            eventBus: null,
+      builder: (dialogContext) {
+        loadingRoute = ModalRoute.of(dialogContext);
+        return WillPopScope(
+          onWillPop: () async => false,
+          child: Container(
+            color: overlayColor,
+            child: CustomLoadingOverlay(
+              message: message,
+              subMessage: subMessage,
+              eventBus: null,
+            ),
           ),
-        ),
-      ),
+        );
+      },
     ),
   );
 
@@ -76,12 +83,55 @@ Future<T?> showLoading<T>({
     ex = e is Exception ? e : Exception(e.toString());
   }
 
-  if (context.mounted) {
-    Navigator.of(context, rootNavigator: rootNavigator).pop();
-    if (ex != null) {
-      onException?.call(ex);
+  final route = loadingRoute;
+  if (route == null) {
+    // The future ended before the first frame of the dialog.
+    if (context.mounted) {
+      Navigator.of(context, rootNavigator: rootNavigator).pop();
     }
+  } else if (route.isCurrent) {
+    route.navigator!.pop();
+  } else if (route.isActive) {
+    route.navigator!.removeRoute(route);
+  }
+  if (ex != null && context.mounted) {
+    onException?.call(ex);
   }
 
   return result;
+}
+
+Future<
+  ({
+    T? value,
+    Object? error,
+    StackTrace? stackTrace,
+    bool canPresentResult,
+    bool aborted,
+  })
+>
+runWithLoadingOverlay<T>({
+  required BuildContext context,
+  required String message,
+  required Future<T> Function() action,
+  bool opaqueBG = false,
+}) {
+  return runWithCurrentAwareOverlay<T>(
+    context: context,
+    useSafeArea: false,
+    builder: (overlayContext) {
+      final overlayColor = Theme.of(overlayContext)
+          .extension<StackColors>()!
+          .overlay
+          .withValues(alpha: opaqueBG ? 1.0 : 0.6);
+      return PopScope(
+        canPop: false,
+        child: Container(
+          color: overlayColor,
+          child: CustomLoadingOverlay(message: message, eventBus: null),
+        ),
+      );
+    },
+    action: action,
+  );
 }

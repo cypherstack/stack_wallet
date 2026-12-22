@@ -55,6 +55,12 @@ class Wallets {
 
   static bool hasLoaded = false;
 
+  /// Wallets of the database whose loading threw at startup.
+  final Set<String> failedWalletIds = {};
+
+  /// What made the loading at startup fail as a whole, if it did.
+  Object? loadError;
+
   final Map<String, Wallet> _wallets = {};
 
   Wallet getWallet(String walletId) {
@@ -332,238 +338,51 @@ class Wallets {
   }
 
   Future<void> load(Prefs prefs, MainDB mainDB, bool isDuress) async {
-    // return await _loadV1(prefs, mainDB);
-    // return await _loadV2(prefs, mainDB);
-    return await _loadV3(prefs, mainDB, isDuress);
-  }
-
-  Future<void> _loadV1(Prefs prefs, MainDB mainDB) async {
-    if (hasLoaded) {
-      return;
-    }
-    hasLoaded = true;
-
-    // clear out any wallet hive boxes where the wallet was deleted in previous app run
-    for (final walletId in DB.instance.values<String>(
-      boxName: DB.boxNameWalletsToDeleteOnStart,
-    )) {
-      await mainDB.isar.writeTxn(
-        () async => await mainDB.isar.walletInfo
-            .where()
-            .walletIdEqualTo(walletId)
-            .deleteAll(),
-      );
-    }
-    // clear list
-    await DB.instance.deleteAll<String>(
-      boxName: DB.boxNameWalletsToDeleteOnStart,
-    );
-
-    final walletInfoList = await mainDB.isar.walletInfo.where().findAll();
-    if (walletInfoList.isEmpty) {
-      return;
-    }
-
-    final List<Future<void>> walletInitFutures = [];
-    final List<({Wallet wallet, bool shouldAutoSync})> walletsToInitLinearly =
-        [];
-
-    final List<String> walletIdsToEnableAutoSync = [];
-    bool shouldAutoSyncAll = false;
-    switch (prefs.syncType) {
-      case SyncingType.currentWalletOnly:
-        // do nothing as this will be set when going into a wallet from the main screen
-        break;
-      case SyncingType.selectedWalletsAtStartup:
-        walletIdsToEnableAutoSync.addAll(prefs.walletIdsSyncOnStartup);
-        break;
-      case SyncingType.allWalletsOnStartup:
-        shouldAutoSyncAll = true;
-        break;
-    }
-
-    for (final walletInfo in walletInfoList) {
-      try {
-        final isVerified = await walletInfo.isMnemonicVerified(mainDB.isar);
-        Logging.instance.d(
-          "LOADING WALLET: ${walletInfo.name}:${walletInfo.walletId} "
-          "IS VERIFIED: $isVerified",
-        );
-
-        if (isVerified) {
-          // TODO: integrate this into the new wallets somehow?
-          // requires some thinking
-          // final txTracker =
-          //     TransactionNotificationTracker(walletId: walletInfo.walletId);
-
-          final wallet = await Wallet.load(
-            walletId: walletInfo.walletId,
-            mainDB: mainDB,
-            secureStorageInterface: nodeService.secureStorageInterface,
-            nodeService: nodeService,
-            prefs: prefs,
-          );
-
-          final shouldSetAutoSync =
-              shouldAutoSyncAll ||
-              walletIdsToEnableAutoSync.contains(walletInfo.walletId);
-
-          if (wallet is CryptonoteWallet) {
-            // walletsToInitLinearly.add(Tuple2(manager, shouldSetAutoSync));
-          } else {
-            walletInitFutures.add(
-              wallet.init().then((_) {
-                if (shouldSetAutoSync) {
-                  wallet.shouldAutoSync = true;
-                }
-              }),
-            );
-          }
-
-          _wallets[wallet.walletId] = wallet;
-        } else {
-          // wallet creation was not completed by user so we remove it completely
-          await _deleteWallet(walletInfo.walletId);
-          // await walletsService.deleteWallet(walletInfo.name, false);
-        }
-      } catch (e, s) {
-        Logging.instance.w("", error: e, stackTrace: s);
-        continue;
-      }
-    }
-
-    if (walletInitFutures.isNotEmpty && walletsToInitLinearly.isNotEmpty) {
-      await Future.wait([
-        _initLinearly(walletsToInitLinearly),
-        ...walletInitFutures,
-      ]);
-    } else if (walletInitFutures.isNotEmpty) {
-      await Future.wait(walletInitFutures);
-    } else if (walletsToInitLinearly.isNotEmpty) {
-      await _initLinearly(walletsToInitLinearly);
+    try {
+      return await _loadV3(prefs, mainDB, isDuress);
+    } catch (e, s) {
+      Logging.instance.e("Failed to load the wallets", error: e, stackTrace: s);
+      loadError = e;
+      await _failUnloadedWallets(mainDB, isDuress);
     }
   }
 
-  /// should be fastest but big ui performance hit
-  Future<void> _loadV2(Prefs prefs, MainDB mainDB) async {
-    if (hasLoaded) {
-      return;
-    }
-    hasLoaded = true;
-
-    // clear out any wallet hive boxes where the wallet was deleted in previous app run
-    for (final walletId in DB.instance.values<String>(
-      boxName: DB.boxNameWalletsToDeleteOnStart,
-    )) {
-      await mainDB.isar.writeTxn(
-        () async => await mainDB.isar.walletInfo
-            .where()
-            .walletIdEqualTo(walletId)
-            .deleteAll(),
+  /// The app opens after a failed loading, its wallets shown as failed.
+  Future<void> _failUnloadedWallets(MainDB mainDB, bool isDuress) async {
+    try {
+      final infos = await _walletInfosToLoad(mainDB, isDuress);
+      failedWalletIds.addAll(
+        infos.map((e) => e.walletId).where((id) => !_wallets.containsKey(id)),
+      );
+    } catch (e, s) {
+      Logging.instance.e(
+        "Failed to list the wallets left unloaded",
+        error: e,
+        stackTrace: s,
       );
     }
-    // clear list
-    await DB.instance.deleteAll<String>(
-      boxName: DB.boxNameWalletsToDeleteOnStart,
-    );
+  }
 
-    final walletInfoList = await mainDB.isar.walletInfo.where().findAll();
-    if (walletInfoList.isEmpty) {
-      return;
-    }
+  Future<List<WalletInfo>> _walletInfosToLoad(
+    MainDB mainDB,
+    bool isDuress,
+  ) async {
+    final pending = pendingDeletionIds;
 
-    final List<Future<String>> walletIDInitFutures = [];
-    final List<Future<void>> deleteFutures = [];
-    final List<({Wallet wallet, bool shouldAutoSync})> walletsToInitLinearly =
-        [];
-
-    final List<String> walletIdsToEnableAutoSync = [];
-    bool shouldAutoSyncAll = false;
-    switch (prefs.syncType) {
-      case SyncingType.currentWalletOnly:
-        // do nothing as this will be set when going into a wallet from the main screen
-        break;
-      case SyncingType.selectedWalletsAtStartup:
-        walletIdsToEnableAutoSync.addAll(prefs.walletIdsSyncOnStartup);
-        break;
-      case SyncingType.allWalletsOnStartup:
-        shouldAutoSyncAll = true;
-        break;
-    }
-
-    for (final walletInfo in walletInfoList) {
-      try {
-        final isVerified = await walletInfo.isMnemonicVerified(mainDB.isar);
-        Logging.instance.d(
-          "LOADING WALLET: ${walletInfo.name}:${walletInfo.walletId} "
-          "IS VERIFIED: $isVerified",
-        );
-
-        if (isVerified) {
-          // TODO: integrate this into the new wallets somehow?
-          // requires some thinking
-          // final txTracker =
-          //     TransactionNotificationTracker(walletId: walletInfo.walletId);
-
-          final walletIdCompleter = Completer<String>();
-
-          walletIDInitFutures.add(walletIdCompleter.future);
-
-          await Wallet.load(
-            walletId: walletInfo.walletId,
-            mainDB: mainDB,
-            secureStorageInterface: nodeService.secureStorageInterface,
-            nodeService: nodeService,
-            prefs: prefs,
-          ).then((wallet) {
-            if (wallet is CryptonoteWallet) {
-              // walletsToInitLinearly.add(Tuple2(manager, shouldSetAutoSync));
-
-              walletIdCompleter.complete("dummy_ignore");
-            } else {
-              walletIdCompleter.complete(wallet.walletId);
-            }
-
-            _wallets[wallet.walletId] = wallet;
-          });
-        } else {
-          // wallet creation was not completed by user so we remove it completely
-          deleteFutures.add(_deleteWallet(walletInfo.walletId));
-        }
-      } catch (e, s) {
-        Logging.instance.w("$e $s", error: e, stackTrace: s);
-        continue;
-      }
-    }
-
-    final asyncWalletIds = await Future.wait(walletIDInitFutures);
-    asyncWalletIds.removeWhere((e) => e == "dummy_ignore");
-
-    final List<Future<void>> walletInitFutures = asyncWalletIds
-        .map(
-          (id) => _wallets[id]!.init().then((_) {
-            if (shouldAutoSyncAll || walletIdsToEnableAutoSync.contains(id)) {
-              _wallets[id]!.shouldAutoSync = true;
-            }
-          }),
+    final walletInfoList = await mainDB.isar.walletInfo
+        .where()
+        .filter()
+        .anyOf<String, CryptoCurrency>(
+          AppConfig.coins.map((e) => e.identifier),
+          (q, element) => q.coinNameMatches(element),
         )
-        .toList();
+        .findAll();
 
-    if (walletInitFutures.isNotEmpty && walletsToInitLinearly.isNotEmpty) {
-      unawaited(
-        Future.wait([
-          _initLinearly(walletsToInitLinearly),
-          ...walletInitFutures,
-        ]),
-      );
-    } else if (walletInitFutures.isNotEmpty) {
-      unawaited(Future.wait(walletInitFutures));
-    } else if (walletsToInitLinearly.isNotEmpty) {
-      unawaited(_initLinearly(walletsToInitLinearly));
+    walletInfoList.removeWhere((info) => pending.contains(info.walletId));
+    if (isDuress) {
+      walletInfoList.retainWhere((e) => e.isDuressVisible);
     }
-
-    // finally await any deletions that haven't completed yet
-    await Future.wait(deleteFutures);
+    return walletInfoList;
   }
 
   static Set<String> get pendingDeletionIds {
@@ -643,27 +462,14 @@ class Wallets {
       hasLoaded = false;
       rethrow;
     }
-    final pending = pendingDeletionIds;
 
-    final walletInfoList = await mainDB.isar.walletInfo
-        .where()
-        .filter()
-        .anyOf<String, CryptoCurrency>(
-          AppConfig.coins.map((e) => e.identifier),
-          (q, element) => q.coinNameMatches(element),
-        )
-        .findAll();
-
-    walletInfoList.removeWhere((info) => pending.contains(info.walletId));
-    if (isDuress) {
-      walletInfoList.retainWhere((e) => e.isDuressVisible);
-    }
+    final walletInfoList = await _walletInfosToLoad(mainDB, isDuress);
 
     if (walletInfoList.isEmpty) {
       return;
     }
 
-    final List<Future<String>> walletIDInitFutures = [];
+    final List<String> asyncWalletIds = [];
     final List<Future<void>> deleteFutures = [];
     final List<({Wallet wallet, bool shouldAutoSync})> walletsToInitLinearly =
         [];
@@ -696,10 +502,6 @@ class Wallets {
           // final txTracker =
           //     TransactionNotificationTracker(walletId: walletInfo.walletId);
 
-          final walletIdCompleter = Completer<String>();
-
-          walletIDInitFutures.add(walletIdCompleter.future);
-
           await Wallet.load(
             walletId: walletInfo.walletId,
             mainDB: mainDB,
@@ -709,36 +511,41 @@ class Wallets {
           ).then((wallet) {
             if (wallet is CryptonoteWallet) {
               // walletsToInitLinearly.add(Tuple2(manager, shouldSetAutoSync));
-
-              walletIdCompleter.complete("dummy_ignore");
             } else {
-              walletIdCompleter.complete(wallet.walletId);
+              asyncWalletIds.add(wallet.walletId);
             }
 
             _wallets[wallet.walletId] = wallet;
           });
         } else {
           // wallet creation was not completed by user so we remove it completely
-          deleteFutures.add(_deleteWallet(walletInfo.walletId));
+          deleteFutures.add(_deleteOrDefer(walletInfo.walletId));
         }
       } catch (e, s) {
         Logging.instance.w("$e $s", error: e, stackTrace: s);
+        failedWalletIds.add(walletInfo.walletId);
         continue;
       }
     }
 
-    final asyncWalletIds = await Future.wait(walletIDInitFutures);
-    asyncWalletIds.removeWhere((e) => e == "dummy_ignore");
-
     final List<String> idsToRefresh = [];
     final List<Future<void>> walletInitFutures = asyncWalletIds
         .map(
-          (id) => _wallets[id]!.init().then((_) {
-            if (shouldSyncAllOnceOnStartup ||
-                walletIdsToSyncOnceOnStartup.contains(id)) {
-              idsToRefresh.add(id);
-            }
-          }),
+          (id) => _wallets[id]!
+              .init()
+              .then((_) {
+                if (shouldSyncAllOnceOnStartup ||
+                    walletIdsToSyncOnceOnStartup.contains(id)) {
+                  idsToRefresh.add(id);
+                }
+              })
+              .catchError(
+                (Object e, StackTrace s) => Logging.instance.e(
+                  "Failed to initialize wallet $id",
+                  error: e,
+                  stackTrace: s,
+                ),
+              ),
         )
         .toList();
 
@@ -956,5 +763,26 @@ class Wallets {
       }
       await mainDB.isar.walletInfo.deleteByWalletId(walletId);
     });
+  }
+
+  /// Leaves an unfinished wallet that cannot be deleted to the next start.
+  Future<void> _deleteOrDefer(String walletId) async {
+    try {
+      await _deleteWallet(walletId);
+    } catch (e, s) {
+      Logging.instance.w(
+        "Unfinished wallet deletion deferred (${e.runtimeType})",
+        stackTrace: s,
+      );
+      try {
+        await DB.instance.add<String>(
+          boxName: DB.boxNameWalletsToDeleteOnStart,
+          value: walletId,
+        );
+      } catch (e) {
+        // Still unfinished, the wallet is deleted by the next loading.
+        Logging.instance.w("Deletion queue update deferred (${e.runtimeType})");
+      }
+    }
   }
 }

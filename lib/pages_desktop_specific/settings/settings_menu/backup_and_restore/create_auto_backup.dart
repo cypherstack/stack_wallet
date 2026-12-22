@@ -9,15 +9,12 @@
  */
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:dropdown_button2/dropdown_button2.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
-import 'package:stack_wallet_backup/stack_wallet_backup.dart';
 import 'package:zxcvbn/zxcvbn.dart';
 
 import '../../../../app_config.dart';
@@ -30,8 +27,6 @@ import '../../../../utilities/assets.dart';
 import '../../../../utilities/constants.dart';
 import '../../../../utilities/enums/backup_frequency_type.dart';
 import '../../../../utilities/flutter_secure_storage_interface.dart';
-import '../../../../utilities/format.dart';
-import '../../../../utilities/fs.dart';
 import '../../../../utilities/logger.dart';
 import '../../../../utilities/show_loading.dart';
 import '../../../../utilities/text_styles.dart';
@@ -99,45 +94,12 @@ class _CreateAutoBackup extends ConsumerState<CreateAutoBackup> {
       final now = DateTime.now();
       Exception? ex;
       final savedPath = await showLoading(
-        whileFuture: () async {
-          String adkString;
-          int adkVersion;
-          try {
-            final adk = await compute(generateAdk, passphrase);
-            adkString = Format.uint8listToString(adk.item2);
-            adkVersion = adk.item1;
-          } on Exception catch (e, s) {
-            final String err = getErrorMessageFromSWBException(e);
-            Logging.instance.e(err, error: e, stackTrace: s);
-            rethrow;
-          }
-
-          await secureStore.write(key: "auto_adk_string", value: adkString);
-          await secureStore.write(
-            key: "auto_adk_version_string",
-            value: adkVersion.toString(),
-          );
-
-          final fileToSavePath = createAutoBackupFilename(pathToSave, now);
-
-          final backup = await SWB.createStackWalletJSON(
-            secureStorage: secureStore,
-          );
-
-          final encryptedDataString = await SWB.encryptStackWalletWithADK(
-            adkString,
-            jsonEncode(backup),
-            adkVersion,
-          );
-
-          await FS.writeStringToFile(
-            encryptedDataString,
-            pathToSave,
-            fileToSavePath.split("/").last,
-          );
-
-          return fileToSavePath;
-        }(),
+        whileFuture: setUpAutoBackup(
+          dirPath: pathToSave,
+          passphrase: passphrase,
+          date: now,
+          secureStore: secureStore,
+        ),
         context: context,
         message: "Encrypting initial backup",
         subMessage: "This shouldn't take long",
@@ -349,9 +311,9 @@ class _CreateAutoBackup extends ConsumerState<CreateAutoBackup> {
                                   const SizedBox(width: 16),
                                   SvgPicture.asset(
                                     Assets.svg.folder,
-                                    color: Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.textDark3,
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .textDark3,
                                     width: 16,
                                     height: 16,
                                   ),
@@ -383,9 +345,9 @@ class _CreateAutoBackup extends ConsumerState<CreateAutoBackup> {
                       "Create a passphrase",
                       style: STextStyles.desktopTextExtraSmall(context)
                           .copyWith(
-                            color: Theme.of(
-                              context,
-                            ).extension<StackColors>()!.textDark3,
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .textDark3,
                           ),
                       textAlign: TextAlign.left,
                     ),
@@ -428,9 +390,9 @@ class _CreateAutoBackup extends ConsumerState<CreateAutoBackup> {
                                     hidePassword
                                         ? Assets.svg.eye
                                         : Assets.svg.eyeSlash,
-                                    color: Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.textDark3,
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .textDark3,
                                     width: 16,
                                     height: 16,
                                   ),
@@ -507,19 +469,19 @@ class _CreateAutoBackup extends ConsumerState<CreateAutoBackup> {
                       width: 512,
                       height: 5,
                       fillColor: passwordStrength < 0.51
-                          ? Theme.of(
-                              context,
-                            ).extension<StackColors>()!.accentColorRed
+                          ? Theme.of(context)
+                                .extension<StackColors>()!
+                                .accentColorRed
                           : passwordStrength < 1
-                          ? Theme.of(
-                              context,
-                            ).extension<StackColors>()!.accentColorYellow
-                          : Theme.of(
-                              context,
-                            ).extension<StackColors>()!.accentColorGreen,
-                      backgroundColor: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.buttonBackSecondary,
+                          ? Theme.of(context)
+                                .extension<StackColors>()!
+                                .accentColorYellow
+                          : Theme.of(context)
+                                .extension<StackColors>()!
+                                .accentColorGreen,
+                      backgroundColor: Theme.of(context)
+                          .extension<StackColors>()!
+                          .buttonBackSecondary,
                       percent: passwordStrength < 0.25
                           ? 0.03
                           : passwordStrength,
@@ -562,9 +524,9 @@ class _CreateAutoBackup extends ConsumerState<CreateAutoBackup> {
                                     hidePassword
                                         ? Assets.svg.eye
                                         : Assets.svg.eyeSlash,
-                                    color: Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.textDark3,
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .textDark3,
                                     width: 16,
                                     height: 16,
                                   ),
@@ -650,18 +612,18 @@ class _CreateAutoBackup extends ConsumerState<CreateAutoBackup> {
                           Assets.svg.chevronDown,
                           width: 10,
                           height: 5,
-                          color: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.textDark3,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .textDark3,
                         ),
                       ),
                       dropdownStyleData: DropdownStyleData(
                         offset: const Offset(0, -10),
                         elevation: 0,
                         decoration: BoxDecoration(
-                          color: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.textFieldDefaultBG,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .textFieldDefaultBG,
                           borderRadius: BorderRadius.circular(
                             Constants.size.circularBorderRadius,
                           ),
