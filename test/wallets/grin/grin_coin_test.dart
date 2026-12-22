@@ -40,7 +40,7 @@ void main() {
 
   test('default nodes, including testnet, never throw', () {
     final m = main.defaultNode(isPrimary: false);
-    expect(m.host, 'https://grinnode.live');
+    expect(m.host, 'https://grin.stackwallet.com');
     expect(m.port, 3413);
     expect(m.useSSL, isTrue);
     expect(m.torEnabled && m.clearnetEnabled, isTrue);
