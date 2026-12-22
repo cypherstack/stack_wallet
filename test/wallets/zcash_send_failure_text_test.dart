@@ -12,6 +12,12 @@ import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 void main() {
   String amount(int zatoshis) => '${zatoshis / 100000000} ZEC';
 
+  test('a fixed payment shows the fee shortfall only to the user', () {
+    final error = ZcashFeeShortException(10000);
+    expect(zcashErrorText(error, amount), contains('0.0001 ZEC'));
+    expect(error.toString(), isNot(contains('10000')));
+  });
+
   test('a send that the funds do not cover says so, and when funds that '
       'were just received can be spent', () {
     final text = zcashErrorText(

@@ -323,7 +323,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             coinControlEnabled) ||
         (coinControlEnabled && ref.read(desktopUseUTXOs).isEmpty)) {
       // confirm send all
-      if (recipientIndexes == null && amount == availableBalance) {
+      if (recipientIndexes == null &&
+          amount == availableBalance &&
+          (coin is! Zcash || zcashSendAll)) {
         final bool? shouldSendAll = await showDialog<bool>(
           context: context,
           useSafeArea: false,
@@ -351,7 +353,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                     Padding(
                       padding: const EdgeInsets.only(right: 32),
                       child: Text(
-                        "You are about to send your entire balance. Would you like to continue?",
+                        coin is Zcash
+                            ? "The network fee will be deducted from the amount the recipient gets. Send your entire balance?"
+                            : "You are about to send your entire balance. Would you like to continue?",
                         textAlign: TextAlign.left,
                         style: STextStyles.desktopTextExtraExtraSmall(context)
                             .copyWith(fontSize: 18),
@@ -552,6 +556,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
         txDataFuture = wallet.prepareSend(
           txData: TxData(
             xelisSendAll: coin is Xelis && _xelisSendAll,
+            zcashSendAll: zcashSendAll && recipientIndexes == null,
             recipients:
                 multiRecipients?.toTxRecipients(wallet.cryptoCurrency) ??
                 [
@@ -869,6 +874,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
         .formatEditable(amount);
     syncFeeAmount(amount);
     _xelisSendAll = coin is Xelis;
+    zcashSendAll = coin is Zcash;
   }
 
   void _showDesktopCoinControl() async {

@@ -331,6 +331,9 @@ class ZcashTooManyNotesException implements Exception {
 /// The refusals a user runs into, and the failures to reach the node, are
 /// worded here, and the others are shown without the name of their class.
 String zcashErrorText(Object error, String Function(int zatoshis) amount) {
+  if (error is ZcashFeeShortException) {
+    return error.describe(amount(error.shortfallZatoshis));
+  }
   if (error is ZcashTooManyNotesException) {
     return error.describe(amount(error.sendableZatoshis));
   }

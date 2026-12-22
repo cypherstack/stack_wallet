@@ -429,7 +429,9 @@ class _SendViewState extends ConsumerState<SendView>
             coinControlEnabled &&
             selectedUTXOs.isEmpty)) {
       // confirm send all
-      if (recipientIndexes == null && amount == availableBalance) {
+      if (recipientIndexes == null &&
+          amount == availableBalance &&
+          (coin is! Zcash || zcashSendAll)) {
         bool? shouldSendAll;
         if (mounted) {
           shouldSendAll = await showDialog<bool>(
@@ -439,7 +441,9 @@ class _SendViewState extends ConsumerState<SendView>
             builder: (context) {
               return StackDialog(
                 title: "Confirm send all",
-                message: "You are about to send your entire balance. Would you like to continue?",
+                message: coin is Zcash
+                    ? "The network fee will be deducted from the amount the recipient gets. Send your entire balance?"
+                    : "You are about to send your entire balance. Would you like to continue?",
                 leftButton: TextButton(
                   style: Theme.of(context)
                       .extension<StackColors>()!
@@ -627,6 +631,7 @@ class _SendViewState extends ConsumerState<SendView>
         txDataFuture = wallet.prepareSend(
           txData: TxData(
             xelisSendAll: coin is Xelis && _xelisSendAll,
+            zcashSendAll: zcashSendAll && recipientIndexes == null,
             recipients:
                 multiRecipients?.toTxRecipients(wallet.cryptoCurrency) ??
                 [
@@ -796,6 +801,7 @@ class _SendViewState extends ConsumerState<SendView>
         .formatEditable(amount);
     _cryptoAmountChanged();
     _xelisSendAll = coin is Xelis;
+    zcashSendAll = coin is Zcash;
   }
 
   @override
@@ -1097,6 +1103,10 @@ class _SendViewState extends ConsumerState<SendView>
 
                                         return GestureDetector(
                                           onTap: () {
+                                            if (coin is Zcash) {
+                                              _sendAllTapped(false);
+                                              return;
+                                            }
                                             cryptoAmountController.text = ref
                                                 .read(pAmountFormatter(coin))
                                                 .formatEditable(amount);
