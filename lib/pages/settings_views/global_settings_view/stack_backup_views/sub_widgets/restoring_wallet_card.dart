@@ -67,8 +67,44 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
     }
   }
 
+  /// Restores from the start a wallet that failed before it was made.
+  Future<void> _restoreAgain(WalletRestoreState state) async {
+    final uiState = ref.read(stackRestoringUIStateProvider);
+    // Before anything is waited for, so that a second tap does not restore it
+    // twice.
+    uiState.update(
+      walletId: state.walletId,
+      restoringStatus: StackRestoringStatus.restoring,
+    );
+    try {
+      // Without the Sapling parameters a Zcash wallet is made and kept, but
+      // fails again, and its card says why.
+      if (state.coin is Zcash) {
+        await ensureZcashSaplingParameters(context: context);
+      }
+      if (mounted) await state.restoreAgain?.call();
+    } catch (e, s) {
+      Logging.instance.e(
+        "retry SWB single wallet tapped",
+        error: e,
+        stackTrace: s,
+      );
+    } finally {
+      if (state.restoringState == StackRestoringStatus.restoring) {
+        uiState.update(
+          walletId: state.walletId,
+          restoringStatus: StackRestoringStatus.failed,
+        );
+      }
+    }
+  }
+
   Future<void> _retry() async {
-    final wallet = ref.read(provider).wallet!;
+    final state = ref.read(provider);
+    // A second tap can come before the card is built again.
+    if (state.restoringState != StackRestoringStatus.failed) return;
+    final wallet = state.wallet;
+    if (wallet == null) return _restoreAgain(state);
     try {
       ref
           .read(stackRestoringUIStateProvider)
@@ -201,10 +237,17 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
       provider.select((value) => value.restoringState),
       (_, status) => _checkSaplingParameters(status),
     );
-    final failure = _withoutSaplingParameters
-        ? "Unable to restore without the Sapling parameters. Tap icon to "
-              "retry."
-        : "Unable to restore. Tap icon to retry.";
+    // Not while the restore can still be cancelled, which would leave the
+    // wallet that is restored again.
+    final canRetry =
+        restoringStatus == StackRestoringStatus.failed &&
+        ref.watch(stackRestoringUIStateProvider.select((ui) => ui.loaded));
+    final failure = [
+      _withoutSaplingParameters
+          ? "Unable to restore without the Sapling parameters."
+          : "Unable to restore.",
+      if (canRetry) "Tap icon to retry.",
+    ].join(" ");
     return !Util.isDesktop
         ? RestoringItemCard(
             left: SizedBox(
@@ -222,9 +265,7 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
                 ),
               ),
             ),
-            onRightTapped: restoringStatus == StackRestoringStatus.failed
-                ? _retry
-                : null,
+            onRightTapped: canRetry ? _retry : null,
             right: SizedBox(
               width: 20,
               height: 20,
@@ -308,9 +349,7 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
                   ),
                 ),
               ),
-              onRightTapped: restoringStatus == StackRestoringStatus.failed
-                  ? _retry
-                  : null,
+              onRightTapped: canRetry ? _retry : null,
               right: SizedBox(
                 width: 20,
                 height: 20,

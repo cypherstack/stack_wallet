@@ -857,10 +857,14 @@ class Wallets {
             // walletsToInitLinearly.add(Tuple2(manager, shouldSetAutoSync));
           } else {
             walletInitFutures.add(
-              wallet.init().then((_) {
-                // if (shouldSetAutoSync) {
-                //   wallet.shouldAutoSync = true;
-                // }
+              // One that cannot open is listed all the same, and does not
+              // stop the others: opening it tries again.
+              wallet.init().catchError((Object e, StackTrace s) {
+                Logging.instance.e(
+                  "Failed to open a restored wallet",
+                  error: e,
+                  stackTrace: s,
+                );
               }),
             );
           }
