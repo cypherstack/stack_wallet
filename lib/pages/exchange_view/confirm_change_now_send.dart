@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:isar_community/isar.dart';
 
+import '../../db/isar/main_db.dart';
 import '../../models/exchange/response_objects/trade.dart';
 import '../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../models/isar/models/isar_models.dart';
@@ -23,12 +24,14 @@ import '../../notifications/show_flush_bar.dart';
 import '../../pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_auth_send.dart';
 import '../../providers/providers.dart';
 import '../../route_generator.dart';
+import '../../services/trade_sent_from_stack_service.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/logger.dart';
 import '../../utilities/send_failure_text.dart';
+import '../../utilities/send_records.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
@@ -86,8 +89,11 @@ class _ConfirmChangeNowSendViewState
   /// Saves that [txid] of this wallet paid the trade, once: a confirmation
   /// made again after one that got no answer is of the same transaction,
   /// and the trade finds what paid it only while one record names it.
-  Future<void> _saveTradeLookup(String txid) async {
-    final lookup = ref.read(tradeSentFromStackLookupProvider);
+  Future<void> _saveTradeLookup(
+    MainDB db,
+    TradeSentFromStackService lookup,
+    String txid,
+  ) async {
     if (lookup.all.any(
       (saved) => saved.txid == txid && saved.tradeId == trade.tradeId,
     )) {
@@ -95,19 +101,18 @@ class _ConfirmChangeNowSendViewState
     }
     // An earlier payment of it that expired never paid it.
     for (final saved in lookup.all.toList()) {
-      if (saved.tradeId != trade.tradeId || saved.walletIds.length != 1) {
-        continue;
-      }
-      final earlier = ref
-          .read(mainDBProvider)
-          .isar
-          .transactionV2s
+      if (saved.tradeId != trade.tradeId) continue;
+      // The restore of a backup can add a wallet to the record.
+      final earlier = db.isar.transactionV2s
           .where()
-          .walletIdEqualTo(saved.walletIds.single)
+          .anyOf<String, TransactionV2>(
+            saved.walletIds,
+            (query, id) => query.walletIdEqualTo(id),
+          )
           .filter()
           .txidEqualTo(saved.txid)
-          .findFirstSync();
-      if (earlier?.isExpired ?? false) {
+          .findAllSync();
+      if (earlier.isNotEmpty && earlier.every((tx) => tx.isExpired)) {
         await lookup.delete(tradeWalletLookup: saved);
       }
     }
@@ -160,6 +165,17 @@ class _ConfirmChangeNowSendViewState
     Future<TxData> txidFuture;
 
     final String note = widget.txData.note ?? "";
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final db = ref.read(mainDBProvider);
+    final lookup = ref.read(tradeSentFromStackLookupProvider);
+    Future<bool> saveRecords(Iterable<String> txids) => saveSendRecords([
+      for (final txid in txids) ...[
+        () => db.putTransactionNote(
+          TransactionNote(walletId: walletId, txid: txid, value: note),
+        ),
+        () => _saveTradeLookup(db, lookup, txid),
+      ],
+    ]);
 
     try {
       if (wallet is FiroWallet && widget.shouldSendPublicFiroFunds == false) {
@@ -176,17 +192,7 @@ class _ConfirmChangeNowSendViewState
       await Future<void>.delayed(const Duration(seconds: 5));
 
       final confirmedTx = results.first as TxData;
-      for (final txid in confirmedTx.txids) {
-        await ref
-            .read(mainDBProvider)
-            .putTransactionNote(
-              TransactionNote(walletId: walletId, txid: txid, value: note),
-            );
-      }
-
-      for (final txid in confirmedTx.txids) {
-        await _saveTradeLookup(txid);
-      }
+      final saved = await saveRecords(confirmedTx.txids);
 
       // pop back to wallet
       if (context.mounted) {
@@ -201,6 +207,7 @@ class _ConfirmChangeNowSendViewState
 
         Navigator.of(context).popUntil(ModalRoute.withName(routeOnSuccessName));
       }
+      if (!saved) warnSendRecordsNotSaved(navigator);
     } catch (e, s) {
       Logging.instance.e(
         "Broadcast transaction failed: ",
@@ -212,16 +219,7 @@ class _ConfirmChangeNowSendViewState
       // sends it again as it syncs. It keeps its note and its trade, as a
       // send does.
       final unanswered = e is ZcashSendUnansweredException;
-      if (unanswered) {
-        for (final txid in widget.txData.txids) {
-          await ref
-              .read(mainDBProvider)
-              .putTransactionNote(
-                TransactionNote(walletId: walletId, txid: txid, value: note),
-              );
-          await _saveTradeLookup(txid);
-        }
-      }
+      final saved = !unanswered || await saveRecords(widget.txData.txids);
 
       // pop sending dialog
       closeSendingDialog();
@@ -236,7 +234,10 @@ class _ConfirmChangeNowSendViewState
             title: unanswered
                 ? "Transaction may have been sent"
                 : "Broadcast transaction failed",
-            message: sendFailureText(coin, e, ref.read(pAmountFormatter(coin))),
+            message: [
+              sendFailureText(coin, e, ref.read(pAmountFormatter(coin))),
+              if (!saved) sendRecordsNotSaved,
+            ].join("\n\n"),
             rightButton: TextButton(
               style: Theme.of(context)
                   .extension<StackColors>()!

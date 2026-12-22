@@ -35,6 +35,7 @@ import 'package:stackwallet/services/event_bus/events/global/wallet_sync_status_
 import 'package:stackwallet/services/event_bus/global_event_bus.dart';
 import 'package:stackwallet/services/trade_sent_from_stack_service.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
+import 'package:stackwallet/utilities/send_records.dart';
 import 'package:stackwallet/utilities/clipboard_interface.dart';
 import 'package:stackwallet/utilities/desktop_password_service.dart';
 import 'package:stackwallet/utilities/enums/fee_rate_type_enum.dart';
@@ -1570,6 +1571,82 @@ void main() {
     }
   });
 
+  for (final accepted in [true, false]) {
+    testWithoutAnimation(
+      "a note that cannot be saved does not change what is said of the send (accepted=$accepted)",
+      (tester) async {
+        final wallet = accepted
+            ? _AcceptedZcashWallet()
+            : _UnansweredZcashWallet();
+        final db = _FailingNotesDb();
+        final txid = "ee" * 32;
+        var formCleared = 0;
+        var closed = 0;
+        await pumpSendView(
+          tester,
+          wallet: wallet,
+          desktop: true,
+          view: ConfirmTransactionView(
+            walletId: wallet.walletId,
+            onSuccess: () => formCleared++,
+            onSuccessInsteadOfRouteOnSuccess: () => closed++,
+            txData: TxData(
+              txid: txid,
+              note: "rent",
+              fee: Amount(rawValue: BigInt.from(10000), fractionDigits: 8),
+              recipients: [
+                TxRecipient(
+                  address: "destination",
+                  amount: Amount(
+                    rawValue: BigInt.from(40000),
+                    fractionDigits: 8,
+                  ),
+                  isChange: false,
+                  addressType: AddressType.zcashUnified,
+                ),
+              ],
+            ),
+          ),
+          overrides: [
+            mainDBProvider.overrideWithValue(db),
+            storageCryptoHandlerProvider.overrideWithValue(_AcceptingDps()),
+          ],
+        );
+
+        await tester.tap(find.text("Send"));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key("desktopLoginPasswordFieldKey")),
+          "password",
+        );
+        await tester.pump();
+        await tester.tap(find.text("Confirm"));
+        // The password check, and the send, which the sending dialog shows for
+        // a while.
+        for (var i = 0; i < 14; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+
+        expect(find.text("Broadcast transaction failed"), findsNothing);
+        expect(find.textContaining(sendRecordsNotSaved), findsOneWidget);
+        if (accepted) {
+          expect((formCleared, closed), (1, 1));
+          // It closes, and not the page under it.
+          await tester.tap(find.text("OK"));
+          await tester.pumpAndSettle();
+          expect(find.textContaining(sendRecordsNotSaved), findsNothing);
+          expect(find.byType(ConfirmTransactionView), findsOneWidget);
+        } else {
+          expect(find.text("Transaction may have been sent"), findsOneWidget);
+          await tester.tap(find.text("Ok"));
+          await tester.pumpAndSettle();
+          expect((formCleared, closed), (1, 1));
+        }
+        expect(wallet.refreshes, 1);
+      },
+    );
+  }
+
   testWithoutAnimation("a Zcash send the node did not answer is not shown "
       "as failed, and keeps its note", (tester) async {
     final wallet = _UnansweredZcashWallet();
@@ -1713,14 +1790,15 @@ void main() {
     final wallet = _UnansweredZcashWallet();
     final lookup = _RecordingTradeLookup();
     final txid = "ef" * 32;
-    // A first payment expired before a block held it.
+    // A first payment expired before a block held it. The restore of a backup
+    // added a wallet to its record, which does not know the payment.
     final expired = "ab" * 32;
     lookup.all.add(
       TradeWalletLookup(
         uuid: "expired",
         txid: expired,
         tradeId: "trade-1",
-        walletIds: [wallet.walletId],
+        walletIds: [wallet.walletId, "restored"],
       ),
     );
     final db = _RecordingNotesDb();
@@ -1875,4 +1953,16 @@ class _RecordingTradeLookup extends TradeSentFromStackService {
   @override
   Future<void> delete({required TradeWalletLookup tradeWalletLookup}) async =>
       all.remove(tradeWalletLookup);
+}
+
+class _FailingNotesDb extends Fake implements MainDB {
+  @override
+  Future<void> putTransactionNote(TransactionNote note) async {
+    throw StateError("Could not save local note");
+  }
+}
+
+class _AcceptedZcashWallet extends _UnansweredZcashWallet {
+  @override
+  Future<TxData> confirmSend({required TxData txData}) async => txData;
 }
