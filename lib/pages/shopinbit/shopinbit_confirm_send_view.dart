@@ -14,6 +14,7 @@ import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/route_presentation.dart';
 import '../../utilities/send_failure_text.dart';
 import '../../utilities/send_records.dart';
 import '../../utilities/text_styles.dart';
@@ -79,18 +80,11 @@ class _ShopInBitConfirmSendViewState
     final coin = parentWallet.info.coin;
 
     final sendProgressController = ProgressAndSuccessController();
-
-    unawaited(
-      showDialog<void>(
-        context: context,
-        useSafeArea: false,
-        barrierDismissible: false,
-        builder: (context) {
-          return SendingTransactionDialog(
-            coin: coin,
-            controller: sendProgressController,
-          );
-        },
+    final closeSendingDialog = showCurrentAwareDialog(
+      context: context,
+      builder: (_) => SendingTransactionDialog(
+        coin: coin,
+        controller: sendProgressController,
       ),
     );
 
@@ -136,16 +130,13 @@ class _ShopInBitConfirmSendViewState
       }
 
       // pop back to wallet
-      if (context.mounted) {
+      if (await closeSendingDialog() && context.mounted) {
         final popThroughRouteName = widget.popThroughRouteName;
         if (popThroughRouteName != null) {
           final navigator = Navigator.of(context, rootNavigator: true);
           navigator.popUntil(ModalRoute.withName(popThroughRouteName));
           navigator.pop();
         } else {
-          // pop sending dialog (pushed via showDialog which uses root navigator)
-          Navigator.of(context, rootNavigator: true).pop();
-
           if (Util.isDesktop) {
             // pop the confirm send desktop dialog
             Navigator.of(context, rootNavigator: true).pop();
@@ -167,10 +158,7 @@ class _ShopInBitConfirmSendViewState
       final unanswered = e is ZcashSendUnansweredException;
       final saved = !unanswered || await saveRecords(widget.txData.txids);
 
-      if (context.mounted) {
-        // pop sending dialog (pushed via showDialog which uses root navigator)
-        Navigator.of(context, rootNavigator: true).pop();
-
+      if (await closeSendingDialog() && context.mounted) {
         await showDialog<dynamic>(
           context: context,
           useSafeArea: false,

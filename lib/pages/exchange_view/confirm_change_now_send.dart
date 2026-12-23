@@ -30,6 +30,7 @@ import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/route_presentation.dart';
 import '../../utilities/send_failure_text.dart';
 import '../../utilities/send_records.dart';
 import '../../utilities/text_styles.dart';
@@ -134,33 +135,12 @@ class _ConfirmChangeNowSendViewState
     final coin = wallet.info.coin;
 
     final sendProgressController = ProgressAndSuccessController();
-    var isSendingDialogOpen = false;
-
-    void closeSendingDialog() {
-      if (!context.mounted || !isSendingDialogOpen) {
-        return;
-      }
-      final rootNavigator = Navigator.of(context, rootNavigator: true);
-      if (rootNavigator.canPop()) {
-        rootNavigator.pop();
-      }
-      isSendingDialogOpen = false;
-    }
-
-    isSendingDialogOpen = true;
-    unawaited(
-      showDialog<void>(
-        context: context,
-        useRootNavigator: true,
-        useSafeArea: false,
-        barrierDismissible: false,
-        builder: (context) {
-          return SendingTransactionDialog(
-            coin: coin,
-            controller: sendProgressController,
-          );
-        },
-      ).whenComplete(() => isSendingDialogOpen = false),
+    final closeSendingDialog = showCurrentAwareDialog(
+      context: context,
+      builder: (_) => SendingTransactionDialog(
+        coin: coin,
+        controller: sendProgressController,
+      ),
     );
 
     final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
@@ -198,8 +178,7 @@ class _ConfirmChangeNowSendViewState
       final saved = await saveRecords(confirmedTx.txids);
 
       // pop back to wallet
-      if (context.mounted) {
-        closeSendingDialog();
+      if (await closeSendingDialog() && context.mounted) {
         if (Util.isDesktop) {
           // one day we'll do routing right
           Navigator.of(context, rootNavigator: true).pop();
@@ -225,9 +204,7 @@ class _ConfirmChangeNowSendViewState
       final saved = !unanswered || await saveRecords(widget.txData.txids);
 
       // pop sending dialog
-      closeSendingDialog();
-
-      if (!context.mounted) return;
+      if (!await closeSendingDialog() || !context.mounted) return;
       await showDialog<dynamic>(
         context: context,
         useSafeArea: false,

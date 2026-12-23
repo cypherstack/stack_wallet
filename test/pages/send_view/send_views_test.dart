@@ -17,12 +17,14 @@ import 'package:stackwallet/models/isar/models/blockchain_data/v2/transaction_v2
 import 'package:stackwallet/models/isar/models/transaction_note.dart';
 import 'package:stackwallet/models/send_view_auto_fill_data.dart';
 import 'package:stackwallet/models/trade_wallet_lookup.dart';
+import 'package:stackwallet/pages/cakepay/cakepay_confirm_send_view.dart';
 import 'package:stackwallet/pages/exchange_view/confirm_change_now_send.dart';
 import 'package:stackwallet/pages/send_view/confirm_transaction_view.dart';
 import 'package:stackwallet/pages/send_view/frost_ms/recipient.dart';
 import 'package:stackwallet/pages/send_view/send_view.dart';
 import 'package:stackwallet/pages/send_view/sub_widgets/building_transaction_dialog.dart';
 import 'package:stackwallet/pages/send_view/sub_widgets/transaction_fee_selection_sheet.dart';
+import 'package:stackwallet/pages/shopinbit/shopinbit_confirm_send_view.dart';
 import 'package:stackwallet/pages/slatepack/slatepack_dialog.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_auth_send.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_send.dart';
@@ -1661,6 +1663,200 @@ void main() {
         expect(find.byKey(const Key("sendViewMemoFieldKey")), findsNothing);
         expect(view.previewEnabled(tester), isFalse);
       });
+    }
+  });
+
+  group("the dialog of a payment being sent", () {
+    final txid = "ee" * 32;
+    final txData = TxData(
+      txid: txid,
+      note: "rent",
+      fee: Amount(rawValue: BigInt.from(10000), fractionDigits: 8),
+      recipients: [
+        TxRecipient(
+          address: "destination",
+          amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+          isChange: false,
+          addressType: AddressType.zcashUnified,
+        ),
+      ],
+    );
+    final trade = Trade(
+      uuid: "uuid",
+      tradeId: "trade-1",
+      rateType: "estimated",
+      direction: "direct",
+      timestamp: DateTime.utc(2026, 12, 10),
+      updatedAt: DateTime.utc(2026, 12, 10),
+      payInCurrency: "ZEC",
+      payInAmount: "0.0004",
+      payInAddress: "destination",
+      payInNetwork: "",
+      payInExtraId: "",
+      payInTxid: "",
+      payOutCurrency: "BTC",
+      payOutAmount: "0.00001",
+      payOutAddress: "payout-address",
+      payOutNetwork: "",
+      payOutExtraId: "",
+      payOutTxid: "",
+      refundAddress: "refund-address",
+      refundExtraId: "",
+      status: "Waiting",
+      exchangeName: "Exolix",
+    );
+    var formCleared = 0;
+    const home = Navigator.defaultRouteName;
+
+    for (final (name, view) in <(String, Widget Function(String walletId))>[
+      (
+        "payment",
+        (walletId) => ConfirmTransactionView(
+          walletId: walletId,
+          txData: txData,
+          routeOnSuccessName: home,
+          onSuccess: () => formCleared++,
+        ),
+      ),
+      (
+        "trade",
+        (walletId) => ConfirmChangeNowSendView(
+          walletId: walletId,
+          txData: txData,
+          routeOnSuccessName: home,
+          trade: trade,
+        ),
+      ),
+      (
+        "gift card",
+        (walletId) => CakePayConfirmSendView(
+          walletId: walletId,
+          txData: txData,
+          routeOnSuccessName: home,
+          orderId: "order-1",
+        ),
+      ),
+      (
+        "purchase",
+        (walletId) => ShopInBitConfirmSendView(
+          walletId: walletId,
+          txData: txData,
+          routeOnSuccessName: home,
+          apiTicketId: 0,
+        ),
+      ),
+    ]) {
+      /// Confirms the payment, opens [newer] over the dialog with [open], and
+      /// waits until the payment is sent, or got no answer.
+      Future<NavigatorState> sendUnder(
+        WidgetTester tester, {
+        required _UnansweredZcashWallet wallet,
+        required void Function(NavigatorState navigator) open,
+      }) async {
+        formCleared = 0;
+        final db = _RecordingNotesDb();
+        await pumpSendView(
+          tester,
+          wallet: wallet,
+          desktop: true,
+          view: const Text("Home"),
+          overrides: [
+            mainDBProvider.overrideWithValue(db),
+            storageCryptoHandlerProvider.overrideWithValue(_AcceptingDps()),
+            tradeSentFromStackLookupProvider.overrideWithValue(
+              _RecordingTradeLookup(),
+            ),
+          ],
+        );
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        unawaited(
+          navigator.push(
+            DialogRoute<void>(
+              context: navigator.context,
+              builder: (_) => Material(child: view(wallet.walletId)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text("Send"));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key("desktopLoginPasswordFieldKey")),
+          "password",
+        );
+        await tester.pump();
+        await tester.tap(find.text("Confirm"));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.byType(SendingTransactionDialog), findsOneWidget);
+
+        open(navigator);
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        // What belongs to it is kept meanwhile, and the wallet refreshes.
+        expect(db.notes.map((note) => (note.txid, note.value)), [
+          (txid, "rent"),
+        ]);
+        expect(wallet.refreshes, 1);
+        expect(tester.takeException(), isNull);
+        return navigator;
+      }
+
+      for (final accepted in [true, false]) {
+        _UnansweredZcashWallet newWallet() =>
+            accepted ? _AcceptedZcashWallet() : _UnansweredZcashWallet();
+        MaterialPageRoute<void> newPage() => MaterialPageRoute<void>(
+          builder: (_) => const Scaffold(body: Text("New page")),
+        );
+
+        testWithoutAnimation(
+          "leaves a page over it, and what became of a $name is shown once "
+          "that is gone (accepted=$accepted)",
+          (tester) async {
+            final newer = newPage();
+            final navigator = await sendUnder(
+              tester,
+              wallet: newWallet(),
+              open: (navigator) => unawaited(navigator.push(newer)),
+            );
+            expect(newer.isCurrent, isTrue);
+            expect(formCleared, 0);
+
+            navigator.pop();
+            await tester.pumpAndSettle();
+            expect(find.byType(SendingTransactionDialog), findsNothing);
+            const unanswered = "Transaction may have been sent";
+            if (accepted) {
+              expect(find.text(unanswered), findsNothing);
+              expect(find.text("Send"), findsNothing);
+              expect(find.text("Home"), findsOneWidget);
+            } else {
+              expect(find.text(unanswered), findsOneWidget);
+              await tester.tap(find.text("Ok"));
+              await tester.pumpAndSettle();
+            }
+            expect(formCleared, name == "payment" ? 1 : 0);
+          },
+        );
+
+        testWithoutAnimation(
+          "that is gone with the screen of a $name shows nothing over what "
+          "took their place (accepted=$accepted)",
+          (tester) async {
+            final newer = newPage();
+            await sendUnder(
+              tester,
+              wallet: newWallet(),
+              open: (navigator) =>
+                  unawaited(navigator.pushAndRemoveUntil(newer, (_) => false)),
+            );
+            await tester.pumpAndSettle();
+            expect(newer.isCurrent, isTrue);
+            expect(find.text("New page"), findsOneWidget);
+          },
+        );
+      }
     }
   });
 

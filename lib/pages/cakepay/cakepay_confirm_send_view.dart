@@ -12,6 +12,7 @@ import '../../themes/stack_colors.dart';
 import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/route_presentation.dart';
 import '../../utilities/send_failure_text.dart';
 import '../../utilities/send_records.dart';
 import '../../utilities/text_styles.dart';
@@ -70,18 +71,11 @@ class _CakePayConfirmSendViewState
     final coin = parentWallet.info.coin;
 
     final sendProgressController = ProgressAndSuccessController();
-
-    unawaited(
-      showDialog<void>(
-        context: context,
-        useSafeArea: false,
-        barrierDismissible: false,
-        builder: (context) {
-          return SendingTransactionDialog(
-            coin: coin,
-            controller: sendProgressController,
-          );
-        },
+    final closeSendingDialog = showCurrentAwareDialog(
+      context: context,
+      builder: (_) => SendingTransactionDialog(
+        coin: coin,
+        controller: sendProgressController,
       ),
     );
 
@@ -110,10 +104,7 @@ class _CakePayConfirmSendViewState
       final confirmedTx = results.first as TxData;
       final saved = await saveRecords(confirmedTx.txids);
 
-      if (context.mounted) {
-        // pop sending dialog (pushed via showDialog which uses root navigator)
-        Navigator.of(context, rootNavigator: true).pop();
-
+      if (await closeSendingDialog() && context.mounted) {
         if (Util.isDesktop) {
           // pop the confirm send desktop dialog
           Navigator.of(context, rootNavigator: true).pop();
@@ -143,9 +134,7 @@ class _CakePayConfirmSendViewState
       final unanswered = e is ZcashSendUnansweredException;
       final saved = !unanswered || await saveRecords(widget.txData.txids);
 
-      if (context.mounted) {
-        Navigator.of(context, rootNavigator: true).pop();
-
+      if (await closeSendingDialog() && context.mounted) {
         await showDialog<dynamic>(
           context: context,
           useSafeArea: false,
