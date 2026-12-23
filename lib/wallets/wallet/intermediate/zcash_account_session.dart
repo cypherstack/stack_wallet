@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fixnum/fixnum.dart';
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
 import '../../../models/node_model.dart';
@@ -33,255 +32,6 @@ abstract interface class ZcashSyncDataSource {
 
 abstract interface class ZcashLightwalletdSyncClient
     implements ZcashLightwalletdClient, ZcashSyncDataSource {}
-
-abstract interface class ZcashLightwalletdTransparentClient {
-  Future<ZcashTransparentActivityResult> getTransparentAddressActivity(
-    List<String> addresses, {
-    required int startHeight,
-    required int chainHeight,
-  });
-
-  /// [maxUtxos] null reads every unspent coin of the wallet, a page at a
-  /// time.
-  Future<zcash.ZcashTransparentRefresh> getTransparentRefresh(
-    zcash.ZcashTransparentState state, {
-    int maxRangeSize = 1000,
-    int? maxUtxos,
-    Set<String> knownSpentOutpoints = const {},
-  });
-}
-
-class ZcashAuthenticatedTransparentTransaction {
-  const ZcashAuthenticatedTransparentTransaction({
-    required this.summary,
-    required this.height,
-    required this.blockHash,
-    required this.blockTime,
-    this.rawTransactionHex,
-  });
-
-  final String? rawTransactionHex;
-  final zcash.ZcashTransactionSummary summary;
-  final int height;
-  final String blockHash;
-  final int? blockTime;
-}
-
-class ZcashTransparentActivityResult {
-  ZcashTransparentActivityResult({
-    required Set<String> activeAddresses,
-    Iterable<ZcashAuthenticatedTransparentTransaction> transactions = const [],
-  }) : activeAddresses = Set.unmodifiable(activeAddresses),
-       transactions = List.unmodifiable(transactions);
-
-  final Set<String> activeAddresses;
-  final List<ZcashAuthenticatedTransparentTransaction> transactions;
-
-  static final empty = ZcashTransparentActivityResult(
-    activeAddresses: const {},
-  );
-}
-
-class ZcashDecodedTransparentTransactionCandidate {
-  const ZcashDecodedTransparentTransactionCandidate({
-    required this.summary,
-    required this.computedTxid,
-    required this.height,
-    required this.rawTransactionHex,
-  });
-
-  final zcash.ZcashTransactionSummary summary;
-  final String computedTxid;
-  final int height;
-  final String rawTransactionHex;
-}
-
-/// More of a wallet's transparent transactions in one range of heights than
-/// are read at once. A smaller range holds fewer.
-class ZcashTransparentHistoryLimitException implements Exception {
-  const ZcashTransparentHistoryLimitException(this.maxTransactions);
-
-  final int maxTransactions;
-
-  @override
-  String toString() =>
-      'transparent history exceeds the bounded '
-      '$maxTransactions-transaction limit';
-}
-
-/// The transparent activity from [startHeight] to [chainHeight], read a
-/// window of heights at a time with [window]. A window that throws a
-/// [ZcashTransparentHistoryLimitException] is read again as its two halves,
-/// down to a single block, so a history has no limit while what is held of
-/// it unauthenticated, the raw transactions of one window, has one.
-Future<ZcashTransparentActivityResult>
-collectZcashTransparentActivityInWindows({
-  required int startHeight,
-  required int chainHeight,
-  required Future<ZcashTransparentActivityResult> Function(int start, int end)
-  window,
-}) async {
-  final active = <String>{};
-  final transactions = <ZcashAuthenticatedTransparentTransaction>[];
-  // The windows still to read, the lowest last.
-  final pending = [(startHeight, chainHeight)];
-  while (pending.isNotEmpty) {
-    final (start, end) = pending.removeLast();
-    final ZcashTransparentActivityResult result;
-    try {
-      result = await window(start, end);
-    } on ZcashTransparentHistoryLimitException {
-      if (start == end) rethrow;
-      final middle = start + (end - start) ~/ 2;
-      pending
-        ..add((middle + 1, end))
-        ..add((start, middle));
-      continue;
-    }
-    active.addAll(result.activeAddresses);
-    transactions.addAll(result.transactions);
-  }
-  return ZcashTransparentActivityResult(
-    activeAddresses: active,
-    transactions: transactions,
-  );
-}
-
-String normalizeZcashTransactionId(String value) {
-  if (!RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(value)) {
-    throw const FormatException(
-      'Zcash transaction ids must be exactly 64 hexadecimal characters',
-    );
-  }
-  return value.toLowerCase();
-}
-
-ZcashDecodedTransparentTransactionCandidate _normalizeCandidate(
-  ZcashDecodedTransparentTransactionCandidate candidate,
-) {
-  final decoded = normalizeZcashTransactionId(candidate.summary.txid);
-  final computed = normalizeZcashTransactionId(candidate.computedTxid);
-  if (decoded != computed) {
-    throw StateError(
-      'decoded transparent transaction id does not match its raw bytes',
-    );
-  }
-  final json = candidate.summary.toJson()..['txid'] = decoded;
-  return ZcashDecodedTransparentTransactionCandidate(
-    summary: zcash.ZcashTransactionSummary.fromJson(json),
-    computedTxid: computed,
-    height: candidate.height,
-    rawTransactionHex: candidate.rawTransactionHex.toLowerCase(),
-  );
-}
-
-Future<bool> collectZcashTransparentTransactionStream({
-  required Stream<ZcashDecodedTransparentTransactionCandidate> stream,
-  required Map<String, ZcashDecodedTransparentTransactionCandidate> into,
-  int maxTransactions = 10000,
-}) async {
-  var active = false;
-  await for (final value in stream) {
-    active = true;
-    final candidate = _normalizeCandidate(value);
-    final txid = candidate.computedTxid;
-    final existing = into[txid];
-    if (existing != null &&
-        (existing.height != candidate.height ||
-            existing.rawTransactionHex != candidate.rawTransactionHex)) {
-      throw StateError(
-        'lightwalletd returned conflicting transparent transaction data',
-      );
-    }
-    if (existing == null && into.length >= maxTransactions) {
-      throw ZcashTransparentHistoryLimitException(maxTransactions);
-    }
-    into[txid] = candidate;
-  }
-  return active;
-}
-
-Future<List<ZcashAuthenticatedTransparentTransaction>>
-authenticateZcashTransparentTransactions({
-  required Iterable<ZcashDecodedTransparentTransactionCandidate> candidates,
-  required int startHeight,
-  required int chainHeight,
-  required Future<zcash.CompactBlock> Function(int height) loadBlock,
-  int maxTransactions = 10000,
-
-  /// How many blocks are asked for at once: one after the other, a history
-  /// of a few hundred transactions takes longer than a block.
-  int concurrentBlockLoads = 16,
-}) async {
-  final unique = <String, ZcashDecodedTransparentTransactionCandidate>{};
-  for (final value in candidates) {
-    final candidate = _normalizeCandidate(value);
-    if (candidate.height < startHeight || candidate.height > chainHeight) {
-      throw StateError(
-        'transparent transaction height is outside the requested range',
-      );
-    }
-    final existing = unique[candidate.computedTxid];
-    if (existing != null &&
-        (existing.height != candidate.height ||
-            existing.rawTransactionHex != candidate.rawTransactionHex)) {
-      throw StateError(
-        'one transparent transaction was returned with conflicting data',
-      );
-    }
-    unique[candidate.computedTxid] = candidate;
-    if (unique.length > maxTransactions) {
-      throw ZcashTransparentHistoryLimitException(maxTransactions);
-    }
-  }
-
-  // Of each block, what the check below needs: a block with its transparent
-  // data is large, and a long history has many.
-  final blocks = <int, ({String hash, int? time, Set<String> txids})>{};
-  final heights = unique.values.map((value) => value.height).toSet().toList();
-  for (var from = 0; from < heights.length; from += concurrentBlockLoads) {
-    final to = from + concurrentBlockLoads < heights.length
-        ? from + concurrentBlockLoads
-        : heights.length;
-    final batch = heights.sublist(from, to);
-    final loaded = await Future.wait([
-      for (final height in batch) loadBlock(height),
-    ]);
-    for (var i = 0; i < batch.length; i++) {
-      final block = loaded[i];
-      if (block.height.toInt() != batch[i] || block.hash.length != 32) {
-        throw StateError(
-          'lightwalletd returned an invalid block for transparent history',
-        );
-      }
-      blocks[batch[i]] = (
-        hash: _hex(block.hash),
-        time: block.hasTime() && block.time > 0 ? block.time : null,
-        txids: {for (final transaction in block.vtx) _hex(transaction.txid)},
-      );
-    }
-  }
-  final authenticated = <ZcashAuthenticatedTransparentTransaction>[];
-  for (final candidate in unique.values) {
-    final block = blocks[candidate.height]!;
-    final protocolTxid = zcash.reverseTxidByteOrder(candidate.computedTxid);
-    if (!block.txids.contains(protocolTxid)) {
-      throw StateError(
-        'transparent transaction is absent from its claimed canonical block',
-      );
-    }
-    authenticated.add(
-      ZcashAuthenticatedTransparentTransaction(
-        summary: candidate.summary,
-        rawTransactionHex: candidate.rawTransactionHex,
-        height: candidate.height,
-        blockHash: block.hash,
-        blockTime: block.time,
-      ),
-    );
-  }
-  return authenticated;
-}
 
 abstract interface class ZcashLightwalletdSendClient {
   Future<ZcashSubmissionAcknowledgement> submitTransaction(
@@ -457,8 +207,8 @@ class ZcashSessionReadiness {
   final int tipHeight;
 }
 
-/// Node settings that name no single endpoint. Its message says, in words
-/// for the user, what to correct.
+/// Node settings that name no single endpoint, or one the wallet cannot use.
+/// Its message says, in words for the user, what to correct.
 class ZcashNodeSettingsException implements Exception {
   const ZcashNodeSettingsException(this.message);
 
@@ -500,7 +250,8 @@ class ZcashAccountSession {
   static const int maximumBlockHeight = 0xffffffff;
 
   /// Whether [node] is a lightwalletd of [network] that answers, through
-  /// [proxy] when one is given, for the node form's connection test.
+  /// [proxy] when one is given, and is new enough for a wallet, for the node
+  /// form's connection test.
   static Future<bool> answers(
     NodeModel node,
     zcash.ZcashNetwork network, {
@@ -733,6 +484,12 @@ class ZcashAccountSession {
         actual: info.chainName,
       );
     }
+    if (!zcash.servesWalletBlocks(info)) {
+      throw const ZcashNodeSettingsException(
+        'The software of the node is too old for this wallet, which needs '
+        'lightwalletd 0.5.4 or newer. Choose another node in the settings.',
+      );
+    }
     late final int tipHeight;
     try {
       tipHeight = await client.getTipHeight().timeout(requestTimeout);
@@ -785,131 +542,17 @@ class ZcashAccountSession {
             null => null,
           },
         ),
-        endpoint.network,
       );
 }
 
 class _ProductionZcashLightwalletdClient
     implements
         ZcashLightwalletdSyncClient,
-        ZcashLightwalletdTransparentClient,
         ZcashLightwalletdSendClient,
         ZcashLightwalletdTransactionClient {
-  _ProductionZcashLightwalletdClient(this._client, this.endpointNetwork);
+  _ProductionZcashLightwalletdClient(this._client);
 
   final zcash.LightwalletdClient _client;
-  final zcash.ZcashNetwork endpointNetwork;
-
-  @override
-  Future<ZcashTransparentActivityResult> getTransparentAddressActivity(
-    List<String> addresses, {
-    required int startHeight,
-    required int chainHeight,
-  }) async {
-    if (startHeight < 1 || chainHeight < startHeight) {
-      throw ArgumentError(
-        'transparent activity range must be positive and ordered',
-      );
-    }
-    if (addresses.isEmpty || addresses.any((address) => address.isEmpty)) {
-      throw ArgumentError.value(
-        addresses,
-        'addresses',
-        'must contain non-empty transparent addresses',
-      );
-    }
-    return collectZcashTransparentActivityInWindows(
-      startHeight: startHeight,
-      chainHeight: chainHeight,
-      window: (start, end) => _transparentActivityIn(addresses, start, end),
-    );
-  }
-
-  Future<ZcashTransparentActivityResult> _transparentActivityIn(
-    List<String> addresses,
-    int startHeight,
-    int chainHeight,
-  ) async {
-    final active = <String>{};
-    final rawByTxid = <String, ZcashDecodedTransparentTransactionCandidate>{};
-    // Each address is intentionally queried separately because lightwalletd's
-    // transaction-history filter has a single-address contract. This reveals
-    // the registered window's common ownership to the configured endpoint;
-    // cap discovery and limit concurrency to gap-sized batches. The resulting
-    // transactions are authenticated against their claimed
-    // canonical blocks below before they can enter restored wallet state.
-    for (var start = 0; start < addresses.length; start += 20) {
-      final end = start + 20 < addresses.length ? start + 20 : addresses.length;
-      final batch = addresses.sublist(start, end);
-      final results = await Future.wait([
-        for (final address in batch)
-          collectZcashTransparentTransactionStream(
-            stream: _transparentTransactions(
-              address,
-              startHeight: startHeight,
-              chainHeight: chainHeight,
-            ),
-            into: rawByTxid,
-          ),
-      ]);
-      for (var i = 0; i < batch.length; i++) {
-        if (results[i]) active.add(batch[i]);
-      }
-    }
-    final authenticated = await authenticateZcashTransparentTransactions(
-      candidates: rawByTxid.values,
-      startHeight: startHeight,
-      chainHeight: chainHeight,
-      loadBlock: (height) => _client
-          .getBlockRangeByHeight(
-            height,
-            height,
-            poolTypes: const [zcash.PoolType.TRANSPARENT],
-          )
-          .single,
-    );
-    return ZcashTransparentActivityResult(
-      activeAddresses: active,
-      transactions: authenticated,
-    );
-  }
-
-  Stream<ZcashDecodedTransparentTransactionCandidate> _transparentTransactions(
-    String address, {
-    required int startHeight,
-    required int chainHeight,
-  }) async* {
-    final stream = _client.getTaddressTxids(
-      zcash.TransparentAddressBlockFilter(
-        address: address,
-        range: zcash.BlockRange(
-          start: zcash.BlockID(height: Int64(startHeight)),
-          end: zcash.BlockID(height: Int64(chainHeight)),
-        ),
-      ),
-    );
-    await for (final raw in stream.timeout(_answerTimeout)) {
-      final height = raw.height.toInt();
-      if (height < startHeight || height > chainHeight) {
-        throw StateError(
-          'transparent transaction height is outside the requested range',
-        );
-      }
-      if (raw.data.isEmpty || raw.data.length > 2000000) {
-        throw StateError('transparent transaction has an invalid byte length');
-      }
-      final txHex = _hex(raw.data);
-      yield ZcashDecodedTransparentTransactionCandidate(
-        summary: zcash.decodeNativeTransaction(
-          txHex: txHex,
-          network: endpointNetwork,
-        ),
-        computedTxid: zcash.transactionTxid(txHex: txHex).txid,
-        height: height,
-        rawTransactionHex: txHex,
-      );
-    }
-  }
 
   @override
   Future<zcash.LightdInfo> getInfo() => _client.getInfo();
@@ -985,20 +628,6 @@ class _ProductionZcashLightwalletdClient
       return null;
     }
   }
-
-  @override
-  Future<zcash.ZcashTransparentRefresh> getTransparentRefresh(
-    zcash.ZcashTransparentState state, {
-    int maxRangeSize = 1000,
-    int? maxUtxos,
-    Set<String> knownSpentOutpoints = const {},
-  }) => zcash.fetchTransparentRefreshFromLightwalletd(
-    state: state,
-    client: _client,
-    maxRangeSize: maxRangeSize,
-    maxUtxos: maxUtxos,
-    knownSpentOutpoints: knownSpentOutpoints,
-  );
 
   @override
   Future<ZcashSubmissionAcknowledgement> submitTransaction(
