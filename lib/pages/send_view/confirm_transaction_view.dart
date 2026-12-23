@@ -40,6 +40,7 @@ import '../../utilities/amount/fee_rate_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/slatepack_method.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/route_presentation.dart';
 import '../../utilities/send_failure_text.dart';
 import '../../utilities/send_records.dart';
 import '../../utilities/text_styles.dart';
@@ -175,32 +176,12 @@ class _ConfirmTransactionViewState
     final coin = wallet.info.coin;
 
     final sendProgressController = ProgressAndSuccessController();
-    var isSendingDialogOpen = true;
-
-    void closeSendingDialog() {
-      if (!context.mounted || !isSendingDialogOpen) {
-        return;
-      }
-      final navigator = Navigator.of(context, rootNavigator: true);
-      if (navigator.canPop()) {
-        navigator.pop();
-      }
-      isSendingDialogOpen = false;
-    }
-
-    unawaited(
-      showDialog<dynamic>(
-        context: context,
-        useRootNavigator: true,
-        useSafeArea: false,
-        barrierDismissible: false,
-        builder: (context) {
-          return SendingTransactionDialog(
-            coin: coin,
-            controller: sendProgressController,
-          );
-        },
-      ).whenComplete(() => isSendingDialogOpen = false),
+    final closeSendingDialog = showCurrentAwareDialog(
+      context: context,
+      builder: (_) => SendingTransactionDialog(
+        coin: coin,
+        controller: sendProgressController,
+      ),
     );
 
     final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
@@ -284,7 +265,7 @@ class _ConfirmTransactionViewState
       } else {
         txids.addAll(confirmedTx.txids);
       }
-      if (coin is! Ethereum) {
+      if (coin is! Ethereum && mounted) {
         ref.refresh(desktopUseUTXOs);
       }
 
@@ -300,11 +281,11 @@ class _ConfirmTransactionViewState
         unawaited(wallet.refresh());
       }
 
-      closeSendingDialog();
+      final canShowResult = await closeSendingDialog();
 
       widget.onSuccess.call();
 
-      if (context.mounted) {
+      if (canShowResult && context.mounted) {
         if (widget.onSuccessInsteadOfRouteOnSuccess == null) {
           Navigator.of(context)
               .popUntil(ModalRoute.withName(routeOnSuccessName));
@@ -314,9 +295,8 @@ class _ConfirmTransactionViewState
       }
       if (!saved) warnSendRecordsNotSaved(navigator);
     } on BadHttpAddressException catch (_) {
-      if (context.mounted) {
-        // pop building dialog
-        closeSendingDialog();
+      // pop sending dialog
+      if (await closeSendingDialog() && context.mounted) {
         unawaited(
           showFloatingFlushBar(
             type: FlushBarType.warning,
@@ -350,12 +330,12 @@ class _ConfirmTransactionViewState
             // The finalized transaction remains available in wallet history.
           }
         }
-        closeSendingDialog();
-        if (context.mounted) {
+        final canShowResult = await closeSendingDialog();
+        if (canShowResult && context.mounted) {
           await SlatepackImportFlow.notPosted(context, wallet, slateId);
         }
         widget.onSuccess.call();
-        if (context.mounted) {
+        if (canShowResult && context.mounted) {
           if (widget.onSuccessInsteadOfRouteOnSuccess == null) {
             Navigator.of(context)
                 .popUntil(ModalRoute.withName(routeOnSuccessName));
@@ -376,9 +356,7 @@ class _ConfirmTransactionViewState
       final saved = !unanswered || await saveNotes(widget.txData.txids);
       if (unanswered) unawaited(wallet.refresh());
       // pop sending dialog
-      if (context.mounted) {
-        closeSendingDialog();
-
+      if (await closeSendingDialog() && context.mounted) {
         final text = [
           sendFailureText(coin, e, ref.read(pAmountFormatter(coin))),
           if (!saved) sendRecordsNotSaved,
