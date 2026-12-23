@@ -82,12 +82,7 @@ class CoinSelectSheet extends StatelessWidget {
                       shrinkWrap: true,
                       itemCount: showTestNet
                           ? coins_.length
-                          : coins_
-                                .where(
-                                  (e) =>
-                                      e.network != CryptoCurrencyNetwork.test,
-                                )
-                                .length,
+                          : coins_.where((e) => !e.network.isTestNet).length,
                       itemBuilder: (builderContext, index) {
                         final coin = coins_[index];
                         return Padding(

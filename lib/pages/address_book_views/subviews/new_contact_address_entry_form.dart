@@ -139,9 +139,7 @@ class _NewContactAddressEntryFormState
       if (showTestNet) {
         coins = coins.toList();
       } else {
-        coins = coins
-            .where((e) => e.network != CryptoCurrencyNetwork.test)
-            .toList();
+        coins = coins.where((e) => !e.network.isTestNet).toList();
       }
     }
 

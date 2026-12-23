@@ -106,10 +106,7 @@ class _DesktopAddressBook extends ConsumerState<DesktopAddressBook> {
     } else {
       ref
           .read(addressBookFilterProvider)
-          .addAll(
-            coins.where((e) => e.network != CryptoCurrencyNetwork.test),
-            false,
-          );
+          .addAll(coins.where((e) => !e.network.isTestNet), false);
     }
     // } else {
     //   ref.read(addressBookFilterProvider).add(widget.coin!, false);
