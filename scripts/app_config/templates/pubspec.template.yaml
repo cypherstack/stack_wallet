@@ -58,10 +58,11 @@ dependencies:
 # %%END_ENABLE_EPIC%%
 
 # %%ENABLE_MWC%%
-#  flutter_libmwc:
+#  mimblewimblecoin_native:
 #    git:
-#      url: https://github.com/cypherstack/flutter_libmwc.git
-#      ref: 733e46e6a01717aab7f7d816b6c9387f14484216
+#      url: https://github.com/cypherstack/mimblewimblecoin_native.git
+#      path: packages/mimblewimblecoin_native
+#      ref: b57162a3db6148428229a71f6099baef511953d6
 # %%END_ENABLE_MWC%%
 
 # Every app imports the Grin API. Only apps with GRIN enable the native hook.
@@ -388,7 +389,7 @@ hooks:
     flutter_libepiccash:
       build: PLACEHOLDER_DNIX_BUILD_MODE
       wsl_distribution: PLACEHOLDER_DNIX_WSL_DISTRIBUTION
-    flutter_libmwc:
+    mimblewimblecoin_native:
       build: PLACEHOLDER_DNIX_BUILD_MODE
       wsl_distribution: PLACEHOLDER_DNIX_WSL_DISTRIBUTION
     grin_native:

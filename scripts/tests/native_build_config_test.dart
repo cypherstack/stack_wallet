@@ -16,7 +16,7 @@ void main() {
     'frostdart',
     'tor_ffi_plugin',
     'flutter_libepiccash',
-    'flutter_libmwc',
+    'mimblewimblecoin_native',
     'grin_native',
   };
   late Directory root;

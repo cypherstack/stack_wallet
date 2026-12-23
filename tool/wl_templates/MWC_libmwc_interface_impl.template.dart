@@ -1,9 +1,12 @@
 //ON
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
-import 'package:flutter_libmwc/lib.dart' as mimblewimblecoin;
-import 'package:flutter_libmwc/models/transaction.dart'
-    as mimblewimblecoin_models;
+import 'package:meta/meta.dart';
+import 'package:mimblewimblecoin_native/mimblewimblecoin_native.dart' as mwc;
+import 'package:mutex/mutex.dart';
+import 'package:path/path.dart' as p;
 
 import '../../utilities/logger.dart';
 //END_ON
@@ -18,6 +21,234 @@ LibMwcInterface _getLibMwc() => throw Exception("MWC not enabled!");
 //ON
 LibMwcInterface _getLibMwc() => const _LibMwcInterfaceImpl();
 
+mwc.MwcWalletBackend _backend = const mwc.MwcNativeBackend();
+
+/// Replaces the wallet backend and forgets the open wallets and the
+/// listener, for tests.
+@visibleForTesting
+set libMwcBackend(mwc.MwcWalletBackend backend) {
+  _backend = backend;
+  _openWallets.clear();
+  _listenerId = null;
+  _listenerWallet = null;
+  _chain = mwc.MwcNetwork.mainnet;
+}
+
+/// The open wallets by handle. flutter_libmwc handed out a pointer that
+/// stayed valid for the life of the process. Here the handle is the wallet's
+/// directory, and a wallet stays open until it is deleted.
+final Map<String, mwc.MwcWalletApi> _openWallets = {};
+
+/// Serializes creating, opening and deleting wallets.
+final Mutex _walletsMutex = Mutex();
+
+/// Serializes listener starts and stops, as flutter_libmwc did.
+final Mutex _listenerMutex = Mutex();
+
+/// The listener this isolate knows of, and the handle of the wallet that
+/// started it. The wallet is null for a listener found running that this
+/// isolate did not start, such as one left over from before a hot restart.
+int? _listenerId;
+String? _listenerWallet;
+
+/// The chain of the configuration read last. flutter_libmwc's library kept
+/// one chain type for the process, and its calls without a wallet used it.
+mwc.MwcNetwork _chain = mwc.MwcNetwork.mainnet;
+
+typedef _Config = ({String handle, mwc.MwcWalletConfig wallet});
+
+/// Reads the configuration JSON the wallet stores, as flutter_libmwc's
+/// library did: an unknown chain is floonet, and the node API secret is the
+/// first line of `.api_secret` in the wallet directory when that file exists.
+Future<_Config> _readConfig(String config) async {
+  final json = jsonDecode(config) as Map<String, dynamic>;
+  final walletDir = json['wallet_dir'] as String;
+  final network = switch (json['chain'] as String) {
+    'mainnet' => mwc.MwcNetwork.mainnet,
+    'usertesting' => mwc.MwcNetwork.userTesting,
+    'automatedtesting' => mwc.MwcNetwork.automatedTesting,
+    _ => mwc.MwcNetwork.floonet,
+  };
+  String? secret;
+  final secretFile = File('$walletDir/.api_secret');
+  if (await secretFile.exists()) {
+    final lines = await secretFile.readAsLines();
+    if (lines.isNotEmpty && lines.first.isNotEmpty) secret = lines.first;
+  }
+  _chain = network;
+  return (
+    handle: p.canonicalize(walletDir),
+    wallet: mwc.MwcWalletConfig(
+      walletDir: walletDir,
+      network: network,
+      nodeUrl: json['check_node_api_http_addr'] as String,
+      nodeApiSecret: secret,
+    ),
+  );
+}
+
+mwc.MwcWalletApi _wallet(String handle) =>
+    _openWallets[handle] ?? (throw StateError('WALLET_IS_NOT_OPEN'));
+
+/// The text flutter_libmwc's library returned for a failure: "Error" and the
+/// wallet library's message.
+String _nativeError(mwc.MwcException e, {String prefix = 'Error'}) =>
+    '$prefix ${e.message}';
+
+/// The text flutter_libmwc threw when its library returned an error: [outer],
+/// then an [Exception] of [inner] and the library's text. Any other failure
+/// is [outer] and the error.
+String _failure(String outer, String inner, Object e) => e is mwc.MwcException
+    ? '$outer${Exception('$inner${_nativeError(e)}')}'
+    : '$outer$e';
+
+({String commitId, String slateId}) _ids(mwc.MwcSlate slate) =>
+    (commitId: slate.commitId ?? '', slateId: slate.slateId);
+
+mwc.MwcSendArgs _sendArgs({
+  required int amount,
+  required int minimumConfirmations,
+  required bool selectionStrategyIsAll,
+  required String message,
+}) => mwc.MwcSendArgs(
+  amount: BigInt.from(amount),
+  minimumConfirmations: minimumConfirmations,
+  selectionStrategyIsAll: selectionStrategyIsAll,
+  message: message.isEmpty ? null : message,
+);
+
+({
+  String? recipientAddress,
+  String? senderAddress,
+  String slateJson,
+  bool wasEncrypted,
+})
+_decoded(mwc.MwcSlatepackInfo info) => (
+  slateJson: info.slateJson,
+  wasEncrypted: info.sender != null || info.recipient != null,
+  senderAddress: info.sender,
+  recipientAddress: info.recipient,
+);
+
+const _beginMarker = 'BEGINSLATEPACK.';
+const _endMarker = 'ENDSLATEPACK.';
+
+/// flutter_libmwc's `canonicalizeSlatepackArmor`: the payload between the
+/// markers without whitespace, in lines of 60 characters.
+String _canonicalArmor(String slatepack) {
+  final s = slatepack.trim();
+  final begin = s.indexOf(_beginMarker);
+  final end = s.lastIndexOf(_endMarker);
+  if (begin < 0 || end < 0 || end <= begin) return slatepack;
+
+  final payload = s
+      .substring(begin + _beginMarker.length, end)
+      .replaceAll(RegExp(r'\s+'), '');
+  final lines = [
+    for (var i = 0; i < payload.length; i += 60)
+      payload.substring(i, i + 60 < payload.length ? i + 60 : payload.length),
+  ];
+  return '${s.substring(0, begin + _beginMarker.length)}\n'
+      '${lines.join('\n')}\n'
+      '${s.substring(end)}';
+}
+
+const _base58Alphabet =
+    '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+
+/// flutter_libmwc's fallback for text its library could not decode: slate
+/// JSON as one Base58 word between the markers.
+String _dearmorLocally(String slatepack) {
+  final s = slatepack.trim();
+  final begin = s.indexOf(_beginMarker);
+  final end = s.lastIndexOf(_endMarker);
+  if (begin < 0 || end < 0 || end <= begin) {
+    throw Exception('Invalid slatepack armor');
+  }
+  final word = s
+      .substring(begin + _beginMarker.length, end)
+      .trim()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(' .', '')
+      .replaceAll('. ', '')
+      .trim();
+  var zeros = 0;
+  while (zeros < word.length && word[zeros] == '1') {
+    zeros++;
+  }
+  var value = BigInt.zero;
+  for (var i = zeros; i < word.length; i++) {
+    final digit = _base58Alphabet.indexOf(word[i]);
+    if (digit < 0) throw Exception('Invalid Base58 input');
+    value = value * BigInt.from(58) + BigInt.from(digit);
+  }
+  final bytes = <int>[];
+  while (value > BigInt.zero) {
+    bytes.add((value & BigInt.from(0xff)).toInt());
+    value >>= 8;
+  }
+  return String.fromCharCodes([...List.filled(zeros, 0), ...bytes.reversed]);
+}
+
+/// Stops the listener this isolate knows of. It stays known until the
+/// library has released it, so a later start or stop finishes stopping it.
+Future<bool> _stopCurrentListener() async {
+  final result = await _backend.stopListener(_listenerId!);
+  if (result.stopped) {
+    _listenerId = null;
+    _listenerWallet = null;
+  }
+  return result.stopped;
+}
+
+/// flutter_libmwc's start without takeover: a wallet's running listener is
+/// kept, another wallet's running listener is left in place, and a listener
+/// that has ended or that no wallet here started is replaced.
+Future<void> _startListener(String wallet, String mwcmqsConfig) {
+  return _listenerMutex.protect(() async {
+    try {
+      if (_listenerId == null) {
+        final leftover = _backend.currentListener();
+        if (leftover != null) {
+          _listenerId = leftover.id;
+          _listenerWallet = null;
+        }
+      }
+      final current = _listenerId;
+      final running =
+          current != null &&
+          _backend.listenerStatus(current) == mwc.MwcListenerStatus.running;
+      if (running && _listenerWallet != null) return;
+      if (current != null && !await _stopCurrentListener()) {
+        throw StateError(
+          'The previous MWCMQS listener is still stopping; try again later',
+        );
+      }
+
+      final relay = jsonDecode(mwcmqsConfig) as Map<String, dynamic>;
+      try {
+        final listener = await _wallet(wallet).startListener(
+          mqsDomain: relay['mwcmqs_domain'] as String,
+          mqsPort: relay['mwcmqs_port'] as int,
+        );
+        _listenerId = listener.id;
+        _listenerWallet = wallet;
+      } on mwc.MwcException catch (e) {
+        // A listener that did not start is stopped again by the package.
+        // One that was still ending then stays registered for this wallet.
+        final id = e.details?['listener_id'];
+        if (id is int && e.details?['stopped'] == false) {
+          _listenerId = id;
+          _listenerWallet = wallet;
+        }
+        rethrow;
+      }
+    } catch (e) {
+      throw "Error starting wallet listener $e";
+    }
+  });
+}
+
 final class _LibMwcInterfaceImpl extends LibMwcInterface {
   const _LibMwcInterfaceImpl();
 
@@ -25,11 +256,15 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
   Future<String> cancelTransaction({
     required String wallet,
     required String transactionId,
-  }) {
-    return mimblewimblecoin.Libmwc.cancelTransaction(
-      wallet: wallet,
-      transactionId: transactionId,
-    );
+  }) async {
+    try {
+      await _wallet(wallet).cancelTransaction(slateId: transactionId);
+      return "";
+    } on mwc.MwcException catch (e) {
+      return _nativeError(e);
+    } catch (e) {
+      throw "Error canceling mwc transaction : $e";
+    }
   }
 
   @override
@@ -41,16 +276,26 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required String mwcmqsConfig,
     required int minimumConfirmations,
     required String note,
-  }) {
-    return mimblewimblecoin.Libmwc.createTransaction(
-      wallet: wallet,
-      amount: amount,
-      address: address,
-      secretKeyIndex: secretKeyIndex,
-      mwcmqsConfig: mwcmqsConfig,
-      minimumConfirmations: minimumConfirmations,
-      note: note,
-    );
+  }) async {
+    try {
+      return _ids(
+        await _wallet(wallet).send(
+          _sendArgs(
+            amount: amount,
+            minimumConfirmations: minimumConfirmations,
+            selectionStrategyIsAll: false,
+            message: note,
+          ),
+          address: address,
+        ),
+      );
+    } catch (e) {
+      throw _failure(
+        "Error creating mwc transaction : ",
+        "Error creating transaction ",
+        e,
+      );
+    }
   }
 
   @override
@@ -62,8 +307,23 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
       bool wasEncrypted,
     })
   >
-  decodeSlatepack({required String slatepack}) {
-    return mimblewimblecoin.Libmwc.decodeSlatepack(slatepack: slatepack);
+  decodeSlatepack({required String slatepack}) async {
+    try {
+      return _decoded(
+        await _backend.decodeSlatepackWithoutWallet(slatepack, _chain),
+      );
+    } catch (_) {
+      try {
+        return (
+          slateJson: _dearmorLocally(slatepack),
+          wasEncrypted: false,
+          senderAddress: null,
+          recipientAddress: null,
+        );
+      } catch (e) {
+        throw "Error decoding slatepack: $e";
+      }
+    }
   }
 
   @override
@@ -78,11 +338,12 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
   decodeSlatepackWithWallet({
     required String wallet,
     required String slatepack,
-  }) {
-    return mimblewimblecoin.Libmwc.decodeSlatepackWithWallet(
-      wallet: wallet,
-      slatepack: slatepack,
-    );
+  }) async {
+    try {
+      return _decoded(await _wallet(wallet).decodeSlatepack(slatepack));
+    } catch (_) {
+      return decodeSlatepack(slatepack: slatepack);
+    }
   }
 
   @override
@@ -90,7 +351,40 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required String wallet,
     required String config,
   }) {
-    return mimblewimblecoin.Libmwc.deleteWallet(wallet: wallet, config: config);
+    return _walletsMutex.protect(() async {
+      try {
+        final parsed = await _readConfig(config);
+        final open = _openWallets[parsed.handle];
+        if (open != null) {
+          // flutter_libmwc deleted the files under a wallet it left open.
+          // The package deletes only a wallet that is closed, and a wallet
+          // with a listener is not closed until the listener has ended.
+          await _listenerMutex.protect(() async {
+            if (_listenerId != null && _listenerWallet == parsed.handle) {
+              await _stopCurrentListener();
+            }
+          });
+          await open.close();
+          _openWallets.remove(parsed.handle);
+        }
+        await _backend.delete(walletDir: parsed.wallet.walletDir);
+        // flutter_libmwc's library removed the whole wallet directory.
+        final directory = Directory(parsed.wallet.walletDir);
+        if (await directory.exists()) {
+          await directory.delete(recursive: true);
+        }
+        return "deleted";
+      } on mwc.MwcException catch (e) {
+        return _nativeError(
+          e,
+          prefix:
+              "Error deleting wallet from _delete_wallet in "
+              "rust_delete_wallet",
+        );
+      } catch (e) {
+        throw "Error deleting wallet : $e";
+      }
+    });
   }
 
   @override
@@ -100,28 +394,95 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     String? recipientAddress,
     bool encrypt = false,
     String? wallet,
-  }) {
-    return mimblewimblecoin.Libmwc.encodeSlatepack(
-      slateJson: slateJson,
-      recipientAddress: recipientAddress,
-      encrypt: encrypt,
-      wallet: wallet,
-    );
+  }) async {
+    try {
+      // A (transactions, slate) pair as JSON is unwrapped to its slate.
+      try {
+        final dynamic pair = jsonDecode(slateJson);
+        if (pair is List &&
+            pair.length == 2 &&
+            pair[0] is String &&
+            pair[1] is String) {
+          final dynamic slate = jsonDecode(pair[1] as String);
+          if (slate is Map || slate is List) slateJson = pair[1] as String;
+        }
+      } catch (_) {
+        // Not such a pair.
+      }
+
+      final recipient = (recipientAddress ?? '').isEmpty
+          ? null
+          : recipientAddress;
+      final mwc.MwcSlatepack encoded;
+      try {
+        if (wallet != null) {
+          encoded = await _wallet(wallet)
+              .encodeSlatepack(slateJson, recipient: recipient);
+        } else if (recipient != null) {
+          throw Exception(
+            "Error encoding slatepack: Error: Sender secret key is required "
+            "for encrypted slatepacks. Please provide wallet context.",
+          );
+        } else {
+          encoded = await _backend.encodeSlatepackWithoutWallet(
+            slateJson,
+            _chain,
+          );
+        }
+      } on mwc.MwcException catch (e) {
+        throw Exception(
+          "Error encoding slatepack: ${_nativeError(e, prefix: 'Error:')}",
+        );
+      }
+
+      return (
+        slatepack: _canonicalArmor(encoded.armored),
+        wasEncrypted: encrypt && recipientAddress != null,
+        recipientAddress: encrypt ? recipientAddress : null,
+      );
+    } catch (e) {
+      throw "Error encoding slatepack: $e";
+    }
   }
 
   @override
-  Future<String> getAddressInfo({required String wallet, required int index}) {
-    return mimblewimblecoin.Libmwc.getAddressInfo(wallet: wallet, index: index);
+  Future<String> getAddressInfo({
+    required String wallet,
+    required int index,
+  }) async {
+    try {
+      // flutter_libmwc's library ignored the index as well.
+      return (await _wallet(wallet).getAddress()).mqsAddress;
+    } catch (e) {
+      throw "Error getting address info : $e";
+    }
   }
 
   @override
-  Future<int> getChainHeight({required String config}) {
-    return mimblewimblecoin.Libmwc.getChainHeight(config: config);
+  Future<int> getChainHeight({required String config}) async {
+    try {
+      final parsed = await _readConfig(config);
+      final node = await _backend.testNodeConnection(
+        nodeUrl: parsed.wallet.nodeUrl,
+        apiSecret: parsed.wallet.nodeApiSecret,
+        network: parsed.wallet.network,
+      );
+      return node.height;
+    } catch (e) {
+      throw "Error getting chain height : $e";
+    }
   }
 
   @override
-  Future<String> initLogs({required String config}) {
-    return mimblewimblecoin.Libmwc.initLogs(config: config);
+  Future<String> initLogs({required String config}) async {
+    try {
+      // The package logs to stderr. flutter_libmwc's library wrote
+      // mwc-wallet.log into the wallet directory of the first call.
+      mwc.MwcWalletClient.initLogs();
+      return "Logger initialized successfully";
+    } catch (e) {
+      throw "Error init logs : $e";
+    }
   }
 
   @override
@@ -130,13 +491,40 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required int amount,
     required int minimumConfirmations,
     required int available,
-  }) {
-    return mimblewimblecoin.Libmwc.getTransactionFees(
-      wallet: wallet,
-      amount: amount,
-      minimumConfirmations: minimumConfirmations,
-      available: available,
-    );
+  }) async {
+    try {
+      final api = _wallet(wallet);
+      mwc.MwcFeeEstimate estimate;
+      try {
+        try {
+          estimate = await api.estimateFee(
+            amount: BigInt.from(amount),
+            minimumConfirmations: minimumConfirmations,
+          );
+        } on mwc.MwcInsufficientFundsException catch (e) {
+          final needed = e.required;
+          final spendable = e.available;
+          if (available != amount || needed == null || spendable == null) {
+            rethrow;
+          }
+          // Sending everything: ask again for the amount less the shortfall,
+          // which is the fee.
+          estimate = await api.estimateFee(
+            amount: BigInt.from(amount) - (needed - spendable),
+            minimumConfirmations: minimumConfirmations,
+          );
+        }
+      } on mwc.MwcException catch (e) {
+        throw Exception(_nativeError(e));
+      }
+      return (
+        strategyUseAll: false,
+        total: estimate.total.toInt(),
+        fee: estimate.fee.toInt(),
+      );
+    } catch (e) {
+      throw e.toString();
+    }
   }
 
   @override
@@ -144,44 +532,52 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required String wallet,
     required int refreshFromNode,
   }) async {
-    final transactions = await mimblewimblecoin.Libmwc.getTransactions(
-      wallet: wallet,
-      refreshFromNode: refreshFromNode,
-    );
-
-    return transactions
-        .map(
-          (e) => MwcTransaction(
-            parentKeyId: e.parentKeyId,
-            id: e.id,
-            txType: e.txType,
-            creationTs: e.creationTs,
-            confirmationTs: e.confirmationTs,
-            confirmed: e.confirmed,
-            numInputs: e.numInputs,
-            numOutputs: e.numOutputs,
-            amountCredited: e.amountCredited,
-            amountDebited: e.amountDebited,
-            txSlateId: e.txSlateId,
-            fee: e.fee,
-            ttlCutoffHeight: e.ttlCutoffHeight,
-            messages: e.messages?.messages
-                .map(
-                  (f) => MwcMessage(
-                    id: f.id,
-                    publicKey: f.publicKey,
-                    message: f.message,
-                    messageSig: f.messageSig,
-                  ),
-                )
-                .toList(),
-            storedTx: e.storedTx,
-            kernelExcess: e.kernelExcess,
-            kernelLookupMinHeight: e.kernelLookupMinHeight,
-            paymentProof: e.paymentProof,
-          ),
-        )
-        .toList();
+    try {
+      final list = await _wallet(wallet)
+          .getTransactions(refreshFromNode: refreshFromNode != 0);
+      // The strings are the ones flutter_libmwc made of its library's JSON,
+      // where a missing value read "null".
+      return list.transactions
+          .map(
+            (e) => MwcTransaction(
+              parentKeyId: e.parentKeyId,
+              id: e.id,
+              txType: e.type,
+              creationTs: e.creationTime.toIso8601String(),
+              confirmationTs: "${e.confirmationTime?.toIso8601String()}",
+              confirmed: e.confirmed,
+              numInputs: e.numInputs,
+              numOutputs: e.numOutputs,
+              amountCredited: e.amountCredited.toString(),
+              amountDebited: e.amountDebited.toString(),
+              txSlateId: e.slateId,
+              fee: "${e.fee}",
+              ttlCutoffHeight: "${e.ttlCutoffHeight}",
+              messages: e.messages
+                  ?.map(
+                    (f) => MwcMessage(
+                      id: f.id,
+                      publicKey: f.publicKey,
+                      message: f.message,
+                      messageSig: f.messageSig,
+                    ),
+                  )
+                  .toList(),
+              storedTx: "${e.storedTx}",
+              kernelExcess: "${e.kernelExcess}",
+              kernelLookupMinHeight: e.kernelLookupMinHeight,
+              // The package does not read payment proofs.
+              paymentProof: null,
+            ),
+          )
+          .toList();
+    } catch (e) {
+      throw _failure(
+        "Error getting mwc transactions : ",
+        "Error getting mwc transactions ",
+        e,
+      );
+    }
   }
 
   @override
@@ -197,12 +593,23 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required String wallet,
     required int refreshFromNode,
     required int minimumConfirmations,
-  }) {
-    return mimblewimblecoin.Libmwc.getWalletBalances(
-      wallet: wallet,
-      refreshFromNode: refreshFromNode,
-      minimumConfirmations: minimumConfirmations,
-    );
+  }) async {
+    try {
+      final balance = await _wallet(wallet).getBalance(
+        refreshFromNode: refreshFromNode != 0,
+        minimumConfirmations: minimumConfirmations,
+      );
+      // flutter_libmwc's library gave these as MWC in floating point.
+      double mwcOf(BigInt nano) => nano.toDouble() / 1000000000;
+      return (
+        spendable: mwcOf(balance.amountCurrentlySpendable),
+        pending: mwcOf(balance.amountAwaitingFinalization),
+        total: mwcOf(balance.total),
+        awaitingFinalization: mwcOf(balance.amountAwaitingFinalization),
+      );
+    } catch (e) {
+      throw _failure("Error getting wallet info : ", "", e);
+    }
   }
 
   @override
@@ -212,12 +619,20 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required String password,
     required String name,
   }) {
-    return mimblewimblecoin.Libmwc.initializeNewWallet(
-      config: config,
-      mnemonic: mnemonic,
-      password: password,
-      name: name,
-    );
+    return _walletsMutex.protect(() async {
+      try {
+        final parsed = await _readConfig(config);
+        final created = await _backend.create(
+          config: parsed.wallet,
+          mnemonic: mnemonic,
+          password: password,
+        );
+        await created.close();
+        return "";
+      } catch (e) {
+        throw _failure("Error creating new wallet : ", "", e);
+      }
+    });
   }
 
   @override
@@ -225,10 +640,27 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required String config,
     required String password,
   }) {
-    return mimblewimblecoin.Libmwc.openWallet(
-      config: config,
-      password: password,
-    );
+    return _walletsMutex.protect(() async {
+      final parsed = await _readConfig(config);
+      final open = _openWallets[parsed.handle];
+      if (open == null) {
+        _openWallets[parsed.handle] = await _backend.open(
+          config: parsed.wallet,
+          password: password,
+        );
+      } else {
+        // flutter_libmwc opened the directory a second time. One wallet
+        // holds a directory here, so the open one is checked against the
+        // password and given this configuration's node.
+        await open.getMnemonic(password);
+        await open.updateNetwork(
+          nodeUrl: parsed.wallet.nodeUrl,
+          apiSecret: parsed.wallet.nodeApiSecret,
+          networkEnabled: true,
+        );
+      }
+      return parsed.handle;
+    });
   }
 
   @override
@@ -238,12 +670,19 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required String mnemonic,
     required String name,
   }) {
-    return mimblewimblecoin.Libmwc.recoverWallet(
-      config: config,
-      password: password,
-      mnemonic: mnemonic,
-      name: name,
-    );
+    return _walletsMutex.protect(() async {
+      try {
+        final parsed = await _readConfig(config);
+        final created = await _backend.create(
+          config: parsed.wallet,
+          mnemonic: mnemonic,
+          password: password,
+        );
+        await created.close();
+      } catch (e) {
+        throw _failure("", "", e);
+      }
+    });
   }
 
   @override
@@ -251,12 +690,14 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required String wallet,
     required int startHeight,
     required int numberOfBlocks,
-  }) {
-    return mimblewimblecoin.Libmwc.scanOutputs(
-      wallet: wallet,
-      startHeight: startHeight,
-      numberOfBlocks: numberOfBlocks,
-    );
+  }) async {
+    try {
+      final result = await _wallet(wallet)
+          .scan(startHeight: startHeight, blockCount: numberOfBlocks);
+      return result.scannedHeight;
+    } catch (e) {
+      throw _failure("Libmwc.scanOutputs failed: ", "", e);
+    }
   }
 
   @override
@@ -264,13 +705,10 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required String wallet,
     required String mwcmqsConfig,
   }) {
-    // The plugin's start is asynchronous and throws when the listener cannot
-    // start. Callers treat this as fire and forget, so log the failure.
+    // The start is asynchronous and throws when the listener cannot start.
+    // Callers treat this as fire and forget, so log the failure.
     unawaited(
-      mimblewimblecoin.Libmwc.startMwcMqsListener(
-        wallet: wallet,
-        mwcmqsConfig: mwcmqsConfig,
-      ).then<void>(
+      _startListener(wallet, mwcmqsConfig).then<void>(
         (_) {},
         onError: (Object e, StackTrace s) =>
             Logging.instance.e('Failed to start MWCMQS listener: $e\n$s'),
@@ -280,16 +718,20 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
 
   @override
   void stopMwcMqsListener() {
-    // The plugin stops only the listener of the wallet passed to it; this
-    // interface stops whichever listener is running.
-    final owner = mimblewimblecoin.ListenerManager.wallet;
+    // Stops whichever listener a wallet here started.
+    final owner = _listenerWallet;
     if (owner == null) return;
     unawaited(
-      mimblewimblecoin.Libmwc.stopMwcMqsListener(wallet: owner).then<void>(
-        (_) {},
-        onError: (Object e, StackTrace s) =>
-            Logging.instance.e('Failed to stop MWCMQS listener: $e\n$s'),
-      ),
+      _listenerMutex
+          .protect(() async {
+            if (_listenerId == null || _listenerWallet != owner) return;
+            await _stopCurrentListener();
+          })
+          .then<void>(
+            (_) {},
+            onError: (Object e, StackTrace s) =>
+                Logging.instance.e('Failed to stop MWCMQS listener: $e\n$s'),
+          ),
     );
   }
 
@@ -298,11 +740,17 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required String wallet,
     required String slateJson,
   }) async {
-    final result = await mimblewimblecoin.Libmwc.txFinalize(
-      wallet: wallet,
-      slateJson: slateJson,
-    );
-    return (commitId: result.commitId, slateId: result.slateId);
+    try {
+      // Finalizing also posts. As before, a transaction the node did not
+      // take is still reported as finalized.
+      return _ids((await _wallet(wallet).finalize(slateJson)).slate);
+    } catch (e) {
+      throw _failure(
+        "Error finalizing transaction: ",
+        "Error finalizing transaction ",
+        e,
+      );
+    }
   }
 
   @override
@@ -313,15 +761,26 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     required String message,
     required int amount,
     required String address,
-  }) {
-    return mimblewimblecoin.Libmwc.txHttpSend(
-      wallet: wallet,
-      selectionStrategyIsAll: selectionStrategyIsAll,
-      minimumConfirmations: minimumConfirmations,
-      message: message,
-      amount: amount,
-      address: address,
-    );
+  }) async {
+    try {
+      return _ids(
+        await _wallet(wallet).send(
+          _sendArgs(
+            amount: amount,
+            minimumConfirmations: minimumConfirmations,
+            selectionStrategyIsAll: selectionStrategyIsAll != 0,
+            message: message,
+          ),
+          address: address,
+        ),
+      );
+    } catch (e) {
+      throw _failure(
+        "Error sending tx HTTP : ",
+        "Error creating transaction ",
+        e,
+      );
+    }
   }
 
   @override
@@ -331,43 +790,66 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     int minimumConfirmations = 1,
     bool selectionStrategyIsAll = false,
     String message = '',
-  }) {
-    return mimblewimblecoin.Libmwc.txInit(
-      wallet: wallet,
-      amount: amount,
-      message: message,
-      minimumConfirmations: minimumConfirmations,
-      selectionStrategyIsAll: selectionStrategyIsAll,
-    );
+  }) async {
+    try {
+      final slate = await _wallet(wallet).initSend(
+        _sendArgs(
+          amount: amount,
+          minimumConfirmations: minimumConfirmations,
+          selectionStrategyIsAll: selectionStrategyIsAll,
+          message: message,
+        ),
+      );
+      return slate.slateJson;
+    } on mwc.MwcException catch (e) {
+      throw Exception('Error initializing slate: ${_nativeError(e)}');
+    }
   }
 
   @override
   Future<({String commitId, String slateId, String slateJson})>
-  txReceiveDetailed({required String wallet, required String slateJson}) {
-    return mimblewimblecoin.Libmwc.txReceiveDetailed(
-      wallet: wallet,
-      slateJson: slateJson,
-    );
+  txReceiveDetailed({required String wallet, required String slateJson}) async {
+    try {
+      final slate = await _wallet(wallet).receive(slateJson);
+      return (
+        slateId: slate.slateId,
+        commitId: slate.commitId ?? '',
+        slateJson: slate.slateJson,
+      );
+    } catch (e) {
+      throw _failure(
+        "Error receiving transaction: ",
+        "Error receiving transaction ",
+        e,
+      );
+    }
   }
 
   @override
   bool txTypeIsReceiveCancelled(Enum value) {
-    return value == mimblewimblecoin_models.TransactionType.TxReceivedCancelled;
+    return value == mwc.MwcTxType.txReceivedCancelled;
   }
 
   @override
   bool txTypeIsReceived(Enum value) {
-    return value == mimblewimblecoin_models.TransactionType.TxReceived;
+    return value == mwc.MwcTxType.txReceived;
   }
 
   @override
   bool txTypeIsSentCancelled(Enum value) {
-    return value == mimblewimblecoin_models.TransactionType.TxSentCancelled;
+    return value == mwc.MwcTxType.txSentCancelled;
   }
 
   @override
   bool validateSendAddress({required String address}) {
-    return mimblewimblecoin.Libmwc.validateSendAddress(address: address);
+    try {
+      // flutter_libmwc's library took an MWCMQS address exactly as typed.
+      return address == address.trim() &&
+          _backend.validateAddressSync(address, _chain).kind ==
+              mwc.MwcAddressKind.mwcmqs;
+    } catch (_) {
+      return false;
+    }
   }
 }
 
