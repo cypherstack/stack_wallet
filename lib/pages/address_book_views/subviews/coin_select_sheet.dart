@@ -78,18 +78,15 @@ class CoinSelectSheet extends StatelessWidget {
                       ),
                     );
 
+                    final coins = showTestNet
+                        ? coins_
+                        : coins_.where((e) => !e.network.isTestNet).toList();
+
                     return ListView.builder(
                       shrinkWrap: true,
-                      itemCount: showTestNet
-                          ? coins_.length
-                          : coins_
-                                .where(
-                                  (e) =>
-                                      e.network != CryptoCurrencyNetwork.test,
-                                )
-                                .length,
+                      itemCount: coins.length,
                       itemBuilder: (builderContext, index) {
-                        final coin = coins_[index];
+                        final coin = coins[index];
                         return Padding(
                           padding: const EdgeInsets.symmetric(vertical: 4),
                           child: RawMaterialButton(
