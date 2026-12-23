@@ -51,7 +51,6 @@ import '../../../../../utilities/format.dart';
 import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/prefs.dart';
 import '../../../../../utilities/util.dart';
-import '../../../../../wallets/crypto_currency/coins/grin.dart';
 import '../../../../../wallets/crypto_currency/coins/zcash.dart';
 import '../../../../../wallets/crypto_currency/intermediate/frost_currency.dart';
 import '../../../../../wallets/isar/models/frost_wallet_info.dart';
@@ -723,29 +722,6 @@ abstract class SWB {
     // uiState?.notifications = RestoringState.done;
   }
 
-  /// Deletes the directory and password of each Grin wallet in [infos].
-  /// Returns the ids whose files are still there, for the next start.
-  @visibleForTesting
-  static Future<List<String>> deleteGrinWalletFiles(
-    Iterable<WalletInfo> infos,
-    SecureStorageInterface secureStorageInterface,
-  ) async {
-    final remaining = <String>[];
-    for (final info in infos.where((e) => e.coin is Grin)) {
-      var deleted = false;
-      try {
-        deleted = await GrinWallet.deleteWalletFiles(
-          walletId: info.walletId,
-          secureStore: secureStorageInterface,
-        );
-      } catch (e) {
-        Logging.instance.w("SWB revert: Grin files of ${info.walletId}: $e");
-      }
-      if (!deleted) remaining.add(info.walletId);
-    }
-    return remaining;
-  }
-
   /// Avoid IDs in use or queued for deletion at the next startup. A Zcash
   /// backup restores the seed without private approvals, so it also needs
   /// a fresh ID to avoid opening an orphaned pending journal.
@@ -1195,44 +1171,23 @@ abstract class SWB {
       }
     }
 
-    // finally remove any added wallets
-    final allWalletIds =
-        (await MainDB.instance.isar.walletInfo
-                .where()
-                .walletIdProperty()
-                .findAll())
-            .toSet();
-    final walletIdsToDelete = allWalletIds.difference(revertToState.walletIds);
-    // A Grin wallet also has a directory and a password outside its record.
-    // Left behind, they would refuse the same backup's next restore, which
-    // reuses the id. A busy directory is deleted at the next start.
-    final added = await MainDB.instance.isar.walletInfo.getAllByWalletId(
-      walletIdsToDelete.toList(),
-    );
-    final busy = await deleteGrinWalletFiles(
-      added.nonNulls,
-      secureStorageInterface,
-    );
-    for (final walletId in busy) {
-      await DB.instance.add<String>(
-        boxName: DB.boxNameWalletsToDeleteOnStart,
-        value: walletId,
-      );
-    }
-    for (final info in added.nonNulls.where((info) => info.coin is Zcash)) {
+    // finally remove any added wallets, as the user would delete them
+    final infos = await MainDB.instance.isar.walletInfo.where().findAll();
+    for (final info in infos) {
+      if (revertToState.walletIds.contains(info.walletId)) continue;
       try {
         await Wallets.sharedInstance.deleteWallet(info, secureStorageInterface);
       } catch (e) {
-        // It is queued, and the next start needs its row to finish.
-        walletIdsToDelete.remove(info.walletId);
         Logging.instance.w("SWB revert: ${info.walletId}: ${e.runtimeType}");
+        // Out of the wallet list. The next start goes on with it.
+        if (!Wallets.pendingDeletionIds.contains(info.walletId)) {
+          await DB.instance.add<String>(
+            boxName: DB.boxNameWalletsToDeleteOnStart,
+            value: info.walletId,
+          );
+        }
       }
     }
-    await MainDB.instance.isar.writeTxn(() async {
-      await MainDB.instance.isar.walletInfo.deleteAllByWalletId(
-        walletIdsToDelete.toList(),
-      );
-    });
 
     Logging.instance.d("Revert SWB complete");
   }
