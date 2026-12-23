@@ -98,6 +98,7 @@ Future<void> verifyRecoveryIdentity(
           password: password,
           mnemonic: phrase,
           seedOffset: '',
+          network: 0,
         );
         address = await csMonero.getAddress(probe);
       } else if (coin is Wownero) {

@@ -15,6 +15,13 @@ class MoneroWallet extends LibMoneroWallet
   MoneroWallet(CryptoCurrencyNetwork network)
     : super(Monero(network), lib_monero_compat.WalletType.monero);
 
+  /// wallet2's network type.
+  int get _network => switch (cryptoCurrency.network) {
+    CryptoCurrencyNetwork.main => 0,
+    CryptoCurrencyNetwork.stage => 2,
+    _ => throw Exception("Unsupported network: ${cryptoCurrency.network}"),
+  };
+
   @override
   bool get supportsMultiRecipient => true;
 
@@ -50,7 +57,12 @@ class MoneroWallet extends LibMoneroWallet
   Future<WrappedWallet> loadWallet({
     required String path,
     required String password,
-  }) => csMonero.loadWallet(walletId, path: path, password: password);
+  }) => csMonero.loadWallet(
+    walletId,
+    path: path,
+    password: password,
+    network: _network,
+  );
 
   @override
   Future<WrappedWallet> getCreatedWallet({
@@ -63,6 +75,7 @@ class MoneroWallet extends LibMoneroWallet
     password: password,
     wordCount: wordCount,
     seedOffset: seedOffset,
+    network: _network,
   );
 
   @override
@@ -78,6 +91,7 @@ class MoneroWallet extends LibMoneroWallet
     mnemonic: mnemonic,
     height: height,
     seedOffset: seedOffset,
+    network: _network,
     walletId: walletId,
   );
 
@@ -94,6 +108,7 @@ class MoneroWallet extends LibMoneroWallet
     password: password,
     address: address,
     privateViewKey: privateViewKey,
+    network: _network,
     height: height,
   );
 
