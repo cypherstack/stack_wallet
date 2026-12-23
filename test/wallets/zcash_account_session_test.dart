@@ -8,10 +8,18 @@ import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_account_session.dart';
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
+/// What a node of [chainName] says of itself.
+zcash.LightdInfo nodeInfo(String chainName, {String protocol = 'v0.5.0'}) =>
+    zcash.LightdInfo(
+      chainName: chainName,
+      lightwalletProtocolVersion: protocol,
+    );
+
 class FakeLightwalletdClient implements ZcashLightwalletdClient {
   FakeLightwalletdClient({
     required this.chainName,
     required this.tipHeight,
+    this.protocol = 'v0.5.0',
     this.infoError,
     this.neverInfo = false,
     this.neverTip = false,
@@ -20,6 +28,7 @@ class FakeLightwalletdClient implements ZcashLightwalletdClient {
 
   final String chainName;
   final int tipHeight;
+  final String protocol;
   final Object? infoError;
   bool neverInfo;
   bool neverTip;
@@ -34,7 +43,7 @@ class FakeLightwalletdClient implements ZcashLightwalletdClient {
     if (infoError case final error?) throw error;
     if (infoCompleter case final completer?) return completer.future;
     if (neverInfo) return Completer<zcash.LightdInfo>().future;
-    return zcash.LightdInfo(chainName: chainName);
+    return nodeInfo(chainName, protocol: protocol);
   }
 
   @override
@@ -340,6 +349,42 @@ void main() {
     expect(await session.ping(), isFalse);
   });
 
+  test('refuses a node too old for the wallet, and says so', () async {
+    final client = FakeLightwalletdClient(
+      chainName: 'main',
+      tipHeight: 42,
+      protocol: '',
+    );
+    ZcashLightwalletdClient connect(ZcashEndpoint _) => client;
+    final session = ZcashAccountSession(
+      network: zcash.ZcashNetwork.mainnet,
+      clientFactory: connect,
+    );
+
+    await expectLater(
+      session.replaceNode(node()),
+      throwsA(
+        isA<ZcashNodeSettingsException>().having(
+          (error) => error.message,
+          'message',
+          contains('lightwalletd 0.5.4'),
+        ),
+      ),
+    );
+    expect(client.tipCalls, 0);
+    expect(client.closeCalls, 1);
+
+    // The node form's connection test fails as well.
+    expect(
+      await ZcashAccountSession.answers(
+        node(),
+        zcash.ZcashNetwork.mainnet,
+        clientFactory: connect,
+      ),
+      isFalse,
+    );
+  });
+
   test('accepts lightwalletd test chain identity for regtest', () async {
     final client = FakeLightwalletdClient(chainName: 'test', tipHeight: 42);
     final session = ZcashAccountSession(
@@ -530,7 +575,7 @@ void main() {
       ZcashSessionReadiness? readiness;
       session.replaceNode(node()).then((ready) => readiness = ready);
       async.elapse(const Duration(seconds: 10));
-      answer.complete(zcash.LightdInfo(chainName: 'main'));
+      answer.complete(nodeInfo('main'));
       async.flushMicrotasks();
       expect(readiness?.tipHeight, 42);
 
@@ -734,7 +779,7 @@ void main() {
       expect(() => session.transactionHex('00' * 32), throwsStateError);
       expect(active.requests, isEmpty);
     } finally {
-      answer.complete(zcash.LightdInfo(chainName: 'main'));
+      answer.complete(nodeInfo('main'));
       await opening;
     }
   });
@@ -762,7 +807,7 @@ void main() {
       );
       expect(active.submitted, isEmpty);
     } finally {
-      answer.complete(zcash.LightdInfo(chainName: 'main'));
+      answer.complete(nodeInfo('main'));
       await opening;
     }
   });
@@ -791,7 +836,7 @@ void main() {
     final closed = expectLater(replacement, throwsStateError);
     await session.close();
     await closed;
-    delayedInfo.complete(zcash.LightdInfo(chainName: 'main'));
+    delayedInfo.complete(nodeInfo('main'));
     await Future<void>.delayed(Duration.zero);
 
     expect(session.generation, 2);

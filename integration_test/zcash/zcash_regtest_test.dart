@@ -97,8 +97,7 @@ final class _ObservedSession extends ZcashAccountSession {
   }
 }
 
-final class _ObservedClient
-    implements ZcashLightwalletdSyncClient, ZcashLightwalletdTransparentClient {
+final class _ObservedClient implements ZcashLightwalletdSyncClient {
   _ObservedClient(this.client);
   final ZcashLightwalletdSyncClient client;
 
@@ -124,33 +123,6 @@ final class _ObservedClient
   Future<zcash.LightdInfo> getInfo() => client.getInfo();
   @override
   Future<void> close() => client.close();
-
-  ZcashLightwalletdTransparentClient get transparent =>
-      client as ZcashLightwalletdTransparentClient;
-
-  @override
-  Future<ZcashTransparentActivityResult> getTransparentAddressActivity(
-    List<String> addresses, {
-    required int startHeight,
-    required int chainHeight,
-  }) => transparent.getTransparentAddressActivity(
-    addresses,
-    startHeight: startHeight,
-    chainHeight: chainHeight,
-  );
-
-  @override
-  Future<zcash.ZcashTransparentRefresh> getTransparentRefresh(
-    zcash.ZcashTransparentState state, {
-    int maxRangeSize = 1000,
-    int? maxUtxos,
-    Set<String> knownSpentOutpoints = const {},
-  }) => transparent.getTransparentRefresh(
-    state,
-    maxRangeSize: maxRangeSize,
-    maxUtxos: maxUtxos,
-    knownSpentOutpoints: knownSpentOutpoints,
-  );
 }
 
 Amount zec(int zatoshis) =>
@@ -840,12 +812,6 @@ void main() {
       await sync(bob);
       expect(bob.info.cachedBalance.spendable, bobShielded + transparentMoved);
       expect((await bob.movableFunds())[ZcashMovablePool.transparent], zec(0));
-      // The history of the address holds the move that spends from it,
-      // which is where the wallet's transparent refresh learns of the spend.
-      expect(
-        await chain.transparentHistory(bobTransparent),
-        containsAll([transparentTxid, transparentMoveTxid]),
-      );
       final transparentMove = await row(bob, transparentMoveTxid);
       expect(transparentMove.type, TransactionType.sentToSelf);
       expect(received(transparentMove), transparentMoved);

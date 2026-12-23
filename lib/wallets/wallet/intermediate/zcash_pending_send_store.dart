@@ -4,47 +4,25 @@ import 'zcash_database_delivery.dart';
 import 'zcash_orchard_migration.dart';
 import 'zcash_wallet_persistence.dart';
 
-/// A move to Ironwood that was handed to the node and that is not among the
-/// sends of the database, which spend shielded notes: a move of transparent
-/// coins.
+/// A transaction of a migration of Orchard funds that was handed to the node.
+/// It is not among the sends of the database.
 final class ZcashMoveRecord {
   const ZcashMoveRecord({
     required this.feeZatoshis,
     required this.expiryHeight,
     this.movedZatoshis = 0,
-    this.pool = 'transparent',
-    this.outpoints = const {},
     this.orchardNote,
     this.awaitingReply = false,
   });
 
-  static final _outpoint = RegExp(r'^[0-9a-f]{64}:(0|[1-9][0-9]{0,9})$');
-
-  factory ZcashMoveRecord.fromJson(Map<String, Object?> json) {
-    final pool = json['pool'];
-    final coins = json['outpoints'];
-    if ((pool != 'transparent' && pool != 'orchard') ||
-        coins is! List ||
-        json['awaiting'] is! bool ||
-        (pool == 'transparent' && json['awaiting'] == true && coins.isEmpty)) {
-      throw const FormatException('invalid pending move');
-    }
-    for (final coin in coins) {
-      final match = coin is String ? _outpoint.firstMatch(coin) : null;
-      if (match == null || int.parse(match[1]!) > 0xffffffff) {
-        throw const FormatException('invalid pending outpoint');
-      }
-    }
-    return ZcashMoveRecord(
-      feeZatoshis: json['fee'] as int,
-      expiryHeight: json['expiry'] as int,
-      movedZatoshis: json['moved'] as int,
-      pool: pool as String,
-      outpoints: coins.cast<String>().toSet(),
-      orchardNote: json['note'] as String?,
-      awaitingReply: json['awaiting'] as bool,
-    );
-  }
+  factory ZcashMoveRecord.fromJson(Map<String, Object?> json) =>
+      ZcashMoveRecord(
+        feeZatoshis: json['fee'] as int,
+        expiryHeight: json['expiry'] as int,
+        movedZatoshis: json['moved'] as int,
+        orchardNote: json['note'] as String?,
+        awaitingReply: json['awaiting'] as bool,
+      );
 
   /// The node does not report the fee of the mined transaction.
   final int feeZatoshis;
@@ -53,20 +31,14 @@ final class ZcashMoveRecord {
   /// block holds the transaction.
   final int movedZatoshis;
 
-  /// The pool the funds leave.
-  final String pool;
-
   /// The height of the last block the move can be mined in.
   final int expiryHeight;
-
-  /// The coins the move spends, as `txid:index`.
-  final Set<String> outpoints;
 
   /// The nullifier of the note a transfer from Orchard spends: one whose
   /// note is gone was spent by another transaction, and is never mined.
   final String? orchardNote;
 
-  /// An unanswered handoff may retry the original authorization in WalletDb.
+  /// Whether no node has answered yet, no block holds it and one still can.
   final bool awaitingReply;
 
   /// This record once a node has answered, or once the move is in a block
@@ -75,8 +47,6 @@ final class ZcashMoveRecord {
     feeZatoshis: feeZatoshis,
     expiryHeight: expiryHeight,
     movedZatoshis: movedZatoshis,
-    pool: pool,
-    outpoints: outpoints,
     orchardNote: orchardNote,
   );
 
@@ -84,8 +54,6 @@ final class ZcashMoveRecord {
     'fee': feeZatoshis,
     'expiry': expiryHeight,
     'moved': movedZatoshis,
-    'pool': pool,
-    'outpoints': outpoints.toList(),
     'note': ?orchardNote,
     'awaiting': awaitingReply,
   };
@@ -102,9 +70,6 @@ final class ZcashEncryptedPendingSendStore extends ZcashWalletDatabase {
     required super.secureStorage,
     super.regtestNu63ActivationHeight,
   });
-
-  @override
-  String get kind => 'pending';
 
   static const _movesField = 'moves';
   static const _orchardField = 'orchard_migration';
@@ -134,7 +99,7 @@ final class ZcashEncryptedPendingSendStore extends ZcashWalletDatabase {
   Future<List<zcash.ZcashWalletSend>> loadSends([
     ZcashDatabaseCall? database,
   ]) async {
-    // Moves that do not read may hold coins: nothing is told without them.
+    // Nothing is told of a wallet whose own document does not read.
     await _read();
     final reply = database == null
         ? await readOperation('sends')

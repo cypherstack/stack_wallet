@@ -162,7 +162,7 @@ class ZcashSendPreparationRequest {
     this.moveFrom,
     this.moveOnlyOutpoints,
     this.unifiedAddress,
-    this.unavailableOutpoints = const {},
+    this.frozenOutpoints = const {},
     this.onSyncProgress,
     this.onProving,
     this.cancellation,
@@ -223,9 +223,8 @@ class ZcashSendPreparationRequest {
   /// that no view shows.
   final String? unifiedAddress;
 
-  /// Transparent coins, as `txid:index`, that a move which may still be
-  /// mined already spends.
-  final Set<String> unavailableOutpoints;
+  /// The transparent coins, as `txid:index`, that the user froze.
+  final Set<String> frozenOutpoints;
 }
 
 class ZcashMoveException implements Exception {
@@ -601,12 +600,6 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
         'This transaction can no longer be mined. Prepare it again.',
       );
     }
-    if (prepared.outpoints.isNotEmpty) {
-      // A move of transparent coins has a record of the wallet's own, which
-      // [submit] keeps.
-      await submit(prepared.transactionHex);
-      return;
-    }
     // The wallet's database records the submission before any byte leaves,
     // and then what the node answered: see [submitZcashDelivery].
     try {
@@ -920,71 +913,46 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
     ]..sort((left, right) => right.value.compareTo(left.value));
   }
 
-  /// The transparent coins of [state] that are worth moving, can be spent
-  /// at [chainHeight] and are not among [unavailable], largest first.
-  static List<zcash.ZcashTransparentOutput> movableTransparentCoins(
+  /// The transparent coins of [state] that can be moved now and are not
+  /// [frozen], largest first.
+  static List<zcash.ZcashTransparentCoin> movableTransparentCoins(
     zcash.ZcashWalletSyncState state,
-    Set<String> unavailable,
-    int chainHeight,
-  ) {
-    final outputs = {
-      for (final output in state.transparent.unspentOutputs)
-        '${output.txid}:${output.outputIndex}': output,
-    };
-    final coins = zcash.TransparentCoinSet.fromUtxos(
-      utxos: outputs.values.map((output) => output.utxo),
-      chainHeight: chainHeight,
-      coinbaseOutpoints: {
-        for (final entry in outputs.entries)
-          if (entry.value.isCoinbase) entry.key,
-      },
-    );
-    final marginal = zcash.NativeZcashFees(
-      network: state.network.name,
-      targetHeight: chainHeight + 1,
-    ).marginal;
-    return [
-      for (final coin in coins.spendable)
-        if (!unavailable.contains(coin.outpoint) &&
-            outputs[coin.outpoint]!.valueZatoshis > marginal)
-          outputs[coin.outpoint]!,
-    ]..sort((left, right) => right.valueZatoshis.compareTo(left.valueZatoshis));
-  }
+    Set<String> frozen,
+  ) => [
+    for (final coin in state.transparent)
+      if (coin.status == zcash.ZcashTransparentCoinStatus.spendable &&
+          !frozen.contains(coin.outpoint))
+        coin,
+  ]..sort((left, right) => right.valueZatoshis.compareTo(left.valueZatoshis));
 
   /// The coin [outpoint] of [state], which [movableTransparentCoins] leaves
-  /// out at [chainHeight], with why.
+  /// out, with why.
   static ZcashUnmovableCoin unmovableCoin(
     zcash.ZcashWalletSyncState state,
-    Set<String> unavailable,
-    int chainHeight,
     String outpoint,
   ) {
-    final output = state.transparent.unspentOutputs
-        .where((output) => '${output.txid}:${output.outputIndex}' == outpoint)
+    final coin = state.transparent
+        .where((coin) => coin.outpoint == outpoint)
         .firstOrNull;
-    if (output == null) {
-      return (
-        outpoint: outpoint,
-        valueZatoshis: null,
-        reason: 'the wallet does not hold it unspent as of its last sync',
-      );
-    }
-    final coin = zcash.TransparentCoinSet.fromUtxos(
-      utxos: [output.utxo],
-      chainHeight: chainHeight,
-      coinbaseOutpoints: {if (output.isCoinbase) outpoint},
-    ).tracked.single;
     return (
       outpoint: outpoint,
-      valueZatoshis: output.valueZatoshis,
-      reason: unavailable.contains(outpoint)
-          ? 'it is frozen, or part of a move that may still be mined'
-          : coin.status == zcash.TransparentCoinStatus.immature
-          ? 'it is a mining reward, which can be moved from block '
-                '${coin.spendableAtHeight}'
-          : 'it holds no more than the fee of its own move',
+      valueZatoshis: coin?.valueZatoshis,
+      reason: switch (coin?.status) {
+        null => 'the wallet does not hold it unspent as of its last sync',
+        zcash.ZcashTransparentCoinStatus.spendable => 'it is frozen',
+        zcash.ZcashTransparentCoinStatus.held =>
+          'it is part of a transaction that may still be mined',
+        zcash.ZcashTransparentCoinStatus.immature =>
+          'it is a mining reward, which can be moved from block '
+              '${coin!.height + _rewardConfirmations - 1}',
+        zcash.ZcashTransparentCoinStatus.uneconomic =>
+          'it is worth no more than the fee of its own move',
+      },
     );
   }
+
+  /// The confirmations a mining reward needs before it can be spent.
+  static const _rewardConfirmations = 100;
 
   /// Moves the wallet's Sapling notes, the largest [maxSpendNotes] of them,
   /// to its Ironwood receiver.
@@ -1029,54 +997,42 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
   Future<ZcashPreparedWalletSend> _prepareTransparentMove(
     ZcashSendPreparationRequest request,
   ) async {
-    final chainHeight = request.targetHeight - 1;
-    final outputs = movableTransparentCoins(
+    final coins = movableTransparentCoins(
       request.state,
-      request.unavailableOutpoints,
-      chainHeight,
+      request.frozenOutpoints,
     );
     final chosen = request.moveOnlyOutpoints;
     if (chosen != null) {
       // The user chose these coins: the move is of all of them or it is
       // not made, so that it never moves less than they were shown.
-      outputs.retainWhere(
-        (output) => chosen.contains('${output.txid}:${output.outputIndex}'),
-      );
+      coins.retainWhere((coin) => chosen.contains(coin.outpoint));
       if (chosen.length > maxSpendNotes) {
         throw ZcashMoveException(
           'One transaction moves at most $maxSpendNotes coins. Choose '
           'fewer of them.',
         );
       }
-      final moved = {
-        for (final output in outputs) '${output.txid}:${output.outputIndex}',
-      };
+      final moved = {for (final coin in coins) coin.outpoint};
       final refused = [
         for (final outpoint in chosen)
-          if (!moved.contains(outpoint))
-            unmovableCoin(
-              request.state,
-              request.unavailableOutpoints,
-              chainHeight,
-              outpoint,
-            ),
+          if (!moved.contains(outpoint)) unmovableCoin(request.state, outpoint),
       ];
       if (refused.isNotEmpty) throw ZcashUnmovableCoinsException(refused);
     }
-    if (outputs.length > maxSpendNotes) {
-      outputs.removeRange(maxSpendNotes, outputs.length);
+    if (coins.length > maxSpendNotes) {
+      coins.removeRange(maxSpendNotes, coins.length);
     }
-    if (outputs.isEmpty) {
+    if (coins.isEmpty) {
       throw const ZcashMoveException(
         'This wallet has no transparent funds that are free to move.',
       );
     }
-    final total = outputs.fold(0, (sum, coin) => sum + coin.valueZatoshis);
+    final total = coins.fold(0, (sum, coin) => sum + coin.valueZatoshis);
     final fee = zcash.NativeZcashFees(
       network: request.network.ffiLabel,
       targetHeight: request.targetHeight,
       regtestNu63ActivationHeight: request.regtestNu63ActivationHeight,
-      transparentInputs: outputs.length,
+      transparentInputs: coins.length,
       ironwoodOutputs: 1,
     ).fee;
     if (total <= fee) {
@@ -1088,21 +1044,19 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
                   'of moving them.',
       );
     }
-    return _propose(request, coins: outputs);
+    return _propose(request, coins: coins);
   }
 
   Future<ZcashWalletProposal> _propose(
     ZcashSendPreparationRequest request, {
     List<zcash.ZcashScannedNote> notes = const [],
-    List<zcash.ZcashTransparentOutput> coins = const [],
+    List<zcash.ZcashTransparentCoin> coins = const [],
     List<zcash.ProposalOutput> payments = const [],
     bool sendAll = false,
   }) async {
     final move = request.moveFrom;
     final candidates = {for (final n in notes) n.nullifier!: n.value};
-    final chosen = {
-      for (final c in coins) '${c.txid}:${c.outputIndex}': c.valueZatoshis,
-    };
+    final chosen = {for (final c in coins) c.outpoint: c.valueZatoshis};
     final outputs = [
       for (final payment in payments)
         zcash.ZcashWalletPayment(
