@@ -55,11 +55,7 @@ dependencies:
 # %%END_ENABLE_EPIC%%
 
 # %%ENABLE_MWC%%
-#  mimblewimblecoin_native:
-#    git:
-#      url: https://github.com/cypherstack/mimblewimblecoin_native.git
-#      path: packages/mimblewimblecoin_native
-#      ref: 6a13b800f9225e0724c69bfb8767f738b3f09c22
+#  mimblewimblecoin_native: 0.0.1
 # %%END_ENABLE_MWC%%
 
 # Every app imports the Grin API. Only apps with GRIN enable the native hook.
@@ -290,6 +286,12 @@ dev_dependencies:
 #      url: https://github.com/cypherstack/epic_native.git
 #      ref: 37ac6d49ab41f46f5bb7230ed9099e7e5b8fe4a7
 # %%END_ENABLE_EPIC%%
+# %%ENABLE_MWC%%
+#  mimblewimblecoin_workspace:
+#    git:
+#      url: https://github.com/cypherstack/mimblewimblecoin_native.git
+#      ref: ba835e7ddce9399d9b173932a26b9149a5c2e896
+# %%END_ENABLE_MWC%%
   fake_async: ^1.3.3
   args: ^2.7.0
   test: ^1.31.1

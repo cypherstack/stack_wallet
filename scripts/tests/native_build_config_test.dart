@@ -227,6 +227,11 @@ void main(List<String> args) {
         devDependencies.containsKey('epic_workspace'),
         app == 'stack_wallet',
       );
+      expect(dependencies, isNot(contains('mimblewimblecoin_workspace')));
+      expect(
+        devDependencies.containsKey('mimblewimblecoin_workspace'),
+        app == 'stack_wallet',
+      );
       // All apps import the Grin API, even when the native hook is disabled.
       expect(dependencies.intersection(allPackages), {
         ...enabledDnixPackages(app),

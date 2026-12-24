@@ -14,9 +14,10 @@ hashes.
 
 The pubspec template and `pubspec.lock` pin each package to a Git commit or
 an exact pub.dev version. Each package supplies its own recipe and hashes.
-Stack Wallet uses `epic_native` from pub.dev. Its development
-dependency on `epic_workspace` supplies the legacy wallet fixtures
-from Git so the upgrade tests can run offline after `flutter pub get`.
+Stack Wallet uses `epic_native` and `mimblewimblecoin_native` from pub.dev.
+The development dependencies `epic_workspace` and
+`mimblewimblecoin_workspace` supply legacy wallet fixtures from Git so
+the upgrade tests can run offline after `flutter pub get`.
 
 `build_app.sh` writes the selected mode into the generated `pubspec.yaml`, with
 entries for all five packages. Settings for packages the selected app doesn't

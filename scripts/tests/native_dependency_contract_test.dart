@@ -112,16 +112,51 @@ void main() {
     },
   );
 
+  test(
+    'MWC reads the hosted cache and uses its reviewed source before pub get',
+    () {
+      final mwc = readNativeDependencies(project).singleWhere(
+        (dependency) => dependency.name == 'mimblewimblecoin_native',
+      );
+      expect(mwc.hostedVersion, '0.0.1');
+      expect(
+        mwc.metadataUri.toString(),
+        'https://raw.githubusercontent.com/cypherstack/mimblewimblecoin_native/'
+        '${mwc.revision}/packages/mimblewimblecoin_native/dnix.json',
+      );
+      final override = File.fromUri(
+        cache.uri.resolve(
+          'hosted/pub.dev/mimblewimblecoin_native-0.0.1/.dnix-build',
+        ),
+      );
+      override.parent.createSync(recursive: true);
+      override.writeAsStringSync('dev');
+      final environment = {'PUB_CACHE': cache.path};
+      expect(
+        nativeBuildOverrides(project, 'stack_wallet', environment: environment),
+        [override.path],
+      );
+      for (final app in ['stack_duo', 'campfire']) {
+        expect(
+          nativeBuildOverrides(project, app, environment: environment),
+          isEmpty,
+        );
+      }
+    },
+  );
+
   test('hosted pins reject ranges and versions without a reviewed source', () {
     final template = File.fromUri(
       project.uri.resolve('scripts/app_config/templates/pubspec.template.yaml'),
     );
     final original = template.readAsStringSync();
-    for (final version in ['^0.0.1', '0.0.2']) {
-      template.writeAsStringSync(
-        original.replaceFirst('epic_native: 0.0.1', 'epic_native: $version'),
-      );
-      expect(() => readNativeDependencies(project), throwsFormatException);
+    for (final name in ['epic_native', 'mimblewimblecoin_native']) {
+      for (final version in ['^0.0.1', '0.0.2']) {
+        template.writeAsStringSync(
+          original.replaceFirst('$name: 0.0.1', '$name: $version'),
+        );
+        expect(() => readNativeDependencies(project), throwsFormatException);
+      }
     }
   });
 
