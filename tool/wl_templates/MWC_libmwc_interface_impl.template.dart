@@ -376,13 +376,27 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
           // flutter_libmwc deleted the files under a wallet it left open.
           // The package deletes only a wallet that is closed, and a wallet
           // with a listener is not closed until the listener has ended.
-          await _listenerMutex.protect(() async {
+          final closed = await _listenerMutex.protect(() async {
             if (_listenerId != null && _listenerWallet == parsed.handle) {
-              await _stopCurrentListener();
+              // A stop waits ten seconds. Give a stalled relay its full
+              // 60-second request timeout and one more wait to shut down.
+              // If the listener still owns the directory, keep the handle
+              // so the wallet remains usable and deletion can be retried.
+              for (var attempt = 0; attempt < 7; attempt++) {
+                if (await _stopCurrentListener()) break;
+              }
+              if (_listenerId != null) return false;
             }
+            // A queued start must not reclaim the wallet before close.
+            await open.close();
+            _openWallets.remove(parsed.handle);
+            return true;
           });
-          await open.close();
-          _openWallets.remove(parsed.handle);
+          if (!closed) {
+            return 'Error deleting wallet from _delete_wallet in '
+                'rust_delete_wallet the wallet directory is in use by an '
+                'open or still closing wallet';
+          }
         }
         await _backend.delete(walletDir: parsed.wallet.walletDir);
         // flutter_libmwc's library removed the whole wallet directory.
