@@ -61,8 +61,6 @@ class _NewContactAddressEntryFormState
   late final FocusNode addressLabelFocusNode;
   late final FocusNode addressFocusNode;
 
-  List<CryptoCurrency> coins = [];
-
   /// What a scan last read into the address field.
   AddressRead? _addressRead;
 
@@ -105,12 +103,12 @@ class _NewContactAddressEntryFormState
       ..text = ref.read(addressEntryDataProvider(widget.id)).address ?? "";
     addressLabelFocusNode = FocusNode();
     addressFocusNode = FocusNode();
-    coins = [...AppConfig.coins];
 
     if (AppConfig.isSingleCoinApp) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          ref.read(addressEntryDataProvider(widget.id)).coin = coins.first;
+          ref.read(addressEntryDataProvider(widget.id)).coin =
+              AppConfig.coins.first;
         }
       });
     }
@@ -129,19 +127,21 @@ class _NewContactAddressEntryFormState
   @override
   Widget build(BuildContext context) {
     final isDesktop = Util.isDesktop;
-    if (isDesktop) {
-      coins = [...AppConfig.coins];
-      coins.removeWhere((e) => e is Firo && e.network.isTestNet);
-
-      final showTestNet = ref
-          .read(prefsChangeNotifierProvider)
-          .showTestNetCoins;
-      if (showTestNet) {
-        coins = coins.toList();
-      } else {
-        coins = coins.where((e) => !e.network.isTestNet).toList();
-      }
-    }
+    final selected = ref.watch(
+      addressEntryDataProvider(widget.id).select((value) => value.coin),
+    );
+    final showTestNet =
+        isDesktop &&
+        ref.watch(
+          prefsChangeNotifierProvider.select((prefs) => prefs.showTestNetCoins),
+        );
+    // Editing a mixed contact must keep its existing selection in the menu.
+    final coins = AppConfig.coins.where(
+      (coin) =>
+          !coin.network.isTestNet ||
+          coin == selected ||
+          (showTestNet && coin is! Firo),
+    );
 
     return Column(
       children: [
@@ -168,10 +168,7 @@ class _NewContactAddressEntryFormState
                 padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               ),
               isExpanded: true,
-              value: ref.watch(
-                addressEntryDataProvider(widget.id)
-                    .select((value) => value.coin),
-              ),
+              value: selected,
               onChanged: (value) {
                 if (value is CryptoCurrency) {
                   ref.read(addressEntryDataProvider(widget.id)).coin = value;
