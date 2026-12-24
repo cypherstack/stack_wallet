@@ -55,7 +55,11 @@ String? _listenerWallet;
 /// one chain type for the process, and its calls without a wallet used it.
 mwc.MwcNetwork _chain = mwc.MwcNetwork.mainnet;
 
-typedef _Config = ({String handle, mwc.MwcWalletConfig wallet});
+typedef _Config = ({
+  String handle,
+  String nodeUrl,
+  mwc.MwcWalletConfig wallet,
+});
 
 /// Reads the configuration JSON the wallet stores, as flutter_libmwc's
 /// library did: an unknown chain is floonet, and the node API secret is the
@@ -75,14 +79,27 @@ Future<_Config> _readConfig(String config) async {
     final lines = await secretFile.readAsLines();
     if (lines.isNotEmpty && lines.first.isNotEmpty) secret = lines.first;
   }
+  // A host stored without a scheme can become //:port/host when the
+  // wallet class adds its port. flutter_libmwc still opened the wallet.
+  // Keep the original for direct node queries, but disable the wallet's
+  // network until the node is corrected. Even offline it needs a valid URL.
+  final nodeUrl = json['check_node_api_http_addr'] as String;
+  final uri = Uri.tryParse(nodeUrl.trim());
+  final usable = uri != null &&
+      (uri.isScheme('http') || uri.isScheme('https')) &&
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty &&
+      uri.port <= 65535;
   _chain = network;
   return (
     handle: p.canonicalize(walletDir),
+    nodeUrl: nodeUrl,
     wallet: mwc.MwcWalletConfig(
       walletDir: walletDir,
       network: network,
-      nodeUrl: json['check_node_api_http_addr'] as String,
-      nodeApiSecret: secret,
+      nodeUrl: usable ? nodeUrl : 'http://node.invalid',
+      networkEnabled: usable,
+      nodeApiSecret: usable ? secret : null,
     ),
   );
 }
@@ -463,7 +480,7 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
     try {
       final parsed = await _readConfig(config);
       final node = await _backend.getNodeTip(
-        nodeUrl: parsed.wallet.nodeUrl,
+        nodeUrl: parsed.nodeUrl,
         apiSecret: parsed.wallet.nodeApiSecret,
         network: parsed.wallet.network,
       );
@@ -666,7 +683,7 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
         await open.updateNetwork(
           nodeUrl: parsed.wallet.nodeUrl,
           apiSecret: parsed.wallet.nodeApiSecret,
-          networkEnabled: true,
+          networkEnabled: parsed.wallet.networkEnabled,
         );
       }
       return parsed.handle;

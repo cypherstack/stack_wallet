@@ -457,6 +457,22 @@ void main() {
       );
     });
 
+    test('reopening switches between offline and a corrected node', () async {
+      final broken = config('a')
+          .replaceFirst('https://node.example:443', '//:3413/host');
+      final handle = await libMwc.openWallet(config: broken, password: 'right');
+      expect(backend.opened.single.config.networkEnabled, isFalse);
+      expect(await open('a'), handle);
+      final wallet = backend.wallet(dir('a'));
+      expect(wallet.networkUpdates.single.enabled, isTrue);
+      expect(wallet.networkUpdates.single.nodeUrl, 'https://node.example:443');
+      expect(
+        await libMwc.openWallet(config: broken, password: 'right'),
+        handle,
+      );
+      expect(wallet.networkUpdates.last.enabled, isFalse);
+    });
+
     test('a wrong password does not open a wallet', () async {
       await expectLater(
         libMwc.openWallet(config: config('a'), password: 'wrong'),

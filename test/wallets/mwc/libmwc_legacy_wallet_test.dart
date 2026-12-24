@@ -256,6 +256,38 @@ void main() {
     );
   });
 
+  test(
+    'a legacy wallet with a host saved without a scheme opens offline',
+    () async {
+      final (:config, :expected, walletDir: _) = fixture(
+        'legacy_empty',
+        'mainnet',
+      );
+      final json = jsonDecode(config) as Map<String, dynamic>;
+      json['check_node_api_http_addr'] = Uri.parse('host')
+          .replace(port: 3413)
+          .toString();
+      final saved = jsonEncode(json);
+      final wallet = await libMwc.openWallet(
+        config: saved,
+        password: expected['password'] as String,
+      );
+      addTearDown(() => libMwc.deleteWallet(wallet: wallet, config: saved));
+      expect(
+        await libMwc.getAddressInfo(wallet: wallet, index: 0),
+        expected['address'],
+      );
+      expect(
+        await libMwc.getTransactions(wallet: wallet, refreshFromNode: 0),
+        isEmpty,
+      );
+      await expectLater(
+        libMwc.getChainHeight(config: saved),
+        throwsA(contains('Error getting chain height')),
+      );
+    },
+  );
+
   Future<({HttpServer server, List<String> calls})> tipNode() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
