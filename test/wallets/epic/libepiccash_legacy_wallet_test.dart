@@ -302,6 +302,8 @@ void main() {
       );
       expect(tx.parentKeyId, legacy['parent_key_id'], reason: reason);
       expect(tx.id, legacy['id'], reason: reason);
+      expect(tx.creationTs, legacy['creation_ts'], reason: reason);
+      expect(tx.confirmationTs, "${legacy['confirmation_ts']}", reason: reason);
       expect(tx.txSlateId, legacy['tx_slate_id'], reason: reason);
       // The wallet class parses the two times. The library writes them
       // with nanoseconds, of which Dart keeps the microseconds.
