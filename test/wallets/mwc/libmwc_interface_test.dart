@@ -239,6 +239,7 @@ class _FakeBackend implements mwc.MwcWalletBackend {
   mwc.MwcListenerInfo? leftover;
   final statuses = <int, mwc.MwcListenerStatus>{};
   bool stopSucceeds = true;
+  int pendingStops = 0;
 
   _FakeWallet wallet(String dir) => wallets[dir]!;
 
@@ -325,6 +326,10 @@ class _FakeBackend implements mwc.MwcWalletBackend {
   @override
   Future<mwc.MwcListenerStop> stopListener(int listenerId) async {
     stops.add(listenerId);
+    if (pendingStops > 0) {
+      pendingStops--;
+      return const mwc.MwcListenerStop(stopped: false);
+    }
     return mwc.MwcListenerStop(stopped: stopSucceeds);
   }
 
@@ -457,6 +462,22 @@ void main() {
       );
     });
 
+    test('reopening switches between offline and a corrected node', () async {
+      final broken = config('a')
+          .replaceFirst('https://node.example:443', '//:3413/host');
+      final handle = await libMwc.openWallet(config: broken, password: 'right');
+      expect(backend.opened.single.config.networkEnabled, isFalse);
+      expect(await open('a'), handle);
+      final wallet = backend.wallet(dir('a'));
+      expect(wallet.networkUpdates.single.enabled, isTrue);
+      expect(wallet.networkUpdates.single.nodeUrl, 'https://node.example:443');
+      expect(
+        await libMwc.openWallet(config: broken, password: 'right'),
+        handle,
+      );
+      expect(wallet.networkUpdates.last.enabled, isFalse);
+    });
+
     test('a wrong password does not open a wallet', () async {
       await expectLater(
         libMwc.openWallet(config: config('a'), password: 'wrong'),
@@ -542,6 +563,44 @@ void main() {
           libMwc.getAddressInfo(wallet: handle, index: 0),
           throwsA(contains('WALLET_IS_NOT_OPEN')),
         );
+      },
+    );
+
+    test('deletion waits for the listener to release the wallet', () async {
+      final a = await open('a');
+      libMwc.startMwcMqsListener(wallet: a, mwcmqsConfig: _relay);
+      await settle();
+      backend.pendingStops = 1;
+      expect(
+        await libMwc.deleteWallet(wallet: a, config: config('a')),
+        'deleted',
+      );
+      expect(backend.stops, [7, 7]);
+      expect(backend.wallet(dir('a')).isClosed, isTrue);
+      expect(backend.deleted, [dir('a')]);
+    });
+
+    test(
+      'a listener that cannot stop leaves the wallet open for retry',
+      () async {
+        Directory(dir('a')).createSync();
+        final a = await open('a');
+        libMwc.startMwcMqsListener(wallet: a, mwcmqsConfig: _relay);
+        await settle();
+        backend.stopSucceeds = false;
+        expect(
+          await libMwc.deleteWallet(wallet: a, config: config('a')),
+          contains('directory is in use'),
+        );
+        expect(backend.wallet(dir('a')).isClosed, isFalse);
+        expect(backend.deleted, isEmpty);
+        expect(Directory(dir('a')).existsSync(), isTrue);
+        backend.stopSucceeds = true;
+        expect(
+          await libMwc.deleteWallet(wallet: a, config: config('a')),
+          'deleted',
+        );
+        expect(backend.deleted, [dir('a')]);
       },
     );
 
