@@ -15,7 +15,7 @@ void main() {
   const allPackages = {
     'frostdart',
     'tor_ffi_plugin',
-    'flutter_libepiccash',
+    'epic_native',
     'flutter_libmwc',
     'grin_native',
   };

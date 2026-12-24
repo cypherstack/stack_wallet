@@ -351,8 +351,8 @@ class EpiccashWallet extends Bip39Wallet with SlatepackInterface {
         success: true,
         slateId: finalized.slateId,
         commitId: finalized.commitId,
-        // Pinned flutter_libepiccash calls owner_api.post_tx(..., true)?
-        // inside tx_finalize and throws if broadcast fails.
+        // txFinalize posts the transaction and throws if the broadcast
+        // fails, as flutter_libepiccash did.
         posted: true,
       );
     } catch (e, s) {

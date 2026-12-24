@@ -1,0 +1,291 @@
+// Opens wallets that flutter_libepiccash's library wrote, through libEpic
+// and the real epic_native library, and compares what they show with what
+// flutter_libepiccash showed. The wallets and flutter_libepiccash's answers
+// (expected.json) are the test fixtures of epic_native.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:stackwallet/wl_gen/interfaces/libepiccash_interface.dart';
+
+Directory _fixtures() {
+  final packageConfig = File(p.join('.dart_tool', 'package_config.json'));
+  final packages =
+      (jsonDecode(packageConfig.readAsStringSync())
+              as Map<String, dynamic>)['packages']
+          as List<dynamic>;
+  final package = packages.cast<Map<String, dynamic>>().singleWhere(
+    (e) => e['name'] == 'epic_native',
+  );
+  final root = packageConfig.absolute.uri.resolve('${package['rootUri']}/');
+  return Directory.fromUri(root.resolve('test/fixtures/'));
+}
+
+void _copy(Directory from, Directory to) {
+  to.createSync(recursive: true);
+  for (final entity in from.listSync()) {
+    final target = p.join(to.path, p.basename(entity.path));
+    if (entity is Directory) {
+      _copy(entity, Directory(target));
+    } else if (entity is File) {
+      entity.copySync(target);
+    }
+  }
+}
+
+/// The Epicbox configuration the fixtures' addresses were read with.
+const _epicbox =
+    '{"epicbox_domain":"epicbox.epiccash.com","epicbox_port":443,'
+    '"epicbox_protocol_unsecure":false,"epicbox_address_index":0}';
+
+void main() {
+  late Directory temp;
+
+  /// A copy of the wallet [name], the configuration JSON the wallet class
+  /// would build for it, and flutter_libepiccash's answers.
+  ({String config, Directory walletDir, Map<String, dynamic> expected}) fixture(
+    String name,
+  ) {
+    final source = Directory(p.join(_fixtures().path, name));
+    final walletDir = Directory(p.join(temp.path, name));
+    _copy(Directory(p.join(source.path, 'wallet')), walletDir);
+    return (
+      config: jsonEncode({
+        'wallet_dir': walletDir.path,
+        // Nothing here contacts the node.
+        'check_node_api_http_addr': 'http://127.0.0.1:1',
+        // The wallet class always writes this.
+        'chain': 'mainnet',
+        'account': 'default',
+        'api_listen_port': 1,
+        'api_listen_interface': '://127.0.0.1:1',
+      }),
+      walletDir: walletDir,
+      expected: jsonDecode(
+        File(p.join(source.path, 'expected.json')).readAsStringSync(),
+      ) as Map<String, dynamic>,
+    );
+  }
+
+  List<int> seedOf(Directory walletDir) =>
+      File(p.join(walletDir.path, 'wallet_data', 'wallet.seed'))
+          .readAsBytesSync();
+
+  setUp(() {
+    temp = Directory.systemTemp.createTempSync('libepiccash legacy wallet ');
+  });
+
+  tearDown(() {
+    if (temp.existsSync()) temp.deleteSync(recursive: true);
+  });
+
+  test('a wallet created by flutter_libepiccash opens, reads the same and is '
+      'deleted', () async {
+    final (:config, :walletDir, :expected) = fixture('legacy_empty');
+    final password = expected['password'] as String;
+    final seed = seedOf(walletDir);
+
+    await expectLater(
+      libEpic.openWallet(
+        config: config,
+        password: 'not the password',
+        epicboxConfig: _epicbox,
+      ),
+      throwsA(anything),
+    );
+    final wallet = await libEpic.openWallet(
+      config: config,
+      password: password,
+      epicboxConfig: _epicbox,
+    );
+    final again = await libEpic.openWallet(
+      config: config,
+      password: password,
+      epicboxConfig: _epicbox,
+    );
+    expect(again.get<Object>(), same(wallet.get<Object>()));
+
+    final address = await libEpic.getAddressInfo(
+      wallet: wallet,
+      index: 0,
+      epicboxConfig: _epicbox,
+    );
+    expect(address, expected['address']);
+    expect(address, startsWith('es'));
+    expect(libEpic.validateSendAddressSync(address: address), isTrue);
+    expect(libEpic.validateSendAddressSync(address: ' $address'), isFalse);
+    expect(
+      libEpic.validateSendAddressSync(address: 'nonsense@epicbox.epiccash.com'),
+      isFalse,
+    );
+    expect(
+      await libEpic.getTransactions(wallet: wallet, refreshFromNode: 0),
+      isEmpty,
+    );
+    expect(
+      await libEpic.getWalletBalances(
+        wallet: wallet,
+        refreshFromNode: 0,
+        minimumConfirmations: 10,
+      ),
+      (spendable: 0.0, pending: 0.0, total: 0.0, awaitingFinalization: 0.0),
+    );
+    expect(await libEpic.isEpicboxListenerRunning(wallet: wallet), isFalse);
+    expect(seedOf(walletDir), seed);
+
+    // The wallet class closes a wallet before it deletes it.
+    await libEpic.close(wallet: wallet);
+    expect(await libEpic.deleteWallet(config: config), 'deleted');
+    expect(walletDir.existsSync(), isFalse);
+  });
+
+  test('a wallet flutter_libepiccash used shows the same history and '
+      'balances', () async {
+    final (:config, :walletDir, :expected) = fixture('legacy_history');
+    final seed = seedOf(walletDir);
+    final wallet = await libEpic.openWallet(
+      config: config,
+      password: expected['password'] as String,
+      epicboxConfig: _epicbox,
+    );
+    addTearDown(() => libEpic.close(wallet: wallet));
+    expect(
+      await libEpic.getAddressInfo(
+        wallet: wallet,
+        index: 0,
+        epicboxConfig: _epicbox,
+      ),
+      expected['address'],
+    );
+
+    // Each entry against the JSON flutter_libepiccash's library gave for
+    // it, read the way flutter_libepiccash's Transaction.fromJson read it.
+    final legacyTxs = (expected['transactions'] as List<dynamic>)
+        .cast<Map<String, dynamic>>();
+    expect(legacyTxs.map((t) => t['tx_type']), [
+      'TxReceived',
+      'TxReceived',
+      'TxSent',
+      'TxSentCancelled',
+      'TxSentCreated',
+    ]);
+    final txs = await libEpic.getTransactions(
+      wallet: wallet,
+      refreshFromNode: 0,
+    );
+    expect(txs, hasLength(legacyTxs.length));
+    for (final (i, legacy) in legacyTxs.indexed) {
+      final tx = txs[i];
+      final reason = 'entry ${legacy['id']}';
+      // flutter_libepiccash read TxSentCreated as Unknown, for which none
+      // of the three checks is true.
+      final type = legacy['tx_type'] as String;
+      expect(
+        libEpic.txTypeIsReceived(tx.txType),
+        type == 'TxReceived',
+        reason: reason,
+      );
+      expect(
+        libEpic.txTypeIsSentCancelled(tx.txType),
+        type == 'TxSentCancelled',
+        reason: reason,
+      );
+      expect(
+        libEpic.txTypeIsReceiveCancelled(tx.txType),
+        isFalse,
+        reason: reason,
+      );
+      expect(tx.parentKeyId, legacy['parent_key_id'], reason: reason);
+      expect(tx.id, legacy['id'], reason: reason);
+      expect(tx.txSlateId, legacy['tx_slate_id'], reason: reason);
+      // The wallet class parses the two times. The library writes them
+      // with nanoseconds, of which Dart keeps the microseconds.
+      expect(
+        DateTime.parse(tx.creationTs),
+        DateTime.parse(legacy['creation_ts'] as String),
+        reason: reason,
+      );
+      final confirmation = legacy['confirmation_ts'] as String?;
+      if (confirmation == null) {
+        expect(tx.confirmationTs, 'null', reason: reason);
+      } else {
+        expect(
+          DateTime.parse(tx.confirmationTs),
+          DateTime.parse(confirmation),
+          reason: reason,
+        );
+      }
+      expect(tx.confirmed, legacy['confirmed'], reason: reason);
+      expect(tx.numInputs, legacy['num_inputs'], reason: reason);
+      expect(tx.numOutputs, legacy['num_outputs'], reason: reason);
+      expect(tx.amountCredited, legacy['amount_credited'], reason: reason);
+      expect(tx.amountDebited, legacy['amount_debited'], reason: reason);
+      expect(tx.fee, '${legacy['fee']}', reason: reason);
+      expect(
+        tx.ttlCutoffHeight,
+        '${legacy['ttl_cutoff_height']}',
+        reason: reason,
+      );
+      expect(tx.storedTx, '${legacy['stored_tx']}', reason: reason);
+      expect(tx.kernelExcess, '${legacy['kernel_excess']}', reason: reason);
+      expect(
+        tx.kernelLookupMinHeight,
+        legacy['kernel_lookup_min_height'],
+        reason: reason,
+      );
+      expect(tx.paymentProof, legacy['payment_proof'], reason: reason);
+      final legacyMessages =
+          ((legacy['messages'] as Map<String, dynamic>?)?['messages']
+                  as List<dynamic>?)
+              ?.cast<Map<String, dynamic>>();
+      expect(
+        tx.messages
+            ?.map(
+              (m) => {
+                'id': m.id,
+                'public_key': m.publicKey,
+                'message': m.message,
+                'message_sig': m.messageSig,
+              },
+            )
+            .toList(),
+        legacyMessages
+            ?.map(
+              (m) => {
+                'id': '${m['id']}',
+                'public_key': '${m['public_key']}',
+                'message': '${m['message']}',
+                'message_sig': '${m['message_sig']}',
+              },
+            )
+            .toList(),
+        reason: reason,
+      );
+    }
+
+    // The note of the send, as the wallet class reads it.
+    expect(txs[2].messages!.first.message, 'a note from flutter_libepiccash');
+
+    for (final confirmations in [1, 10]) {
+      final legacy =
+          expected['balances_min_conf_$confirmations'] as Map<String, dynamic>;
+      expect(
+        await libEpic.getWalletBalances(
+          wallet: wallet,
+          refreshFromNode: 0,
+          minimumConfirmations: confirmations,
+        ),
+        (
+          spendable: legacy['amount_currently_spendable'] as double,
+          pending: legacy['amount_awaiting_finalization'] as double,
+          total: legacy['total'] as double,
+          awaitingFinalization:
+              legacy['amount_awaiting_finalization'] as double,
+        ),
+        reason: '$confirmations confirmations',
+      );
+    }
+    expect(seedOf(walletDir), seed);
+  });
+}
