@@ -1669,12 +1669,20 @@ packages:
   mimblewimblecoin_native:
     dependency: "direct main"
     description:
-      path: "packages/mimblewimblecoin_native"
+      name: mimblewimblecoin_native
+      sha256: ca6c8cd6c3969486406e90bec1ca07a14baefb276dda825dbdc82a8086191657
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.0.1"
+  mimblewimblecoin_workspace:
+    dependency: "direct dev"
+    description:
+      path: "."
       ref: ba835e7ddce9399d9b173932a26b9149a5c2e896
       resolved-ref: ba835e7ddce9399d9b173932a26b9149a5c2e896
       url: "https://github.com/cypherstack/mimblewimblecoin_native.git"
     source: git
-    version: "0.0.1"
+    version: "0.0.0"
   mime:
     dependency: transitive
     description:

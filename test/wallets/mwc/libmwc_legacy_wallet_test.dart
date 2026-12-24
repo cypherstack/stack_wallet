@@ -1,7 +1,7 @@
 // Opens wallets that flutter_libmwc's library wrote, through libMwc and the
 // real mimblewimblecoin_native library, and compares what they show with
 // what flutter_libmwc showed. The wallets and flutter_libmwc's answers
-// (expected.json) are the test fixtures of mimblewimblecoin_native.
+// (expected.json) live in the Git workspace, outside the pub.dev archive.
 import 'dart:convert';
 import 'dart:io';
 
@@ -16,10 +16,14 @@ Directory _fixtures() {
               as Map<String, dynamic>)['packages']
           as List<dynamic>;
   final package = packages.cast<Map<String, dynamic>>().singleWhere(
-    (e) => e['name'] == 'mimblewimblecoin_native',
+    (e) => e['name'] == 'mimblewimblecoin_workspace',
   );
-  final root = packageConfig.absolute.uri.resolve('${package['rootUri']}/');
-  return Directory.fromUri(root.resolve('test/fixtures/'));
+  final root = Directory.fromUri(
+    packageConfig.absolute.uri.resolve(package['rootUri'] as String),
+  );
+  return Directory.fromUri(
+    root.uri.resolve('packages/mimblewimblecoin_native/test/fixtures/'),
+  );
 }
 
 void _copy(Directory from, Directory to) {
