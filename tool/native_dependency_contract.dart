@@ -6,7 +6,7 @@ const dnixPackageNames = {
   'frostdart',
   'tor_ffi_plugin',
   'epic_native',
-  'flutter_libmwc',
+  'mimblewimblecoin_native',
   'grin_native',
 };
 

@@ -1049,15 +1049,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.13.1"
-  flutter_libmwc:
-    dependency: "direct main"
-    description:
-      path: "."
-      ref: "733e46e6a01717aab7f7d816b6c9387f14484216"
-      resolved-ref: "733e46e6a01717aab7f7d816b6c9387f14484216"
-      url: "https://github.com/cypherstack/flutter_libmwc.git"
-    source: git
-    version: "0.1.0"
   flutter_libsparkmobile:
     dependency: "direct main"
     description:
@@ -1675,6 +1666,15 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.19.0"
+  mimblewimblecoin_native:
+    dependency: "direct main"
+    description:
+      path: "packages/mimblewimblecoin_native"
+      ref: "6a13b800f9225e0724c69bfb8767f738b3f09c22"
+      resolved-ref: "6a13b800f9225e0724c69bfb8767f738b3f09c22"
+      url: "https://github.com/cypherstack/mimblewimblecoin_native.git"
+    source: git
+    version: "0.0.1"
   mime:
     dependency: transitive
     description:
