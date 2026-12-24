@@ -45,8 +45,9 @@ void main() {
   /// A copy of the wallet [name], the configuration JSON the wallet class
   /// would build for it, and flutter_libepiccash's answers.
   ({String config, Directory walletDir, Map<String, dynamic> expected}) fixture(
-    String name,
-  ) {
+    String name, {
+    String node = 'http://127.0.0.1:1',
+  }) {
     final source = Directory(p.join(_fixtures().path, name));
     final walletDir = Directory(p.join(temp.path, name));
     _copy(Directory(p.join(source.path, 'wallet')), walletDir);
@@ -54,7 +55,7 @@ void main() {
       config: jsonEncode({
         'wallet_dir': walletDir.path,
         // Nothing here contacts the node.
-        'check_node_api_http_addr': 'http://127.0.0.1:1',
+        'check_node_api_http_addr': node,
         // The wallet class always writes this.
         'chain': 'mainnet',
         'account': 'default',
@@ -138,6 +139,47 @@ void main() {
     await libEpic.close(wallet: wallet);
     expect(await libEpic.deleteWallet(config: config), 'deleted');
     expect(walletDir.existsSync(), isFalse);
+  });
+
+  test('a wallet whose node was saved without http:// opens, and only its '
+      'calls to the node fail', () async {
+    // What the wallet class builds from the host "epic.example.com" and the
+    // port 3413. flutter_libepiccash opened a wallet with it.
+    final (:config, :walletDir, :expected) = fixture(
+      'legacy_empty',
+      node: Uri.parse('epic.example.com').replace(port: 3413).toString(),
+    );
+    final wallet = await libEpic.openWallet(
+      config: config,
+      password: expected['password'] as String,
+      epicboxConfig: _epicbox,
+    );
+    addTearDown(() => libEpic.close(wallet: wallet));
+
+    expect(
+      await libEpic.getAddressInfo(
+        wallet: wallet,
+        index: 0,
+        epicboxConfig: _epicbox,
+      ),
+      expected['address'],
+    );
+    expect(
+      await libEpic.getWalletBalances(
+        wallet: wallet,
+        refreshFromNode: 0,
+        minimumConfirmations: 10,
+      ),
+      (spendable: 0.0, pending: 0.0, total: 0.0, awaitingFinalization: 0.0),
+    );
+    await expectLater(
+      libEpic.scanOutputs(wallet: wallet, startHeight: 0, numberOfBlocks: 1),
+      throwsA(anything),
+    );
+    await expectLater(
+      libEpic.getChainHeight(config: config),
+      throwsA(anything),
+    );
   });
 
   test('a wallet flutter_libepiccash used shows the same history and '

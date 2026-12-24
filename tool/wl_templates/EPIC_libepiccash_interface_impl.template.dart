@@ -85,7 +85,22 @@ Future<T> _call<T>(Future<T> Function() body) async {
   }
 }
 
-typedef _Config = ({String key, epic.EpicWalletConfig wallet});
+/// [nodeUrl] is the node's address as the wallet class wrote it.
+typedef _Config = ({String key, String nodeUrl, epic.EpicWalletConfig wallet});
+
+/// What a wallet is opened with when its node's address is no URL. Nothing
+/// connects to it: the wallet's network is turned off.
+const _noNodeUrl = 'http://node.invalid';
+
+/// Whether the library takes [url] for a node: an http(s) URL with a host
+/// and without credentials.
+bool _isNodeUrl(String url) {
+  final uri = Uri.tryParse(url.trim());
+  return uri != null &&
+      (uri.isScheme('http') || uri.isScheme('https')) &&
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty;
+}
 
 /// Reads the configuration JSON the wallet class builds, as
 /// flutter_libepiccash's library did: the node API secret is the first line
@@ -99,15 +114,30 @@ Future<_Config> _readConfig(String config) async {
     final lines = await secretFile.readAsLines();
     if (lines.isNotEmpty && lines.first.isNotEmpty) secret = lines.first;
   }
+  final nodeUrl = json['check_node_api_http_addr'] as String;
+  // flutter_libepiccash's library took any text for its node, and with one
+  // that is no URL (a host saved without http://) a wallet opened and its
+  // calls to the node failed. The package does not open a wallet on such
+  // an address, so the wallet gets its network turned off, which fails
+  // the same calls.
+  final usable = _isNodeUrl(nodeUrl);
+  if (!usable) {
+    Logging.instance.w(
+      'The Epic Cash node address is not an http(s) URL: the wallet is used '
+      'without a node',
+    );
+  }
   return (
     key: p.canonicalize(walletDir),
+    nodeUrl: nodeUrl,
     wallet: epic.EpicWalletConfig(
       walletDir: walletDir,
       // flutter_libepiccash's library read "chain" and never applied it:
       // every wallet ran with the rules of mainnet.
       network: epic.EpicNetwork.mainnet,
-      nodeUrl: json['check_node_api_http_addr'] as String,
+      nodeUrl: usable ? nodeUrl : _noNodeUrl,
       nodeApiSecret: secret,
+      networkEnabled: usable,
     ),
   );
 }
@@ -362,7 +392,7 @@ final class _LibEpicCashInterfaceImpl extends LibEpicCashInterface {
     try {
       final parsed = await _readConfig(config);
       final node = await _backend.testNodeConnection(
-        nodeUrl: parsed.wallet.nodeUrl,
+        nodeUrl: parsed.nodeUrl,
         apiSecret: parsed.wallet.nodeApiSecret,
         network: parsed.wallet.network,
       );
@@ -540,7 +570,7 @@ final class _LibEpicCashInterfaceImpl extends LibEpicCashInterface {
       await open.api.updateNetwork(
         nodeUrl: parsed.wallet.nodeUrl,
         apiSecret: parsed.wallet.nodeApiSecret,
-        networkEnabled: true,
+        networkEnabled: parsed.wallet.networkEnabled,
       );
       open.epicboxConfig = epicboxConfig;
       return open;

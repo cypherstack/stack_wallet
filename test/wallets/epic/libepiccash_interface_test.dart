@@ -413,9 +413,13 @@ void main() {
   String dir(String name) => p.join(temp.path, name);
 
   /// The configuration JSON the wallet class builds for a wallet.
-  String config(String name, {String chain = 'mainnet'}) => jsonEncode({
+  String config(
+    String name, {
+    String chain = 'mainnet',
+    String node = 'https://node.example:3413',
+  }) => jsonEncode({
     'wallet_dir': dir(name),
-    'check_node_api_http_addr': 'https://node.example:3413',
+    'check_node_api_http_addr': node,
     'chain': chain,
     'account': 'default',
     'api_listen_port': 3413,
@@ -514,6 +518,53 @@ void main() {
         ),
         _throwsLegacy(_legacyError),
       );
+    });
+
+    test('a node address that is no URL opens the wallet without a node, as '
+        'flutter_libepiccash opened it', () async {
+      // What the wallet class builds from a host saved without a scheme,
+      // and addresses the library refuses.
+      for (final node in [
+        '//:3413/epic.example.com',
+        'epic.example.com',
+        'ftp://node.example:3413',
+        'https://user:secret@node.example:3413',
+        '',
+      ]) {
+        backend = _FakeBackend();
+        libEpicBackend = backend;
+        final first = await libEpic.openWallet(
+          config: config('a', node: node),
+          password: 'right',
+          epicboxConfig: _epicbox,
+        );
+        final call = backend.opened.single;
+        expect(call.config.networkEnabled, isFalse, reason: node);
+        expect(call.config.nodeUrl, 'http://node.invalid', reason: node);
+
+        // Opened again, it stays without one.
+        await libEpic.openWallet(
+          config: config('a', node: node),
+          password: 'right',
+          epicboxConfig: _epicbox,
+        );
+        expect(backend.wallet(dir('a')).networkUpdates.single, (
+          nodeUrl: 'http://node.invalid',
+          apiSecret: null,
+          enabled: false,
+        ), reason: node);
+
+        // The chain height is asked of the address as it is, which fails
+        // in the library.
+        await libEpic.getChainHeight(config: config('a', node: node));
+        expect(backend.nodeTests.single.nodeUrl, node);
+        await libEpic.close(wallet: first);
+      }
+
+      // A node the wallet can use again is taken up at the next open.
+      await open('b');
+      expect(backend.opened.last.config.networkEnabled, isTrue);
+      expect(backend.opened.last.config.nodeUrl, 'https://node.example:3413');
     });
 
     test('a wrong password does not open a wallet', () async {
