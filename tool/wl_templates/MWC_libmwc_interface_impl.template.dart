@@ -718,13 +718,12 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
 
   @override
   void stopMwcMqsListener() {
-    // Stops whichever listener a wallet here started.
-    final owner = _listenerWallet;
-    if (owner == null) return;
+    // A start can still be waiting for its relay. Read the owner in
+    // queue order, after that start has registered its listener.
     unawaited(
       _listenerMutex
           .protect(() async {
-            if (_listenerId == null || _listenerWallet != owner) return;
+            if (_listenerId == null || _listenerWallet == null) return;
             await _stopCurrentListener();
           })
           .then<void>(

@@ -42,6 +42,7 @@ class _FakeWallet implements mwc.MwcWalletApi {
 
   Object? error;
   Object? estimateError;
+  Completer<void>? startup;
   Object? listenerError;
   bool posted = true;
   int nextListenerId = 7;
@@ -207,6 +208,7 @@ class _FakeWallet implements mwc.MwcWalletApi {
     int? mqsPort,
   }) async {
     listenerStarts.add((domain: mqsDomain, port: mqsPort));
+    await startup?.future;
     final e = listenerError;
     if (e != null) throw e;
     return mwc.MwcListenerInfo(id: nextListenerId++, walletHandle: 1);
@@ -1172,6 +1174,20 @@ void main() {
   });
 
   group('the MWCMQS listener', () {
+    test('a stop during listener startup waits for that start', () async {
+      final handle = await open('a');
+      final wallet = backend.wallet(dir('a'));
+      final startup = Completer<void>();
+      wallet.startup = startup;
+      libMwc.startMwcMqsListener(wallet: handle, mwcmqsConfig: _relay);
+      await settle();
+      expect(wallet.listenerStarts, hasLength(1));
+      libMwc.stopMwcMqsListener();
+      startup.complete();
+      await settle();
+      expect(backend.stops, [7]);
+    });
+
     test('a start uses the relay of the configuration', () async {
       final handle = await open('a');
       libMwc.startMwcMqsListener(wallet: handle, mwcmqsConfig: _relay);
