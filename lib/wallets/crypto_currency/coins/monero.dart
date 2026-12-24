@@ -56,33 +56,35 @@ class Monero extends CryptonoteCurrency {
 
   @override
   bool validateAddress(String address) {
-    if (address.contains("111")) {
+    final mainnet = network == CryptoCurrencyNetwork.main;
+    if (mainnet && !csMonero.validateAddress(address, 0)) return false;
+
+    // Preserve wallet2's handling of legacy mainnet addresses. Only modern
+    // standard/subaddresses and integrated addresses use these Base58 sizes.
+    if (address.length != 95 && address.length != 106) return mainnet;
+
+    try {
+      final decoded = XmrAddrDecoder().decode(address);
+      // A zero key can yield runs of "1", but valid keys and payment IDs can
+      // also contain those characters. Inspect the keys themselves.
+      if (decoded.publicSpendKey.every((byte) => byte == 0) ||
+          decoded.publicViewKey.every((byte) => byte == 0)) {
+        return false;
+      }
+      if (mainnet) return true;
+
+      // The pinned monero_c uses wallet2's bool testnet overload, so check
+      // stagenet prefixes and round-trip the keys and spelling here.
+      return const [0x18, 0x19, 0x24].contains(decoded.netVersion) &&
+          address ==
+              XmrAddrEncoder().encode(
+                pubSpendKey: decoded.publicSpendKey,
+                pubViewKey: decoded.publicViewKey,
+                netVarBytes: [decoded.netVersion],
+                paymentId: decoded.paymentId,
+              );
+    } catch (_) {
       return false;
-    }
-    switch (network) {
-      case CryptoCurrencyNetwork.main:
-        return csMonero.validateAddress(address, 0);
-      case CryptoCurrencyNetwork.stage:
-        // monero_c hands its int nettype to wallet2's addressValid(str, bool
-        // testnet), so csMonero checks every other network as testnet.
-        if (address.length > 106) return false;
-        try {
-          final decoded = XmrAddrDecoder().decode(address);
-          // Standard, integrated and subaddress. Encoding the keys again
-          // checks them and rejects any other spelling of the address.
-          return const [0x18, 0x19, 0x24].contains(decoded.netVersion) &&
-              address ==
-                  XmrAddrEncoder().encode(
-                    pubSpendKey: decoded.publicSpendKey,
-                    pubViewKey: decoded.publicViewKey,
-                    netVarBytes: [decoded.netVersion],
-                    paymentId: decoded.paymentId,
-                  );
-        } catch (_) {
-          return false;
-        }
-      default:
-        throw Exception("Unsupported network: $network");
     }
   }
 

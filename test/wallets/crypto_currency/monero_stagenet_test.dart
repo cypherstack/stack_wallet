@@ -41,6 +41,9 @@ void main() {
       // integrated
       "5BaGMgVXuN2Vp94FTL8a7ZF1necALFgyrf5iEq1qimCQdpRkCnvYsDiHXFKFs1mgx"
           "kXqkpNQ7jGmk54sDTXM462vd8WWVLS5NRL1xFubBN",
+      // A valid "111" in the encoding (payment ID 0088000000000000).
+      "5BaGMgVXuN2Vp94FTL8a7ZF1necALFgyrf5iEq1qimCQdpRkCnvYsDiHXFKFs1mgx"
+          "kXqkpNQ7jGmk54sDTXM462vd8VTjMW5Eb9111zd9P",
     ]) {
       expect(coin.validateAddress(valid), isTrue, reason: valid);
     }
@@ -60,6 +63,11 @@ void main() {
       // a spend key that is not a curve point, under a good checksum
       "5BVcsJzWHY2jpXCZedGfVQjpXCZedGfVQjpXCZedGfVQjfyHh3ap9apHXFKFs1mgx"
           "kXqkpNQ7jGmk54sDTXM462vRNiazR6",
+      // Correct checksum but an all-zero spend key or view key.
+      "51q9LNeqbRR111111111111111111111111111111111129m9Cn36MvHXFKFs1mgx"
+          "kXqkpNQ7jGmk54sDTXM462vRReo1kE",
+      "51sbLsg3J6WVp94FTL8a7ZF1necALFgyrf5iEq1qimCQdoGz4b9Wmro1111111111"
+          "1111111111111111111111111pu2Dj",
       // one wrong character, one missing
       standard.replaceRange(10, 11, "Z"),
       standard.substring(1),
