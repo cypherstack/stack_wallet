@@ -195,7 +195,8 @@ Future<void> _stopListener(_OpenWallet open) async {
       final stop = await _backend.stopListener(listener.id);
       if (!stop.stopped) {
         // It is in the middle of a slate and stays registered. The next
-        // stop or start waits for it again.
+        // stop or start waits for it again. Until the slate is done it
+        // keeps the wallet's directory.
         Logging.instance.w('Epicbox listener ${listener.id} is still stopping');
         return;
       }
@@ -671,15 +672,28 @@ final class _LibEpicCashInterfaceImpl extends LibEpicCashInterface {
     // flutter_libepiccash never threw its BadEpicHttpAddressException, so
     // BadHttpAddressException is not thrown here either.
     return _call(() async {
-      final slate = await _open(wallet).api.send(
-        _sendArgs(
-          amount: amount,
-          minimumConfirmations: minimumConfirmations,
-          selectionStrategyIsAll: selectionStrategyIsAll != 0,
-          message: message,
-        ),
-        address: address,
-      );
+      final epic.EpicSlate slate;
+      try {
+        slate = await _open(wallet).api.send(
+          _sendArgs(
+            amount: amount,
+            minimumConfirmations: minimumConfirmations,
+            selectionStrategyIsAll: selectionStrategyIsAll != 0,
+            message: message,
+          ),
+          address: address,
+        );
+      } on epic.EpicException catch (e) {
+        if (e.slateId == null) rethrow;
+        // The other wallet answered and this wallet recorded the send
+        // before it failed, as when the node does not take the
+        // transaction. The wallet class shows this text and lists the
+        // transaction at its next refresh.
+        throw _EpicError(
+          '${e.message}. The transaction is in the wallet as unconfirmed '
+          'and holds its funds until it is cancelled.',
+        );
+      }
       return (commitId: slate.commitId ?? '', slateId: slate.slateId);
     });
   }

@@ -347,7 +347,11 @@ class _FakeBackend implements epic.EpicWalletBackend {
   @override
   Future<epic.EpicListenerStop> stopListener(int listenerId) async {
     stops.add(listenerId);
-    if (!stopSucceeds) return const epic.EpicListenerStop(stopped: false);
+    if (!stopSucceeds) {
+      // As the library does: it is in the middle of a slate.
+      statuses[listenerId] = epic.EpicListenerStatus.stopping;
+      return const epic.EpicListenerStop(stopped: false);
+    }
     statuses.remove(listenerId);
     for (final wallet in wallets.values) {
       if (wallet.listener?.id != listenerId) continue;
@@ -1193,6 +1197,24 @@ void main() {
               .having((e) => e.toString(), 'text', _legacyError),
         ),
       );
+
+      // A send that failed after the wallet recorded it says so.
+      backend.wallet(dir('a')).error = _error(9, details: {'slate_id': 'kept'});
+      await expectLater(
+        libEpic.txHttpSend(
+          wallet: wallet,
+          selectionStrategyIsAll: 0,
+          minimumConfirmations: 3,
+          message: '',
+          amount: 150000000,
+          address: 'https://peer.example:3415',
+        ),
+        _throwsLegacy(
+          'EpicWalletException: $_message. The transaction is in the wallet '
+          'as unconfirmed and holds its funds until it is cancelled. '
+          '(code: FFI_ERROR)',
+        ),
+      );
     });
 
     test('receiving returns the answer slate', () async {
@@ -1439,7 +1461,7 @@ void main() {
       await libEpic.stopEpicboxListener(wallet: wallet);
 
       expect(backend.stops, [7]);
-      expect(await libEpic.isEpicboxListenerRunning(wallet: wallet), isTrue);
+      expect(await libEpic.isEpicboxListenerRunning(wallet: wallet), isFalse);
     });
   });
 }
