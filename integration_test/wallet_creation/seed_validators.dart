@@ -10,6 +10,7 @@ import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/impl/epiccash_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/grin_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/mimblewimblecoin_wallet.dart';
+import 'package:stackwallet/wallets/wallet/impl/monero_wallet.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/cryptonote_wallet.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/lib_xelis_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
@@ -92,13 +93,11 @@ Future<void> verifyRecoveryIdentity(
     try {
       final String address;
       if (coin is Monero) {
-        probe = await csMonero.getRestoredWallet(
-          walletId: 'creation-probe',
+        probe = await (original as MoneroWallet).getRestoredWallet(
           path: file,
           password: password,
           mnemonic: phrase,
           seedOffset: '',
-          network: 0,
         );
         address = await csMonero.getAddress(probe);
       } else if (coin is Wownero) {
