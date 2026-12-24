@@ -945,8 +945,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/epic_native"
-      ref: "4e1bca1ed35c2a2fafcd2962333f431a29c65bb8"
-      resolved-ref: "4e1bca1ed35c2a2fafcd2962333f431a29c65bb8"
+      ref: "385288d88722da562ea6951badc3132bf5c27b79"
+      resolved-ref: "385288d88722da562ea6951badc3132bf5c27b79"
       url: "https://github.com/cypherstack/epic_native.git"
     source: git
     version: "0.0.1"
