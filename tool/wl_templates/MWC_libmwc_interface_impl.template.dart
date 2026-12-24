@@ -704,6 +704,12 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
           .scan(startHeight: startHeight, blockCount: numberOfBlocks);
       return result.scannedHeight;
     } catch (e) {
+      if (e is mwc.MwcException &&
+          e.details?['reason'] == 'scan_tip_unavailable') {
+        // flutter_libmwc used one error for an unreachable node and a zero tip.
+        throw 'Libmwc.scanOutputs failed: Exception: Error Generic error, '
+            'Unable to scan, could not determine chain height';
+      }
       throw _failure("Libmwc.scanOutputs failed: ", "", e);
     }
   }

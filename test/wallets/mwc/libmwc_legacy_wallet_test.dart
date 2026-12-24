@@ -49,7 +49,7 @@ void main() {
     return (
       config: jsonEncode({
         'wallet_dir': walletDir.path,
-        // Nothing here contacts the node.
+        // Only the offline scan test should contact this address.
         'check_node_api_http_addr': 'http://127.0.0.1:1',
         'chain': chain,
         'account': 'default',
@@ -106,6 +106,13 @@ void main() {
         minimumConfirmations: 10,
       ),
       (spendable: 0.0, pending: 0.0, total: 0.0, awaitingFinalization: 0.0),
+    );
+    await expectLater(
+      libMwc.scanOutputs(wallet: wallet, startHeight: 1, numberOfBlocks: 10),
+      throwsA(
+        'Libmwc.scanOutputs failed: Exception: Error Generic error, '
+        'Unable to scan, could not determine chain height',
+      ),
     );
     expect(seedOf(walletDir), seed);
 
