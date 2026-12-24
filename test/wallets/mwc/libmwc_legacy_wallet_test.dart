@@ -255,7 +255,7 @@ void main() {
     );
   });
 
-  test('a node that serves only get_tip supplies the chain height', () async {
+  Future<({HttpServer server, List<String> calls})> tipNode() async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     final calls = <String>[];
@@ -280,6 +280,47 @@ void main() {
       );
       await request.response.close();
     });
+    return (server: server, calls: calls);
+  }
+
+  test('an empty send form quotes the legacy fee without spending', () async {
+    final (:server, :calls) = await tipNode();
+    final (:config, :expected, walletDir: _) = fixture(
+      'legacy_history',
+      'usertesting',
+    );
+    final nodeConfig = jsonDecode(config) as Map<String, dynamic>;
+    nodeConfig['check_node_api_http_addr'] = 'http://127.0.0.1:${server.port}';
+    final json = jsonEncode(nodeConfig);
+    final wallet = await libMwc.openWallet(
+      config: json,
+      password: expected['password'] as String,
+    );
+    addTearDown(() => libMwc.deleteWallet(wallet: wallet, config: json));
+    // Quotes from flutter_libmwc at the same tip and one confirmation.
+    for (final amount in [0, 1, 1000000000]) {
+      expect(
+        await libMwc.getTransactionFees(
+          wallet: wallet,
+          amount: amount,
+          minimumConfirmations: 1,
+          available: 5000000000,
+        ),
+        (fee: 8000000, total: 5000000000, strategyUseAll: false),
+        reason: 'amount $amount',
+      );
+    }
+    // The node client can reuse a recent tip between quotes.
+    expect(calls, isNotEmpty);
+    expect(calls, everyElement('get_tip'));
+    expect(
+      await libMwc.getTransactions(wallet: wallet, refreshFromNode: 0),
+      hasLength((expected['transactions'] as List).length),
+    );
+  });
+
+  test('a node that serves only get_tip supplies the chain height', () async {
+    final (:server, :calls) = await tipNode();
     final config = jsonEncode({
       'wallet_dir': temp.path,
       'chain': 'mainnet',

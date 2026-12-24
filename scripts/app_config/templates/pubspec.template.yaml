@@ -62,7 +62,7 @@ dependencies:
 #    git:
 #      url: https://github.com/cypherstack/mimblewimblecoin_native.git
 #      path: packages/mimblewimblecoin_native
-#      ref: e58a5a92f0d005c68f7dcced2620055eb6afb9f5
+#      ref: e05eaacc567c63d0f47334330f956fd4884c112d
 # %%END_ENABLE_MWC%%
 
 # Every app imports the Grin API. Only apps with GRIN enable the native hook.
