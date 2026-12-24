@@ -811,7 +811,7 @@ void main() {
           isA<Exception>().having(
             (e) => '$e',
             'text',
-            'Exception: Error initializing slate: Error $_message',
+            'Exception: Error initializing slate: Error: $_message',
           ),
         ),
       );

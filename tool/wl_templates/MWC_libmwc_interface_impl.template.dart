@@ -801,7 +801,7 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
       );
       return slate.slateJson;
     } on mwc.MwcException catch (e) {
-      throw Exception('Error initializing slate: ${_nativeError(e)}');
+      throw Exception('Error initializing slate: ${_nativeError(e, prefix: 'Error:')}');
     }
   }
 
