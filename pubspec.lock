@@ -1670,8 +1670,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/mimblewimblecoin_native"
-      ref: e05eaacc567c63d0f47334330f956fd4884c112d
-      resolved-ref: e05eaacc567c63d0f47334330f956fd4884c112d
+      ref: "6a13b800f9225e0724c69bfb8767f738b3f09c22"
+      resolved-ref: "6a13b800f9225e0724c69bfb8767f738b3f09c22"
       url: "https://github.com/cypherstack/mimblewimblecoin_native.git"
     source: git
     version: "0.0.1"
