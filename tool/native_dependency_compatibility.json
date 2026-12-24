@@ -1,5 +1,8 @@
 {
-  "_comment": "Temporary Xcode release-build compatibility for exact package commits that pin only the version. Prefer toolchains.xcodeBuild upstream. New commits must be reviewed; never copy these records automatically.",
+  "_comment": "Review each hosted version against its exact source before recording it. Prefer toolchains.xcodeBuild upstream. Review new Xcode compatibility records for each commit.",
+  "hostedSources": {
+    "epic_native@0.0.1": "https://github.com/cypherstack/epic_native/tree/37ac6d49ab41f46f5bb7230ed9099e7e5b8fe4a7/packages/epic_native"
+  },
   "xcodeBuilds": {
     "437278b3d12b6a3c9141d1ec785f9247cb099ce7": { "version": "27.0", "build": "27A266a" },
     "f364e3077edb806c29c41f73cf11bd41c7cf1907": { "version": "27.0", "build": "27A266a" },

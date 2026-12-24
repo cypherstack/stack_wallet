@@ -12,10 +12,11 @@ or hash failure stops the hook. Source mode can reuse outputs already in the
 Nix store; it does not download a second copy of the release just to compare
 hashes.
 
-The package Git revisions in the pubspec template and `pubspec.lock` pin the
-recipes and expected hashes. **Stack Wallet does not need its own `dnix.lock`
-or flake.** Updating a package means updating its Git revision and resolving
-`pubspec.lock`; there are no app-level prebuilt manifest URLs to maintain.
+The pubspec template and `pubspec.lock` pin each package to a Git commit or
+an exact pub.dev version. Each package supplies its own recipe and hashes.
+Stack Wallet uses `epic_native` from pub.dev. Its development
+dependency on `epic_workspace` supplies the legacy wallet fixtures
+from Git so the upgrade tests can run offline after `flutter pub get`.
 
 `build_app.sh` writes the selected mode into the generated `pubspec.yaml`, with
 entries for all five packages. Settings for packages the selected app doesn't
@@ -39,12 +40,12 @@ mode skips hash verification. Remove the reported overrides and run
 
 After changing local dependency overrides or resolving packages separately,
 rerun `dart tool/check_native_overrides.dart <app>` before building. This check
-covers the selected Git pins and the existing package resolution; an old
-resolution may need refreshing too. Direct Flutter commands don't run it.
+covers the selected Git and pub.dev pins and the existing package resolution.
+Direct Flutter commands don't run it.
 
 ## Local checkouts of dnix packages
 
-Normal builds use the pinned Git packages. If you explicitly override a package
+Normal builds use the pinned packages. If you explicitly override a package
 with a local checkout, that package's `dnix.lock` must be present for verified
 builds. Without it, dnix falls back to `dev` and skips hash verification even
 when source or prebuilt mode is selected. The override check does not check for
@@ -106,7 +107,10 @@ each exact Git revision. Updating a revision requires either an upstream
 build-number pin or a reviewed compatibility entry. The configuration check
 reads only the packages enabled for the selected app; the setup helper reads
 all five. On a fresh checkout, the metadata is downloaded from the pinned
-GitHub commits when it isn't in the pub cache.
+GitHub commits when it isn't in the pub cache. When updating a pub.dev
+version, compare its `dnix.json` and `dnix.lock` with the release source,
+record that commit under `hostedSources` in the compatibility file, and run
+`flutter pub get` to refresh the lockfile.
 
 ## CI and Docker images
 

@@ -82,6 +82,49 @@ void main() {
     }
   });
 
+  test(
+    'Epic reads the hosted cache and uses its reviewed source before pub get',
+    () {
+      final epic = readNativeDependencies(project)
+          .singleWhere((dependency) => dependency.name == 'epic_native');
+      expect(epic.hostedVersion, '0.0.1');
+      expect(
+        epic.metadataUri.toString(),
+        'https://raw.githubusercontent.com/cypherstack/epic_native/'
+        '${epic.revision}/packages/epic_native/dnix.json',
+      );
+      final override = File.fromUri(
+        cache.uri.resolve('hosted/pub.dev/epic_native-0.0.1/.dnix-build'),
+      );
+      override.parent.createSync(recursive: true);
+      override.writeAsStringSync('dev');
+      final environment = {'PUB_CACHE': cache.path};
+      expect(
+        nativeBuildOverrides(project, 'stack_wallet', environment: environment),
+        [override.path],
+      );
+      for (final app in ['stack_duo', 'campfire']) {
+        expect(
+          nativeBuildOverrides(project, app, environment: environment),
+          isEmpty,
+        );
+      }
+    },
+  );
+
+  test('hosted pins reject ranges and versions without a reviewed source', () {
+    final template = File.fromUri(
+      project.uri.resolve('scripts/app_config/templates/pubspec.template.yaml'),
+    );
+    final original = template.readAsStringSync();
+    for (final version in ['^0.0.1', '0.0.2']) {
+      template.writeAsStringSync(
+        original.replaceFirst('epic_native: 0.0.1', 'epic_native: $version'),
+      );
+      expect(() => readNativeDependencies(project), throwsFormatException);
+    }
+  });
+
   test('a path after the ref cannot silently select the repository root', () {
     final template = File.fromUri(
       project.uri.resolve('scripts/app_config/templates/pubspec.template.yaml'),
