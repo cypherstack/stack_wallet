@@ -282,14 +282,16 @@ class _FakeBackend implements mwc.MwcWalletBackend {
     required String nodeUrl,
     String? apiSecret,
     required mwc.MwcNetwork network,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<mwc.MwcChainTip> getNodeTip({
+    required String nodeUrl,
+    String? apiSecret,
+    required mwc.MwcNetwork network,
   }) async {
     nodeTests.add((nodeUrl: nodeUrl, apiSecret: apiSecret, network: network));
-    return const mwc.MwcNodeInfo(
-      nodeVersion: '5.3.7',
-      blockHeaderVersion: 2,
-      height: 2500000,
-      hash: 'tip',
-    );
+    return const mwc.MwcChainTip(height: 2500000, hash: 'tip');
   }
 
   @override

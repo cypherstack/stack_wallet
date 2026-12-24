@@ -259,4 +259,50 @@ void main() {
       greaterThan(0),
     );
   });
+
+  test('a node that serves only get_tip supplies the chain height', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final calls = <String>[];
+    server.listen((request) async {
+      final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+      calls.add(body['method'] as String);
+      request.response.write(
+        jsonEncode({
+          'jsonrpc': '2.0',
+          'id': body['id'],
+          'result': body['method'] == 'get_tip'
+              ? {
+                  'Ok': {
+                    'height': 75,
+                    'last_block_pushed': 'a',
+                    'prev_block_to_last': 'b',
+                    'total_difficulty': 76,
+                  },
+                }
+              : {'Err': 'unsupported'},
+        }),
+      );
+      await request.response.close();
+    });
+    final config = jsonEncode({
+      'wallet_dir': temp.path,
+      'chain': 'mainnet',
+      'account': 'default',
+      'check_node_api_http_addr': 'http://127.0.0.1:${server.port}',
+    });
+    expect(await libMwc.getChainHeight(config: config), 75);
+    expect(calls, ['get_tip']);
+    await server.close(force: true);
+    await expectLater(
+      libMwc.getChainHeight(config: config),
+      throwsA(
+        startsWith(
+          'Error getting chain height : FormatException: '
+          'Invalid radix-10 number (at character 1)\n'
+          'Error Client Callback Error, Error calling get_tip:',
+        ),
+      ),
+    );
+  });
 }

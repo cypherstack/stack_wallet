@@ -462,12 +462,20 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
   Future<int> getChainHeight({required String config}) async {
     try {
       final parsed = await _readConfig(config);
-      final node = await _backend.testNodeConnection(
+      final node = await _backend.getNodeTip(
         nodeUrl: parsed.wallet.nodeUrl,
         apiSecret: parsed.wallet.nodeApiSecret,
         network: parsed.wallet.network,
       );
       return node.height;
+    } on mwc.MwcNodeException catch (e) {
+      // flutter_libmwc parsed the native answer as an integer, even on error.
+      final error = FormatException(
+        'Invalid radix-10 number',
+        _nativeError(e),
+        0,
+      );
+      throw "Error getting chain height : $error";
     } catch (e) {
       throw "Error getting chain height : $e";
     }
@@ -801,7 +809,9 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
       );
       return slate.slateJson;
     } on mwc.MwcException catch (e) {
-      throw Exception('Error initializing slate: ${_nativeError(e, prefix: 'Error:')}');
+      throw Exception(
+        'Error initializing slate: ${_nativeError(e, prefix: 'Error:')}',
+      );
     }
   }
 
