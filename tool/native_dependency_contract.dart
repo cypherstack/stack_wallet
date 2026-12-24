@@ -5,7 +5,7 @@ import 'dart:io';
 const dnixPackageNames = {
   'frostdart',
   'tor_ffi_plugin',
-  'flutter_libepiccash',
+  'epic_native',
   'flutter_libmwc',
   'grin_native',
 };
@@ -23,14 +23,18 @@ class NativeDependency {
     this.repository,
     this.revision, {
     this.path,
+    this.hostedVersion,
   });
   final String name;
   final String repository;
   final String revision;
   final String? path;
+  final String? hostedVersion;
 
   String get _subdirectory => path == null ? '' : '$path/';
-  String get cachePath => 'git/$repository-$revision/$_subdirectory';
+  String get cachePath => hostedVersion == null
+      ? 'git/$repository-$revision/$_subdirectory'
+      : 'hosted/pub.dev/$name-$hostedVersion/';
 
   Uri get metadataUri => Uri.https(
     'raw.githubusercontent.com',
@@ -41,16 +45,60 @@ class NativeDependency {
       Directory.fromUri(cache.uri.resolve(cachePath));
 }
 
-/// Read just the fixed Git dependency blocks, not arbitrary YAML. Fail closed
+Map<String, dynamic> _readCompatibility(Directory project) => jsonDecode(
+  File.fromUri(project.uri.resolve('tool/native_dependency_compatibility.json'))
+      .readAsStringSync(),
+) as Map<String, dynamic>;
+
+/// Read only exact pub.dev versions and Git commit pins. Fail closed
 /// if their structure changes; this script cannot depend on package:yaml yet.
-List<NativeDependency> readNativeDependencies(Directory project) {
+List<NativeDependency> readNativeDependencies(
+  Directory project, {
+  Map<String, dynamic>? compatibility,
+}) {
+  final sources =
+      (compatibility ?? _readCompatibility(project))['hostedSources']
+          as Map<String, dynamic>;
   final template = File.fromUri(
     project.uri.resolve('scripts/app_config/templates/pubspec.template.yaml'),
   ).readAsStringSync().replaceAll(RegExp(r'^#', multiLine: true), '');
-  return [for (final name in dnixPackageNames) _readDependency(template, name)];
+  return [
+    for (final name in dnixPackageNames)
+      _readDependency(template, name, sources),
+  ];
 }
 
-NativeDependency _readDependency(String template, String name) {
+NativeDependency _readDependency(
+  String template,
+  String name,
+  Map<String, dynamic> sources,
+) {
+  final version = RegExp(
+    '^  $name: '
+    r'(\d+\.\d+\.\d+)(?:[ \t]+#[^\r\n]*)?\r?$',
+    multiLine: true,
+  ).firstMatch(template)?[1];
+  if (version != null) {
+    // On a fresh checkout we need dnix.json before pub has fetched the archive.
+    final source = RegExp(
+      r'^https://github\.com/cypherstack/([\w-]+)/tree/([a-f0-9]{40})'
+      r'(?:/([\w-]+(?:/[\w-]+)*))?$',
+    ).firstMatch(sources['$name@$version'] as String? ?? '');
+    if (source == null) {
+      throw FormatException(
+        'Review and record the GitHub source for $name@$version in '
+        'tool/native_dependency_compatibility.json.',
+      );
+    }
+    return NativeDependency(
+      name,
+      source[1]!,
+      source[2]!,
+      path: source[3],
+      hostedVersion: version,
+    );
+  }
+
   // Keep ref last so a misplaced path cannot be mistaken for a root package.
   final block = RegExp(
     '^  $name:\\r?\\n    git:\\r?\\n'
@@ -61,7 +109,7 @@ NativeDependency _readDependency(String template, String name) {
   ).firstMatch(template);
   if (block == null) {
     throw FormatException(
-      'Expected a full GitHub commit pin for $name in '
+      'Expected an exact pub.dev version or Git commit for $name in '
       'pubspec.template.yaml. Update the native dependency reader if the '
       'template layout changes.',
     );
@@ -95,7 +143,7 @@ Map<String, Directory> resolvedNativeDirectories(Directory project) {
   };
 }
 
-/// Check both the selected Git pins and resolved/local overrides. A previous
+/// Check both the selected package pins and resolved/local overrides. A previous
 /// app configuration can have a different dependency closure, so filter by app.
 List<String> nativeBuildOverrides(
   Directory project,
@@ -145,11 +193,7 @@ Future<XcodeRequirement> loadXcodeRequirement(
   NativeMetadataLoader? readMetadata,
 }) async {
   final enabled = enabledDnixPackages(app);
-  final compatibility = jsonDecode(
-    File.fromUri(
-      project.uri.resolve('tool/native_dependency_compatibility.json'),
-    ).readAsStringSync(),
-  ) as Map<String, dynamic>;
+  final compatibility = _readCompatibility(project);
   final legacyBuilds = compatibility['xcodeBuilds'] as Map<String, dynamic>;
   final cache = pubCacheDirectory(
     Platform.environment,
@@ -157,7 +201,11 @@ Future<XcodeRequirement> loadXcodeRequirement(
   );
   XcodeRequirement? required;
   var allPinned = true;
-  for (final dependency in readNativeDependencies(project)) {
+  final dependencies = readNativeDependencies(
+    project,
+    compatibility: compatibility,
+  );
+  for (final dependency in dependencies) {
     if (!enabled.contains(dependency.name)) continue;
     final metadata =
         await (readMetadata?.call(dependency) ??
