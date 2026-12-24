@@ -255,7 +255,7 @@ dependencies:
   camera_windows: ^0.3.0+1
   camera_platform_interface: ^2.8.0
   camera_macos: ^0.1.1
-  blockchain_utils: ^3.3.0
+  blockchain_utils: ^3.6.0
   on_chain: ^4.0.1
   cbor: ^6.3.3
   digest_auth: ^1.0.1

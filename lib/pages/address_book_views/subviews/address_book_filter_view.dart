@@ -49,9 +49,7 @@ class _AddressBookFilterViewState extends ConsumerState<AddressBookFilterView> {
     if (showTestNet) {
       _coins = coins.toList(growable: false);
     } else {
-      _coins = coins
-          .where((e) => e.network != CryptoCurrencyNetwork.test)
-          .toList(growable: false);
+      _coins = coins.where((e) => !e.network.isTestNet).toList(growable: false);
     }
     super.initState();
   }
@@ -64,11 +62,13 @@ class _AddressBookFilterViewState extends ConsumerState<AddressBookFilterView> {
       builder: (child) {
         return Background(
           child: Scaffold(
-            backgroundColor:
-                Theme.of(context).extension<StackColors>()!.background,
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .background,
             appBar: AppBar(
-              backgroundColor:
-                  Theme.of(context).extension<StackColors>()!.background,
+              backgroundColor: Theme.of(context)
+                  .extension<StackColors>()!
+                  .background,
               leading: AppBarBackButton(
                 onPressed: () async {
                   Navigator.of(context).pop();

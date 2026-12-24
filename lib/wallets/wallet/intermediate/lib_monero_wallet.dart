@@ -329,8 +329,8 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
       addressIndex: index,
     );
 
-    if (address.contains("111")) {
-      throw Exception("111 address found!");
+    if (!cryptoCurrency.validateAddress(address)) {
+      throw StateError("Invalid Monero receiving address");
     }
 
     final newReceivingAddress = Address(

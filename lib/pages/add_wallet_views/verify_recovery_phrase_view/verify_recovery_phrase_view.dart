@@ -46,7 +46,6 @@ import '../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../widgets/desktop/desktop_app_bar.dart';
 import '../../../widgets/desktop/desktop_scaffold.dart';
 import '../../../widgets/stack_dialog.dart';
-import '../../../wl_gen/interfaces/cs_monero_interface.dart';
 import '../../../wl_gen/interfaces/cs_salvium_interface.dart';
 import '../../../wl_gen/interfaces/cs_wownero_interface.dart';
 import '../../home_view/home_view.dart';
@@ -117,7 +116,7 @@ class _VerifyRecoveryPhraseViewState
       viewOnlyWalletType = ViewOnlyWalletType.xPub;
     } else if (widget.wallet is CryptonoteWallet) {
       if (widget.wallet.cryptoCurrency is Monero) {
-        height = csMonero.getHeightByDate(
+        height = (widget.wallet.cryptoCurrency as Monero).heightFromDate(
           DateTime.now().subtract(const Duration(days: 7)),
         );
       }

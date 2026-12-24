@@ -1,3 +1,5 @@
+import 'package:blockchain_utils/bip/address/xmr_addr.dart';
+
 import '../../../models/node_model.dart';
 import '../../../utilities/default_nodes.dart';
 import '../../../utilities/enums/derive_path_type_enum.dart';
@@ -14,6 +16,10 @@ class Monero extends CryptonoteCurrency {
         _id = _idMain;
         _name = "Monero";
         _ticker = "XMR";
+      case CryptoCurrencyNetwork.stage:
+        _id = "${_idMain}Stagenet";
+        _name = "sMonero";
+        _ticker = "sXMR";
       default:
         throw Exception("Unsupported network: $network");
     }
@@ -50,14 +56,35 @@ class Monero extends CryptonoteCurrency {
 
   @override
   bool validateAddress(String address) {
-    if (address.contains("111")) {
+    final mainnet = network == CryptoCurrencyNetwork.main;
+    if (mainnet && !csMonero.validateAddress(address, 0)) return false;
+
+    // Preserve wallet2's handling of legacy mainnet addresses. Only modern
+    // standard/subaddresses and integrated addresses use these Base58 sizes.
+    if (address.length != 95 && address.length != 106) return mainnet;
+
+    try {
+      final decoded = XmrAddrDecoder().decode(address);
+      // A zero key can yield runs of "1", but valid keys and payment IDs can
+      // also contain those characters. Inspect the keys themselves.
+      if (decoded.publicSpendKey.every((byte) => byte == 0) ||
+          decoded.publicViewKey.every((byte) => byte == 0)) {
+        return false;
+      }
+      if (mainnet) return true;
+
+      // The pinned monero_c uses wallet2's bool testnet overload, so check
+      // stagenet prefixes and round-trip the keys and spelling here.
+      return const [0x18, 0x19, 0x24].contains(decoded.netVersion) &&
+          address ==
+              XmrAddrEncoder().encode(
+                pubSpendKey: decoded.publicSpendKey,
+                pubViewKey: decoded.publicViewKey,
+                netVarBytes: [decoded.netVersion],
+                paymentId: decoded.paymentId,
+              );
+    } catch (_) {
       return false;
-    }
-    switch (network) {
-      case CryptoCurrencyNetwork.main:
-        return csMonero.validateAddress(address, 0);
-      default:
-        throw Exception("Unsupported network: $network");
     }
   }
 
@@ -81,10 +108,42 @@ class Monero extends CryptonoteCurrency {
           isPrimary: isPrimary,
         );
 
+      case CryptoCurrencyNetwork.stage:
+        // No public stagenet node serves verifiable TLS, so this is plain
+        // HTTP to a third party. Stagenet coins have no value.
+        return NodeModel(
+          host: "http://node3.monerodevs.org",
+          port: 38089,
+          name: DefaultNodes.defaultName,
+          id: DefaultNodes.buildId(this),
+          useSSL: false,
+          enabled: true,
+          coinName: identifier,
+          isFailover: true,
+          isDown: false,
+          trusted: false,
+          torEnabled: true,
+          clearnetEnabled: true,
+          isPrimary: isPrimary,
+        );
+
       default:
         throw UnimplementedError();
     }
   }
+
+  /// A height to scan from for a wallet first used on [date].
+  int heightFromDate(DateTime date) => switch (network) {
+    CryptoCurrencyNetwork.main => csMonero.getHeightByDate(date),
+    // Stagenet has no table of dates. This is wallet2's estimate for it
+    // (get_approximate_blockchain_height) less its month of safety blocks,
+    // which stays below the real chain.
+    CryptoCurrencyNetwork.stage =>
+      (date.millisecondsSinceEpoch ~/ 1000 - 1520937818) ~/
+              targetBlockTimeSeconds -
+          49600,
+    _ => throw Exception("Unsupported network: $network"),
+  };
 
   @override
   int get defaultSeedPhraseLength => 16;
@@ -117,6 +176,8 @@ class Monero extends CryptonoteCurrency {
     switch (network) {
       case CryptoCurrencyNetwork.main:
         return Uri.parse("https://xmrchain.net/tx/$txid");
+      case CryptoCurrencyNetwork.stage:
+        return Uri.parse("https://stagenet.xmrchain.net/tx/$txid");
       default:
         throw Exception(
           "Unsupported network for defaultBlockExplorer(): $network",
