@@ -130,6 +130,7 @@ void main() {
       config: config,
       password: expected['password'] as String,
     );
+    addTearDown(() => libMwc.deleteWallet(wallet: wallet, config: config));
     expect(
       await libMwc.getAddressInfo(wallet: wallet, index: 0),
       expected['address'],
