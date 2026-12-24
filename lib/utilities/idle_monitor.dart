@@ -4,6 +4,41 @@ import 'dart:ui';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../wallets/wallet/impl/zcash_wallet.dart';
+import 'logger.dart';
+
+bool _unlockPromptOpen = false;
+
+/// Revoke access before presenting authentication. A fast biometric unlock
+/// must still wait for in-flight work to settle and the databases to close.
+///
+/// Work that ends under the lock screen can take it away: [prompt] is shown
+/// again until the user authenticates. It must not need a context that such
+/// work can take away too.
+Future<void> lockWhileIdle(Future<bool?> Function() prompt) async {
+  if (_unlockPromptOpen) return;
+  _unlockPromptOpen = true;
+  try {
+    Future<void> authenticate() async {
+      while (await prompt() != true) {}
+    }
+
+    await (
+      ZcashWallet.lockApplication().catchError((Object e, StackTrace s) {
+        Logging.instance.e(
+          "Could not close every Zcash wallet",
+          error: e,
+          stackTrace: s,
+        );
+      }),
+      authenticate(),
+    ).wait;
+    ZcashWallet.unlockApplication();
+  } finally {
+    _unlockPromptOpen = false;
+  }
+}
+
 class IdleMonitor with WidgetsBindingObserver {
   final Duration timeout;
   final VoidCallback onIdle;

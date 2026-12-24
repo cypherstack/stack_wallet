@@ -33,6 +33,7 @@ import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../wallets/models/tx_data.dart';
 import '../../../wallets/wallet/impl/firo_wallet.dart';
+import '../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../widgets/background.dart';
 import '../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../widgets/custom_buttons/simple_copy_button.dart';
@@ -284,8 +285,12 @@ class _Step4ViewState extends ConsumerState<Step4View> {
             return BuildingTransactionDialog(
               coin: wallet.info.coin,
               isSpark: wallet is FiroWallet && !firoPublicSend,
+              progress: wallet is ZcashWallet
+                  ? wallet.preparationProgress
+                  : null,
               onCancel: () {
                 wasCancelled = true;
+                if (wallet is ZcashWallet) wallet.cancelPreparation();
                 Navigator.of(context).pop();
               },
             );
@@ -315,7 +320,9 @@ class _Step4ViewState extends ConsumerState<Step4View> {
           requireChaumV2: true,
         );
       } else {
-        final memo = wallet.info.coin is Stellar
+        // A deposit's memo goes with the payment. Zcash refuses one for a
+        // transparent address, which cannot take it.
+        final memo = wallet.info.coin is Stellar || wallet is ZcashWallet
             ? model.trade!.payInExtraId.isNotEmpty
                   ? model.trade!.payInExtraId
                   : null
@@ -335,6 +342,10 @@ class _Step4ViewState extends ConsumerState<Step4View> {
       final results = await Future.wait([txDataFuture, time]);
 
       final txData = results.first as TxData;
+      // A payment of the whole balance would pay the amount less its fee.
+      if (wallet is ZcashWallet) {
+        await wallet.checkPaysExactly(txData, amount);
+      }
 
       if (!wasCancelled) {
         // pop building dialog

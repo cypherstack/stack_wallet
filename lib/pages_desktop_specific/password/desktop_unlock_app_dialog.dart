@@ -62,7 +62,7 @@ class _DesktopUnlockAppDialogState
 
       if (mounted) {
         if (passwordIsValid == true) {
-          Navigator.of(context, rootNavigator: true).pop();
+          Navigator.of(context, rootNavigator: true).pop(true);
         } else {
           unawaited(
             showFloatingFlushBar(
@@ -126,9 +126,8 @@ class _DesktopUnlockAppDialogState
                 key: const Key("desktopUnlockAppPasswordFieldKey"),
                 focusNode: passwordFocusNode,
                 controller: passwordController,
-                style: STextStyles.desktopTextMedium(
-                  context,
-                ).copyWith(height: 2),
+                style: STextStyles.desktopTextMedium(context)
+                    .copyWith(height: 2),
                 obscureText: hidePassword,
                 enableSuggestions: false,
                 autocorrect: false,
@@ -138,44 +137,44 @@ class _DesktopUnlockAppDialogState
                     _confirmPressed();
                   }
                 },
-                decoration: standardInputDecoration(
-                  "Enter password",
-                  passwordFocusNode,
-                  context,
-                ).copyWith(
-                  suffixIcon: UnconstrainedBox(
-                    child: SizedBox(
-                      height: 70,
-                      child: Row(
-                        children: [
-                          const SizedBox(width: 24),
-                          GestureDetector(
-                            key: const Key(
-                              "desktopUnlockAppPasswordFieldShowPasswordButtonKey",
-                            ),
-                            onTap: () async {
-                              setState(() {
-                                hidePassword = !hidePassword;
-                              });
-                            },
-                            child: SvgPicture.asset(
-                              hidePassword
-                                  ? Assets.svg.eye
-                                  : Assets.svg.eyeSlash,
-                              color:
-                                  Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.textDark3,
-                              width: 24,
-                              height: 24,
-                            ),
+                decoration:
+                    standardInputDecoration(
+                      "Enter password",
+                      passwordFocusNode,
+                      context,
+                    ).copyWith(
+                      suffixIcon: UnconstrainedBox(
+                        child: SizedBox(
+                          height: 70,
+                          child: Row(
+                            children: [
+                              const SizedBox(width: 24),
+                              GestureDetector(
+                                key: const Key(
+                                  "desktopUnlockAppPasswordFieldShowPasswordButtonKey",
+                                ),
+                                onTap: () async {
+                                  setState(() {
+                                    hidePassword = !hidePassword;
+                                  });
+                                },
+                                child: SvgPicture.asset(
+                                  hidePassword
+                                      ? Assets.svg.eye
+                                      : Assets.svg.eyeSlash,
+                                  color: Theme.of(context)
+                                      .extension<StackColors>()!
+                                      .textDark3,
+                                  width: 24,
+                                  height: 24,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                            ],
                           ),
-                          const SizedBox(width: 12),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                ),
                 onChanged: (newValue) {
                   setState(() {
                     _confirmEnabled = passwordController.text.isNotEmpty;

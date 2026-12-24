@@ -34,6 +34,7 @@ import '../wallets/wallet/impl/grin_wallet.dart';
 import '../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../wallets/wallet/intermediate/lib_salvium_wallet.dart';
+import '../wallets/wallet/intermediate/zcash_wallet_persistence.dart';
 import '../wallets/wallet/wallet.dart';
 import '../wallets/wallet/wallet_mixin_interfaces/electrumx_interface.dart';
 import 'event_bus/events/wallet_added_event.dart';
@@ -215,6 +216,13 @@ class Wallets {
     final coin = info?.coin;
     if (coin is CryptonoteCurrency) {
       return _deleteCryptonoteWalletFilesHelper(info!);
+    }
+    if (coin is Zcash) {
+      return deleteZcashWalletPersistence(
+        applicationRoot: await StackFileSystem.applicationRootDirectory(),
+        walletId: walletId,
+        secureStorage: secureStorage,
+      );
     }
     if (coin != null && coin is! Epiccash && coin is! Mimblewimblecoin) return;
 
@@ -742,9 +750,38 @@ class Wallets {
         )
         .toList();
 
-    Future<void> _refreshFutures(List<String> idsToRefresh) async {
+    Future<void> _refreshFutures(List<String> ids) async {
       final start = DateTime.now();
       Logging.instance.d("Initial refresh start: ${start.toUtc()}");
+      // A Zcash refresh scans the blocks since the wallet last synced, which
+      // takes long after a restore or a long time offline: it does not hold
+      // up the wallets after it. The Zcash wallets scan one after another,
+      // as a scan takes the device's processors and the node's bandwidth.
+      final idsToRefresh = <String>[];
+      final zcashIds = <String>[];
+      for (final id in ids) {
+        if (_wallets[id]?.cryptoCurrency is Zcash) {
+          zcashIds.add(id);
+        } else {
+          idsToRefresh.add(id);
+        }
+      }
+      unawaited(() async {
+        for (final id in zcashIds) {
+          // One deleted while the one before it refreshed is not refreshed.
+          final wallet = _wallets[id];
+          if (wallet == null) continue;
+          try {
+            await wallet.refresh();
+          } catch (e, s) {
+            Logging.instance.e(
+              "Initial refresh of $id failed",
+              error: e,
+              stackTrace: s,
+            );
+          }
+        }
+      }());
       const groupCount = 3;
       for (int i = 0; i < idsToRefresh.length; i += groupCount) {
         final List<Future<void>> futures = [];
@@ -923,7 +960,7 @@ class Wallets {
         storage,
         includeFrost: isFrostWallet,
       );
-      if (coin is Epiccash || coin is Mimblewimblecoin) {
+      if (coin is Epiccash || coin is Mimblewimblecoin || coin is Zcash) {
         await _deleteWalletFiles(walletId, info, storage, unopened: true);
       }
     } catch (e) {
