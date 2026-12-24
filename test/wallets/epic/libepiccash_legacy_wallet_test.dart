@@ -54,7 +54,6 @@ void main() {
     return (
       config: jsonEncode({
         'wallet_dir': walletDir.path,
-        // Nothing here contacts the node.
         'check_node_api_http_addr': node,
         // The wallet class always writes this.
         'chain': 'mainnet',
@@ -140,6 +139,69 @@ void main() {
     expect(await libEpic.deleteWallet(config: config), 'deleted');
     expect(walletDir.existsSync(), isFalse);
   });
+
+  test('chain height only needs the tip RPC', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    final methods = <String>[];
+    server.listen((request) async {
+      final body = jsonDecode(
+        await utf8.decoder.bind(request).join(),
+      ) as Map<String, dynamic>;
+      final method = body['method'] as String;
+      methods.add(method);
+      if (method != 'get_tip') {
+        request.response.statusCode = HttpStatus.notFound;
+      } else {
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'id': body['id'],
+            'result': {
+              'Ok': {
+                'height': 510,
+                'last_block_pushed': 'ab' * 32,
+                'prev_block_to_last': 'cd' * 32,
+                'total_difficulty': 1,
+              },
+            },
+          }),
+        );
+      }
+      await request.response.close();
+    });
+    final config = fixture(
+      'legacy_empty',
+      node: 'http://127.0.0.1:${server.port}',
+    ).config;
+    expect(await libEpic.getChainHeight(config: config), 510);
+    expect(methods, ['get_tip']);
+  });
+
+  test(
+    'a scan without a tip keeps the error shown by flutter_libepiccash',
+    () async {
+      final (:config, :expected, walletDir: _) = fixture('legacy_empty');
+      final wallet = await libEpic.openWallet(
+        config: config,
+        password: expected['password'] as String,
+        epicboxConfig: _epicbox,
+      );
+      addTearDown(() => libEpic.close(wallet: wallet));
+      await expectLater(
+        libEpic.scanOutputs(wallet: wallet, startHeight: 0, numberOfBlocks: 1),
+        throwsA(
+          predicate<Object>(
+            (e) =>
+                e.toString() ==
+                'EpicWalletException: Generic error: Unable to scan, '
+                    'could not determine chain height (code: FFI_ERROR)',
+          ),
+        ),
+      );
+    },
+  );
 
   test('a wallet whose node was saved without http:// opens, and only its '
       'calls to the node fail', () async {

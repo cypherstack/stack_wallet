@@ -328,16 +328,18 @@ class _FakeBackend implements epic.EpicWalletBackend {
     required String nodeUrl,
     String? apiSecret,
     required epic.EpicNetwork network,
+  }) => throw UnimplementedError();
+
+  @override
+  Future<epic.EpicChainTip> getNodeTip({
+    required String nodeUrl,
+    String? apiSecret,
+    required epic.EpicNetwork network,
   }) async {
     nodeTests.add((nodeUrl: nodeUrl, apiSecret: apiSecret, network: network));
     final e = nodeError;
     if (e != null) throw e;
-    return const epic.EpicNodeInfo(
-      nodeVersion: '3.6.0',
-      blockHeaderVersion: 7,
-      height: 2500000,
-      hash: 'tip',
-    );
+    return const epic.EpicChainTip(height: 2500000, hash: 'tip');
   }
 
   @override
@@ -754,6 +756,16 @@ void main() {
         network: epic.EpicNetwork.mainnet,
       ));
 
+      backend.nodeError = _error(9);
+      await expectLater(
+        libEpic.getChainHeight(config: config('a')),
+        _throwsLegacy(
+          'Exception: Error getting chain height : Exception: Epic worker '
+          'error: FormatException: Invalid radix-10 number (at character 1)\n'
+          'Error $_message\n^\n',
+        ),
+      );
+
       backend.nodeError = _error(19);
       await expectLater(
         libEpic.getChainHeight(config: config('a')),
@@ -785,7 +797,8 @@ void main() {
       );
       expect(backend.wallet(dir('a')).calls, ['scan 1000 500']);
 
-      backend.wallet(dir('a')).error = _error(19);
+      // The generic height message only replaces a failed tip lookup.
+      backend.wallet(dir('a')).error = _error(9);
       await expectLater(
         libEpic.scanOutputs(
           wallet: wallet,
@@ -1283,6 +1296,21 @@ void main() {
         confirmations: 3,
         all: true,
       ));
+    });
+
+    test('zero requests a quote when the wallet has spendable funds', () async {
+      final wallet = await open('a');
+      final fake = backend.wallet(dir('a'));
+      fake.balance = _balance(spendable: 500000000);
+      expect(
+        await libEpic.getTransactionFees(
+          wallet: wallet,
+          amount: 0,
+          minimumConfirmations: 3,
+        ),
+        (fee: 800000, strategyUseAll: false, total: 500000000),
+      );
+      expect(fake.estimates.single.amount, BigInt.zero);
     });
 
     test('an amount the wallet cannot pay gets flutter_libepiccash\'s '

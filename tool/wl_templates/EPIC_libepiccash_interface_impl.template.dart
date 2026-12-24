@@ -392,12 +392,23 @@ final class _LibEpicCashInterfaceImpl extends LibEpicCashInterface {
   Future<int> getChainHeight({required String config}) async {
     try {
       final parsed = await _readConfig(config);
-      final node = await _backend.testNodeConnection(
+      final node = await _backend.getNodeTip(
         nodeUrl: parsed.nodeUrl,
         apiSecret: parsed.wallet.nodeApiSecret,
         network: parsed.wallet.network,
       );
       return node.height;
+    } on epic.EpicNodeException catch (e) {
+      // The old worker parsed the FFI reply as an integer even on error.
+      // Keep its diagnostic, including Dart's truncation of the reply.
+      final failure = FormatException(
+        'Invalid radix-10 number',
+        'Error ${e.message}',
+        0,
+      );
+      throw Exception(
+        'Error getting chain height : Exception: Epic worker error: $failure',
+      );
     } catch (e) {
       throw Exception("Error getting chain height : $e");
     }
@@ -604,9 +615,16 @@ final class _LibEpicCashInterfaceImpl extends LibEpicCashInterface {
     required int numberOfBlocks,
   }) {
     return _call(() async {
-      final result = await _open(wallet).api
-          .scan(startHeight: startHeight, blockCount: numberOfBlocks);
-      return result.scannedHeight;
+      try {
+        final result = await _open(wallet).api
+            .scan(startHeight: startHeight, blockCount: numberOfBlocks);
+        return result.scannedHeight;
+      } on epic.EpicNodeException catch (e) {
+        if (e.details?['reason'] != 'scan_tip_unavailable') rethrow;
+        throw _EpicError(
+          'Generic error: Unable to scan, could not determine chain height',
+        );
+      }
     });
   }
 
