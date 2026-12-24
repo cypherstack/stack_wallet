@@ -173,21 +173,9 @@ void main() {
       expect(tx.parentKeyId, legacy['parent_key_id'], reason: reason);
       expect(tx.id, legacy['id'], reason: reason);
       expect(tx.txSlateId, legacy['tx_slate_id'], reason: reason);
-      expect(
-        DateTime.parse(tx.creationTs),
-        DateTime.parse(legacy['creation_ts'] as String),
-        reason: reason,
-      );
-      final confirmation = legacy['confirmation_ts'] as String?;
-      if (confirmation == null) {
-        expect(tx.confirmationTs, 'null', reason: reason);
-      } else {
-        expect(
-          DateTime.parse(tx.confirmationTs),
-          DateTime.parse(confirmation),
-          reason: reason,
-        );
-      }
+      // Parsing as DateTime would discard precision past microseconds.
+      expect(tx.creationTs, legacy['creation_ts'], reason: reason);
+      expect(tx.confirmationTs, "${legacy['confirmation_ts']}", reason: reason);
       expect(tx.confirmed, legacy['confirmed'], reason: reason);
       expect(tx.numInputs, legacy['num_inputs'], reason: reason);
       expect(tx.numOutputs, legacy['num_outputs'], reason: reason);

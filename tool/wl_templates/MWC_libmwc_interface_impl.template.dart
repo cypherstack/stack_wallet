@@ -551,8 +551,10 @@ final class _LibMwcInterfaceImpl extends LibMwcInterface {
               parentKeyId: e.parentKeyId,
               id: e.id,
               txType: e.type,
-              creationTs: e.creationTime.toIso8601String(),
-              confirmationTs: "${e.confirmationTime?.toIso8601String()}",
+              creationTs:
+                  e.creationTimestamp ?? e.creationTime.toIso8601String(),
+              confirmationTs:
+                  "${e.confirmationTimestamp ?? e.confirmationTime?.toIso8601String()}",
               confirmed: e.confirmed,
               numInputs: e.numInputs,
               numOutputs: e.numOutputs,
