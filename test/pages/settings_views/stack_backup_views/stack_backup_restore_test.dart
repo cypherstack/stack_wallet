@@ -6,12 +6,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:isar_community/isar.dart';
 import 'package:platform/platform.dart';
 import 'package:stackwallet/app_config.dart';
 import 'package:stackwallet/db/drift/shared_db/shared_database.dart';
 import 'package:stackwallet/db/hive/db.dart';
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/exchange/response_objects/trade.dart';
+import 'package:stackwallet/models/isar/models/transaction_note.dart';
 import 'package:stackwallet/models/isar/stack_theme.dart';
 import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/models/notification_model.dart';
@@ -35,7 +37,9 @@ import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
+import 'package:stackwallet/wallets/isar/models/frost_wallet_info.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
+import 'package:stackwallet/wallets/wallet/impl/grin_wallet.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_persistence.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 
@@ -77,6 +81,15 @@ class _Secrets extends MemorySecrets {
       invocation.memberName == #write && refusals > 0
       ? Future<void>.error(StateError('Locked ${refusals--}'))
       : super.noSuchMethod(invocation);
+}
+
+class _BusyDirectory extends Fake implements Directory {
+  @override
+  Future<bool> exists() async => true;
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) =>
+      throw const FileSystemException('busy');
 }
 
 /// What the app holds after the restore of a backup.
@@ -318,6 +331,76 @@ void main() {
     expect(card.restoringState, StackRestoringStatus.success);
     expect(service.wallets.single.info.name, 'Again');
     await service.deleteWallet(service.wallets.single.info, secrets);
+  });
+
+  test('an undone restore removes the wallets of all coins with their keys '
+      'and records', () async {
+    final isar = MainDB.instance.isar;
+    const network = CryptoCurrencyNetwork.main;
+    final before = PreRestoreState(
+      (await isar.walletInfo.where().walletIdProperty().findAll()).toSet(),
+      await state(),
+    );
+    final added = {
+      'bitcoin': Bitcoin(network),
+      'frost': BitcoinFrost(network),
+      'grin': Grin(network),
+      'xelis': Xelis(network),
+    };
+    final keys = [
+      for (final id in added.keys) ...[
+        Wallet.mnemonicKey(walletId: id),
+        Wallet.mnemonicPassphraseKey(walletId: id),
+        Wallet.privateKeyKey(walletId: id),
+      ],
+      '{frost}_serializedFROSTKeys',
+      GrinWallet.passwordKey('grin'),
+    ];
+    for (final key in keys) {
+      secrets.values[key] = 'fixture';
+    }
+    for (final MapEntry(key: id, value: coin) in added.entries) {
+      await MainDB.instance.putWalletInfo(
+        WalletInfo.createNew(coin: coin, name: id, walletIdOverride: id),
+      );
+    }
+    await isar.writeTxn(() async {
+      await isar.frostWalletInfo.put(
+        FrostWalletInfo(
+          walletId: 'frost',
+          knownSalts: [],
+          participants: ['a', 'b'],
+          myName: 'a',
+          threshold: 2,
+        ),
+      );
+      await isar.transactionNotes.put(
+        TransactionNote(walletId: 'bitcoin', txid: 'txid', value: 'note'),
+      );
+    });
+
+    // The files of the Xelis wallet cannot be deleted now.
+    await IOOverrides.runZoned(
+      () => SWB.revertForTesting(before, secrets, _NoShop()),
+      createDirectory: (path) => path.endsWith('xelis/xelis')
+          ? _BusyDirectory()
+          : Zone.root.run(() => Directory(path)),
+    );
+    expect(
+      keys.where(secrets.values.containsKey),
+      everyElement(startsWith('xelis')),
+    );
+    expect(
+      (await isar.walletInfo.where().walletIdProperty().findAll()).toSet(),
+      {...before.walletIds, 'xelis'},
+    );
+    expect(Wallets.pendingDeletionIds, contains('xelis'));
+    expect(await isar.frostWalletInfo.count(), 0);
+    expect(await isar.transactionNotes.count(), 0);
+    await service.deleteWallet(
+      (await isar.walletInfo.getByWalletId('xelis'))!,
+      secrets,
+    );
   });
 
   test('an undone restore removes its Zcash wallets with their files and keys, '
