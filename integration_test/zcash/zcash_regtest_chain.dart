@@ -13,8 +13,9 @@ import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 /// A private Zcash regtest chain for the end-to-end test: a zebrad that mines
 /// on demand, and a lightwalletd that serves it to wallets.
 ///
-/// NU6.3 is active from [nu63ActivationHeight], so every block a wallet sees
-/// is one where shielded payments use the Ironwood pool.
+/// NU6.3 is active from [nu63ActivationHeight]: from the second block unless
+/// a test asks for a later one, so that every block a wallet sees is one
+/// where shielded payments use the Ironwood pool.
 class ZcashRegtestChain {
   ZcashRegtestChain._(
     this._root,
@@ -23,11 +24,15 @@ class ZcashRegtestChain {
     this._zebra,
     this._lightwalletdClient,
     this.lightwalletdPort,
+    this.nu63ActivationHeight,
   );
 
   /// The first height zebrad accepts for NU6.3 above the earlier upgrades,
   /// which all activate at height 1.
-  static const nu63ActivationHeight = 2;
+  static const earliestNu63ActivationHeight = 2;
+
+  /// The height NU6.3 is active from. Orchard takes new funds below it only.
+  final int nu63ActivationHeight;
 
   /// Blocks before a coinbase output can be spent.
   static const coinbaseMaturity = 100;
@@ -55,10 +60,11 @@ class ZcashRegtestChain {
   static Future<ZcashRegtestChain> start({
     required String zebradPath,
     required String lightwalletdPath,
+    int nu63ActivationHeight = earliestNu63ActivationHeight,
   }) async {
     for (var left = 2; ; left--) {
       try {
-        return await _start(zebradPath, lightwalletdPath);
+        return await _start(zebradPath, lightwalletdPath, nu63ActivationHeight);
       } on StateError catch (e) {
         if (left == 0 || !e.message.contains('ddress already in use')) rethrow;
       }
@@ -68,6 +74,7 @@ class ZcashRegtestChain {
   static Future<ZcashRegtestChain> _start(
     String zebradPath,
     String lightwalletdPath,
+    int nu63ActivationHeight,
   ) async {
     final root = await Directory.systemTemp.createTemp('stack_zcash_e2e_');
     _Node? zebrad;
@@ -78,7 +85,11 @@ class ZcashRegtestChain {
       final ports = await _freePorts(2);
       final zebradConfig = File(path.join(root.path, 'zebrad.toml'));
       await zebradConfig.writeAsString(
-        _zebradConfig(rpcPort: ports[0], p2pPort: ports[1]),
+        _zebradConfig(
+          rpcPort: ports[0],
+          p2pPort: ports[1],
+          nu63ActivationHeight: nu63ActivationHeight,
+        ),
       );
       zebrad = await _Node.start(
         'zebrad',
@@ -114,30 +125,33 @@ class ZcashRegtestChain {
 
       // Sapling PCZTs require ZIP 212 enforcement. Canopy activates at 1,
       // followed by a 32,256-block grace period. Bootstrap the payment chain
-      // with Zebra's regtest miner before opening any wallets.
-      const gracePeriod = 32256;
-      const batch = 512;
-      final url = Uri.http('127.0.0.1:${ports[0]}', '/');
-      for (var height = 0; height < gracePeriod; height += batch) {
-        final response = await http
-            .post(
-              url,
-              headers: {'Content-Type': 'application/json'},
-              body: jsonEncode({
-                'jsonrpc': '2.0',
-                'id': height,
-                'method': 'generate',
-                'params': [batch],
-              }),
-            )
-            .timeout(const Duration(seconds: 30));
-        final answer = jsonDecode(response.body) as Map;
-        final result = answer['result'];
-        if (result is! List || result.length != batch) {
-          throw StateError(
-            'Zebra failed to mine the ZIP 212 grace period: '
-            '${answer['error']}',
-          );
+      // with Zebra's regtest miner before opening any wallets. The separate
+      // Orchard migration chain must still start below NU6.3.
+      if (nu63ActivationHeight == earliestNu63ActivationHeight) {
+        const gracePeriod = 32256;
+        const batch = 512;
+        final url = Uri.http('127.0.0.1:${ports[0]}', '/');
+        for (var height = 0; height < gracePeriod; height += batch) {
+          final response = await http
+              .post(
+                url,
+                headers: {'Content-Type': 'application/json'},
+                body: jsonEncode({
+                  'jsonrpc': '2.0',
+                  'id': height,
+                  'method': 'generate',
+                  'params': [batch],
+                }),
+              )
+              .timeout(const Duration(seconds: 30));
+          final answer = jsonDecode(response.body) as Map;
+          final result = answer['result'];
+          if (result is! List || result.length != batch) {
+            throw StateError(
+              'Zebra failed to mine the ZIP 212 grace period: '
+              '${answer['error']}',
+            );
+          }
         }
       }
 
@@ -188,8 +202,14 @@ class ZcashRegtestChain {
         zebra,
         lightwalletdClient,
         grpcPort,
+        nu63ActivationHeight,
       );
-      await chain.mine(1);
+      // The long chain has coinbases to spend already.
+      await chain.mine(
+        nu63ActivationHeight == earliestNu63ActivationHeight
+            ? 1
+            : coinbaseMaturity + 1,
+      );
       return chain;
     } catch (_) {
       try {
@@ -276,19 +296,45 @@ class ZcashRegtestChain {
   /// of [unifiedAddress]. The transaction waits in the mempool for [mine].
   Future<({String txid, int zatoshis})> fund(String unifiedAddress) async {
     final tip = await height();
-    final coinbase = (await _zebra.getAddressUtxos([_minerAddress])).firstWhere(
-      (coin) =>
-          coin.height <= tip - coinbaseMaturity &&
-          !_spentCoinbases.contains('${coin.txid}:${coin.outputIndex}'),
-      orElse: () => throw StateError('no matured coinbase is left to spend'),
+    if (tip + 1 < nu63ActivationHeight) {
+      throw StateError('Ironwood takes no funds before NU6.3');
+    }
+    return _fund(
+      unifiedAddress,
+      tip,
+      (await _zebra.getTreeState('$tip')).ironwood?.finalState,
     );
-    final tree = await _zebra.getTreeState('$tip');
+  }
+
+  /// Sends one matured coinbase output, less the fee, to the Orchard receiver
+  /// of [unifiedAddress]. NU6.3 closes Orchard to new funds, so the block
+  /// that mines it must be below [nu63ActivationHeight].
+  Future<({String txid, int zatoshis})> fundOrchard(
+    String unifiedAddress,
+  ) async {
+    final tip = await height();
+    if (tip + 1 >= nu63ActivationHeight) {
+      throw StateError('Orchard takes no new funds from NU6.3 on');
+    }
+    return _fund(
+      unifiedAddress,
+      tip,
+      (await _zebra.getTreeState('$tip')).orchard?.finalState,
+    );
+  }
+
+  Future<({String txid, int zatoshis})> _fund(
+    String unifiedAddress,
+    int tip,
+    String? tree,
+  ) async {
+    final coinbase = await _maturedCoinbase(tip);
     final built = zcash.fundRegtestWallet(
       seedHex: _minerSeed,
       childIndex: _minerChildIndex,
       coins: [coinbase],
       unifiedAddress: unifiedAddress,
-      treeHex: tree.ironwood?.finalState ?? '',
+      treeHex: tree ?? '',
       targetHeight: tip + 1,
       nu63ActivationHeight: nu63ActivationHeight,
     );
@@ -302,6 +348,14 @@ class ZcashRegtestChain {
     await waitForMempool(txid);
     return (txid: txid, zatoshis: built.valueZatoshis);
   }
+
+  Future<zcash.AddressUtxo> _maturedCoinbase(int tip) async =>
+      (await _zebra.getAddressUtxos([_minerAddress])).firstWhere(
+        (coin) =>
+            coin.height <= tip - coinbaseMaturity &&
+            !_spentCoinbases.contains('${coin.txid}:${coin.outputIndex}'),
+        orElse: () => throw StateError('no matured coinbase is left to spend'),
+      );
 
   /// Returns once zebrad would mine [txid] in its next block.
   Future<void> waitForMempool(String txid) => _until(
@@ -379,7 +433,11 @@ class ZcashRegtestChain {
     }
   }
 
-  static String _zebradConfig({required int rpcPort, required int p2pPort}) =>
+  static String _zebradConfig({
+    required int rpcPort,
+    required int p2pPort,
+    required int nu63ActivationHeight,
+  }) =>
       '''
 [network]
 network = "Regtest"
