@@ -42,6 +42,7 @@ import '../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../wallets/crypto_currency/intermediate/nano_currency.dart';
 import '../../../../wallets/isar/models/spark_coin.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
+import '../../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../../wallets/wallet/intermediate/zcash_wallet_state_controller.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/rbf_interface.dart';
@@ -141,6 +142,7 @@ class _TransactionV2DetailsViewState
   bool _cancelling = false;
 
   String? _sparkMemo;
+  String? _zcashMemo;
 
   bool _boostButtonLock = false;
   Future<void> _boostPressed() async {
@@ -244,6 +246,16 @@ class _TransactionV2DetailsViewState
     _slatepackInfo = wallet is SlatepackInterface
         ? wallet.slatepackTxInfo(_transaction)
         : null;
+
+    if (wallet is ZcashWallet) {
+      // Read when the transaction is opened, and kept out of the database:
+      // see [ZcashWallet.memoOf].
+      wallet.memoOf(_transaction.txid, minedHeight: _transaction.height).then((
+        memo,
+      ) {
+        if (mounted && memo != null) setState(() => _zcashMemo = memo);
+      });
+    }
 
     hasTxKeyProbably =
         (wallet is CryptonoteWallet) &&
@@ -1066,6 +1078,16 @@ class _TransactionV2DetailsViewState
                                 _DetailItem(
                                   label: "Memo",
                                   detail: _sparkMemo!,
+                                  vertical: true,
+                                ),
+                              if (_zcashMemo != null)
+                                isDesktop
+                                    ? const _Divider()
+                                    : const SizedBox(height: 12),
+                              if (_zcashMemo != null)
+                                _DetailItem(
+                                  label: "Memo",
+                                  detail: _zcashMemo!,
                                   vertical: true,
                                 ),
                               isDesktop

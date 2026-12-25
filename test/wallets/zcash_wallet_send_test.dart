@@ -11,6 +11,7 @@ import 'package:path/path.dart' as path;
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
+import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/utxo.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import 'package:stackwallet/models/node_model.dart';
@@ -586,6 +587,54 @@ final class TransparentMoveSendService implements ZcashWalletSendService {
     submit: submit,
   );
 }
+
+/// A node that hands out transactions by their id.
+final class MemoClient extends SendClient
+    implements ZcashLightwalletdTransactionClient {
+  MemoClient({super.chainName});
+
+  final List<String> asked = [];
+  bool fail = false;
+  Future<void> Function()? beforeReply;
+
+  @override
+  Future<String> getTransactionHex(String txid) async {
+    asked.add(txid);
+    await beforeReply?.call();
+    if (fail) throw StateError('the node has no such transaction');
+    return 'c0ffee';
+  }
+}
+
+/// The memos request of a wallet database that saw transactions paying the
+/// wallet [memos] in blocks, and has none of their bytes yet.
+final class MemoDatabase {
+  MemoDatabase(this.memos);
+
+  final List<String> memos;
+  final List<Map<String, Object?>> requests = [];
+  final Set<String> _known = {};
+  bool mined = true;
+
+  Future<Map<String, Object?>> call(Map<String, Object?> request) async {
+    requests.add(request);
+    if (!mined) {
+      return {'mined': false, 'known': false, 'memos': <Object?>[]};
+    }
+    final txid = request['txid']! as String;
+    if (request['transaction'] != null) _known.add(txid);
+    final known = _known.contains(txid);
+    return {
+      'mined': true,
+      'known': known,
+      'memos': [if (known) ...memos.map(_memoHex)],
+    };
+  }
+}
+
+String _memoHex(String memo) => [
+  for (final byte in utf8.encode(memo)) byte.toRadixString(16).padLeft(2, '0'),
+].join();
 
 /// A node that refuses every transaction while [refuse] is set, and gives
 /// no answer to one while [lose] is.
@@ -1374,6 +1423,503 @@ void main() {
     expect(client.submitted, [
       Uint8List.fromList([0, 255, 16]),
     ]);
+    await wallet.exit();
+  });
+
+  /// Lists in the history of [wallet] a payment it received in block 40, in
+  /// the transaction [txid].
+  Future<void> received(ZcashWallet wallet, String txid) async {
+    final root = await StackFileSystem.applicationRootDirectory();
+    final file = path.join(root.path, 'zcash', '${wallet.walletId}.db');
+    _FixtureStore.snapshots[file] = ZcashPersistedWalletState(
+      syncState: _ironwoodFundedState(noteHeight: 40, tx: txid),
+      observedChainHeight: 40,
+    );
+    await MainDB.instance.updateOrPutTransactionV2s([
+      TransactionV2(
+        walletId: wallet.walletId,
+        blockHash: null,
+        hash: txid,
+        txid: txid,
+        timestamp: 1,
+        height: 40,
+        inputs: const [],
+        outputs: const [],
+        version: 5,
+        type: TransactionType.incoming,
+        subType: TransactionSubType.none,
+        otherData: null,
+      ),
+    ]);
+  }
+
+  test('the node is not asked for the memo of a transaction that the history '
+      'does not list', () async {
+    final client = MemoClient();
+    final wallet = await _wallet(client, RecordingSendService(), 'memo-step');
+    await wallet.updateTransactions();
+    final database = MemoDatabase(['thanks']);
+    wallet.configureMemoReader(database.call);
+    // A rescan empties the history and leaves the rows in Isar.
+    await received(wallet, '78' * 32);
+    _FixtureStore.snapshots.clear();
+    expect(await wallet.memoOf('78' * 32, minedHeight: 40), isNull);
+    expect(database.requests, hasLength(1));
+    expect(client.asked, isEmpty);
+    await wallet.exit();
+  });
+
+  test('the memo of a received transaction is read from the node once, and '
+      'kept out of Isar', () async {
+    final client = MemoClient();
+    final secrets = MemorySecrets();
+    final wallet = await _wallet(
+      client,
+      RecordingSendService(),
+      'memo-read',
+      secureStorage: secrets,
+    );
+    // Open the encrypted wallet as the sync populating history would.
+    await wallet.updateTransactions();
+    final database = MemoDatabase(['thanks', 'and again']);
+    wallet.configureMemoReader(database.call);
+    final txid = 'AB' * 32;
+    await received(wallet, 'ab' * 32);
+
+    // Nothing is asked for a transaction that no block holds.
+    expect(await wallet.memoOf(txid), isNull);
+    expect(client.asked, isEmpty);
+
+    expect(await wallet.memoOf(txid, minedHeight: 40), 'thanks\n\nand again');
+    expect(client.asked, ['ab' * 32]);
+    final request = {'op': 'memos', 'txid': 'ab' * 32, 'height': 40};
+    expect(database.requests, [
+      request,
+      {...request, 'transaction': 'c0ffee'},
+    ]);
+
+    // Asked again, it comes from the wallet's encrypted database. It is not
+    // kept in memory, which the lock of the app does not clear.
+    expect(await wallet.memoOf(txid, minedHeight: 40), 'thanks\n\nand again');
+    expect(client.asked, hasLength(1));
+    expect(database.requests.skip(2), [request]);
+    await wallet.exit();
+
+    // Also while the wallet is closed, as the details of a trade show it.
+    // What is not on file is not asked for then.
+    expect(await wallet.memoOf(txid, minedHeight: 40), 'thanks\n\nand again');
+    expect(await wallet.memoOf('ba' * 32, minedHeight: 40), isNull);
+    expect(client.asked, hasLength(1));
+    // The file is closed again: opening it takes an exclusive lease.
+    final root = await StackFileSystem.applicationRootDirectory();
+    final opened = await zcash.accessWalletDatabase({
+      'op': 'open',
+      'path': path.join(root.path, 'zcash', '${wallet.walletId}.db'),
+      'wallet': wallet.walletId,
+      'network': 'main',
+      'fingerprint': _mainnetFingerprint(),
+    }, base64Decode(secrets.values[zcashWalletDatabaseKey(wallet.walletId)]!));
+    await zcash.accessWalletDatabase({
+      'op': 'close',
+      'handle': opened['handle'],
+    });
+
+    // And after the wallet is opened again, from its database.
+    final reopened = await Wallet.load(
+      walletId: wallet.walletId,
+      mainDB: MainDB.instance,
+      secureStorageInterface: secrets,
+      nodeService: SendNodes(),
+      prefs: SessionPrefs(),
+    ) as ZcashWallet;
+    reopened.configureAccountSessionFactory(
+      (network) =>
+          ZcashAccountSession(network: network, clientFactory: (_) => client),
+    );
+    reopened.configureMemoReader(database.call);
+    await reopened.init();
+    expect(await reopened.memoOf(txid, minedHeight: 40), 'thanks\n\nand again');
+    expect(client.asked, hasLength(1));
+
+    // Isar, which is not encrypted, holds no memo.
+    final rows = await MainDB.instance.isar.transactionV2s
+        .where()
+        .walletIdEqualTo(wallet.walletId)
+        .findAll();
+    expect(rows.map((row) => row.txid), ['ab' * 32]);
+    expect('${rows.single}', isNot(contains('thanks')));
+    expect('${rows.single}', isNot(contains('again')));
+    await reopened.exit();
+  });
+
+  test('a memo is read once for details opened twice at once', () async {
+    final client = MemoClient();
+    final wallet = await _wallet(client, RecordingSendService(), 'memo-once');
+    await wallet.updateTransactions();
+    final database = MemoDatabase(['thanks']);
+    wallet.configureMemoReader(database.call);
+    final txid = 'ef' * 32;
+    await received(wallet, txid);
+
+    final first = wallet.memoOf(txid, minedHeight: 40);
+    final second = wallet.memoOf(txid.toUpperCase(), minedHeight: 40);
+    expect(await first, 'thanks');
+    expect(await second, 'thanks');
+    expect(database.requests, hasLength(2));
+    expect(client.asked, hasLength(1));
+    await wallet.exit();
+  });
+
+  test('a transaction the wallet database does not have is not asked of the '
+      'node for its memo', () async {
+    final client = MemoClient();
+    final wallet = await _wallet(client, RecordingSendService(), 'memo-alien');
+    await wallet.updateTransactions();
+
+    // The wallet's own database, which has scanned nothing.
+    expect(await wallet.memoOf('12' * 32, minedHeight: 40), isNull);
+    expect(client.asked, isEmpty);
+
+    // It is looked for again, as a block may bring it.
+    await received(wallet, '12' * 32);
+    final database = MemoDatabase(['thanks']);
+    wallet.configureMemoReader(database.call);
+    expect(await wallet.memoOf('12' * 32, minedHeight: 40), 'thanks');
+    await wallet.exit();
+  });
+
+  test('a wallet closed while the node hands out a transaction is not opened '
+      'again for its memo', () async {
+    final client = MemoClient();
+    final wallet = await _wallet(client, RecordingSendService(), 'memo-exit');
+    await wallet.updateTransactions();
+    await received(wallet, '13' * 32);
+    final database = MemoDatabase(['thanks']);
+    wallet.configureMemoReader(database.call);
+    client.beforeReply = wallet.exit;
+
+    expect(await wallet.memoOf('13' * 32, minedHeight: 40), isNull);
+    expect(client.asked, hasLength(1));
+    expect(database.requests, hasLength(1));
+  });
+
+  test('the memo of a transaction that a rewind took out while the node handed '
+      'it out is looked up again', () async {
+    final client = MemoClient();
+    final wallet = await _wallet(client, RecordingSendService(), 'memo-rewind');
+    await wallet.updateTransactions();
+    final database = MemoDatabase(['thanks']);
+    wallet.configureMemoReader(database.call);
+    await received(wallet, '14' * 32);
+    client.beforeReply = () async => database.mined = false;
+    expect(await wallet.memoOf('14' * 32, minedHeight: 40), isNull);
+    expect(database.requests, hasLength(2));
+
+    // A block holds it again.
+    database.mined = true;
+    client.beforeReply = null;
+    expect(await wallet.memoOf('14' * 32, minedHeight: 40), 'thanks');
+    await wallet.exit();
+  });
+
+  test('a memo from the chain is shown without the characters that would '
+      'hide or reorder its text', () async {
+    final client = MemoClient();
+    final wallet = await _wallet(client, RecordingSendService(), 'memo-clean');
+    await wallet.updateTransactions();
+    wallet.configureMemoReader(
+      MemoDatabase([
+        // A right-to-left override, as in a name that ends "exe.txt".
+        'invoice\u202Etxt.exe',
+        // The same, with a zero-width space and a byte order mark.
+        'invoice\u200B\u202Etxt.exe\uFEFF',
+        // Nothing but an isolate and a control character.
+        '\u2066\u0007',
+        'and\r\nmore',
+      ]).call,
+    );
+
+    await received(wallet, '34' * 32);
+    expect(
+      await wallet.memoOf('34' * 32, minedHeight: 40),
+      'invoicetxt.exe\n\nand\nmore',
+    );
+    await wallet.exit();
+  });
+
+  test('a transaction without a memo is not asked for twice, and one the '
+      'node does not hand out is asked for again', () async {
+    final client = MemoClient();
+    final wallet = await _wallet(client, RecordingSendService(), 'memo-none');
+    await wallet.updateTransactions();
+    wallet.configureMemoReader(MemoDatabase([]).call);
+    final txid = 'cd' * 32;
+    await received(wallet, txid);
+
+    client.fail = true;
+    expect(await wallet.memoOf(txid, minedHeight: 40), isNull);
+    expect(await wallet.memoOf(txid, minedHeight: 40), isNull);
+    expect(client.asked, hasLength(2));
+
+    client.fail = false;
+    expect(await wallet.memoOf(txid, minedHeight: 40), isNull);
+    expect(await wallet.memoOf(txid, minedHeight: 40), isNull);
+    expect(client.asked, hasLength(3));
+    await wallet.exit();
+  });
+
+  test('the memo of a payment the wallet made comes from the send on file, '
+      'without the node', () async {
+    final client = MemoClient();
+    final wallet = await _wallet(client, RecordingSendService(), 'memo-sent');
+    final database = MemoDatabase([]);
+    wallet.configureMemoReader(database.call);
+    final withMemo = '11' * 32;
+    final without = '22' * 32;
+    // The wallet's own address, paid without a memo, comes first.
+    wallet.deliveryOverride = (request) async => request['op'] == 'sends'
+        ? _sendsWithMemos({
+            withMemo: [null, 'for bob'],
+            without: [null],
+          })
+        : _fakeDelivery(request);
+
+    // Mined or not: the wallet knows what it sent.
+    expect(await wallet.memoOf(withMemo), 'for bob');
+    expect(await wallet.memoOf(withMemo, minedHeight: 40), 'for bob');
+    expect(await wallet.memoOf(without, minedHeight: 40), isNull);
+    expect(database.requests, isEmpty);
+    await wallet.exit();
+  });
+
+  test('the memos of a wallet that closes are read after a send it waits for, '
+      'one at a time', () async {
+    final service = RecordingSendService();
+    final wallet = await _wallet(SendClient(), service, 'memo-closing');
+    final address = (await wallet.getCurrentReceivingAddress())!.value;
+    // Its exit waits for the send lock.
+    final entered = Completer<void>();
+    final finish = Completer<void>();
+    service.whilePreparing = (_) {
+      entered.complete();
+      return finish.future;
+    };
+    final preparing = wallet.prepareSend(
+      txData: TxData(
+        recipients: [
+          TxRecipient(
+            address: address,
+            amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+            isChange: false,
+            addressType: AddressType.zcashUnified,
+          ),
+        ],
+      ),
+    );
+    await entered.future;
+    final memos = {
+      '11' * 32: ['for alice'],
+      '22' * 32: ['for bob'],
+    };
+    var reading = 0;
+    var most = 0;
+    wallet.deliveryOverride = (request) async {
+      if (request['op'] != 'sends') return _fakeDelivery(request);
+      most = max(most, ++reading);
+      await pumpEventQueue();
+      reading--;
+      return _sendsWithMemos(memos);
+    };
+    final closed = wallet.exit();
+    final read = Future.wait(memos.keys.map(wallet.memoOf));
+    await pumpEventQueue();
+    expect(most, 0);
+    finish.complete();
+    await closed;
+    await preparing;
+    expect(await read, ['for alice', 'for bob']);
+    expect(most, 1);
+  });
+
+  test('a wallet that is opened again while a memo of it is read keeps its '
+      'database open', () async {
+    final wallet = await _wallet(
+      SendClient(),
+      RecordingSendService(),
+      'memo-reopened',
+    );
+    await wallet.updateTransactions();
+    await wallet.exit();
+    final entered = Completer<void>();
+    final answer = Completer<void>();
+    wallet.deliveryOverride = (request) async {
+      if (!entered.isCompleted) entered.complete();
+      await answer.future;
+      return _sendsWithMemos({
+        '11' * 32: ['for bob'],
+      });
+    };
+    final memo = wallet.memoOf('11' * 32);
+    await entered.future;
+    await wallet.init();
+    final migration = wallet.orchardMigration();
+    answer.complete();
+    expect(await memo, 'for bob');
+    expect((await migration).unreadable, isFalse);
+    await wallet.exit();
+  });
+
+  test('a move of the wallet is not asked of the node for its memo', () async {
+    final client = MemoClient();
+    final secrets = MemorySecrets();
+    final wallet = await _wallet(
+      client,
+      RecordingSendService(),
+      'memo-move',
+      secureStorage: secrets,
+    );
+    final database = MemoDatabase([]);
+    wallet.configureMemoReader(database.call);
+    // A step of a migration, which went to the node on a circuit of its own,
+    // and a move of transparent coins.
+    await ZcashEncryptedPendingSendStore(
+      path: path.join(
+        (await StackFileSystem.applicationRootDirectory()).path,
+        'zcash',
+        '${wallet.walletId}.db',
+      ),
+      walletId: wallet.walletId,
+      network: zcash.ZcashNetwork.mainnet.ffiLabel,
+      accountFingerprint: _mainnetFingerprint(),
+      secureStorage: secrets,
+    ).updateMoves((moves) {
+      moves['cd' * 32] = const ZcashMoveRecord(
+        feeZatoshis: 15000,
+        expiryHeight: 100,
+        movedZatoshis: 100000000,
+        pool: 'orchard',
+      );
+      moves['ce' * 32] = const ZcashMoveRecord(
+        feeZatoshis: 15000,
+        expiryHeight: 100,
+        movedZatoshis: 85000,
+      );
+    });
+
+    expect(await wallet.memoOf('cd' * 32, minedHeight: 40), isNull);
+    expect(await wallet.memoOf('CE' * 32, minedHeight: 40), isNull);
+    expect(database.requests, isEmpty);
+    await wallet.exit();
+  });
+
+  test('a step of a migration that a restored wallet has no record of is not '
+      'asked of the node for its memo', () async {
+    // Two Orchard notes of 0.1 ZEC from block 20. In block 40 a ZIP 318
+    // preparation spent one and paid two notes of the wallet, less its fee,
+    // and in block 41 a transfer moved the other to Ironwood.
+    const fingerprint = 'fixture-account';
+    final preparation = 'e1' * 32;
+    final transfer = 'e2' * 32;
+    const half = (10000000 - zcash.zip318PreparationFeeZatoshis) ~/ 2;
+    zcash.ZcashScannedNote note(
+      String pool,
+      String tx,
+      int height,
+      int output,
+      int value,
+      int position,
+    ) => zcash.ZcashScannedNote(
+      height: height,
+      tx: tx,
+      output: output,
+      value: value,
+      pool: pool,
+      nullifier: '${pool == 'orchard' ? 'a' : 'b'}$position' * 32,
+      commitmentPosition: position,
+    );
+    zcash.ZcashObservedSpend spend(String tx, int height, String nullifier) =>
+        zcash.ZcashObservedSpend(
+          height: height,
+          tx: tx,
+          pool: 'orchard',
+          nullifier: nullifier,
+          index: 0,
+        );
+    final first = note('orchard', 'e0' * 32, 20, 0, 10000000, 0);
+    final second = note('orchard', 'e0' * 32, 20, 1, 10000000, 1);
+    final state = zcash.ZcashWalletSyncState.atBirthday(
+      nextHeight: 1,
+      network: zcash.ZcashAddressNetwork.regtest,
+      accountFingerprint: fingerprint,
+    );
+    state.orchard.apply(
+      zcash.ZcashScanResult(
+        scannedBlocks: 22,
+        discoveredNotes: 4,
+        totalValue: 20000000 + 2 * half,
+        notes: [
+          first,
+          second,
+          note('orchard', preparation, 40, 0, half, 2),
+          note('orchard', preparation, 40, 1, half, 3),
+        ],
+        spends: [
+          spend(preparation, 40, first.nullifier!),
+          spend(transfer, 41, second.nullifier!),
+        ],
+        scannedHeightRange: const zcash.CompactBlockScanRange(
+          start: 20,
+          end: 41,
+        ),
+      ),
+      accountFingerprint: fingerprint,
+    );
+    state.ironwood.apply(
+      zcash.ZcashScanResult(
+        scannedBlocks: 22,
+        discoveredNotes: 1,
+        totalValue: 10000000 - zcash.zip318TransferFeeZatoshis,
+        notes: [
+          note(
+            'ironwood',
+            transfer,
+            41,
+            0,
+            10000000 - zcash.zip318TransferFeeZatoshis,
+            0,
+          ),
+        ],
+        scannedHeightRange: const zcash.CompactBlockScanRange(
+          start: 20,
+          end: 41,
+        ),
+      ),
+      accountFingerprint: fingerprint,
+    );
+    final client = MemoClient(chainName: 'test');
+    final (wallet, _) = await _orchardWallet(
+      'memo-restored-steps',
+      RecordingSendService(),
+      client,
+      state: state,
+    );
+    final database = MemoDatabase([]);
+    wallet.configureMemoReader(database.call);
+    // Whatever its row in Isar says it is.
+    await wallet.updateTransactions();
+    final rows = await MainDB.instance.isar.transactionV2s
+        .where()
+        .walletIdEqualTo(wallet.walletId)
+        .findAll();
+    await MainDB.instance.updateOrPutTransactionV2s([
+      for (final row in rows)
+        if (row.txid == transfer) row.copyWith(type: TransactionType.incoming),
+    ]);
+
+    expect(await wallet.memoOf(preparation, minedHeight: 40), isNull);
+    expect(await wallet.memoOf(transfer, minedHeight: 41), isNull);
+    expect(database.requests, hasLength(2));
+    expect(client.asked, isEmpty);
     await wallet.exit();
   });
 
@@ -7302,6 +7848,7 @@ Future<zcash.SaplingProvingParameters> _fixtureSaplingParameters() async {
 /// prepared at height 42, in a state of their own or in [onto].
 zcash.ZcashWalletSyncState _ironwoodFundedState({
   int noteHeight = 39,
+  String? tx,
   List<int> values = const [100000],
   List<int> young = const [],
   zcash.ZcashWalletSyncState? onto,
@@ -7326,7 +7873,7 @@ zcash.ZcashWalletSyncState _ironwoodFundedState({
             // 39 is deep enough for the anchor of a send prepared at height
             // 42.
             height: index < values.length ? noteHeight : 41,
-            tx: 'aa' * 32,
+            tx: tx ?? 'aa' * 32,
             output: index,
             value: value,
             pool: 'ironwood',
@@ -7818,6 +8365,45 @@ Future<Map<String, Object?>> _fakeDelivery(
   'status' => {'delivery_status': 'unknown'},
   null => {'sends': <Object?>[]},
   _ => {},
+};
+
+/// The account of the wallets that [_wallet] makes, on mainnet.
+String _mainnetFingerprint() => zcash
+    .deriveNativeAccountMetadata(
+      seedHex: zcash
+          .nativeMnemonicToSeed(
+            'abandon abandon abandon abandon abandon abandon abandon abandon '
+            'abandon abandon abandon about',
+          )
+          .seedHex,
+      network: zcash.ZcashNetwork.mainnet,
+    )
+    .fingerprint;
+
+/// What the database answers for sends of the wallet that pay an address once
+/// for each of the [memos] of a transaction, null for none.
+Map<String, Object?> _sendsWithMemos(Map<String, List<String?>> memos) => {
+  'sends': [
+    for (final MapEntry(key: txid, value: memos) in memos.entries)
+      {
+        'txid': txid,
+        'accepted': true,
+        'fee': 10000,
+        'expiry': 200,
+        'created': 30,
+        'source': 'ironwood',
+        'nullifiers': [txid],
+        'payments': [
+          for (final memo in memos)
+            {
+              'address': 'u1destination',
+              'pool': 'ironwood',
+              'amount': 1000000,
+              'memo': memo == null ? null : _memoHex(memo),
+            },
+        ],
+      },
+  ],
 };
 
 typedef _Submittable = ({

@@ -289,6 +289,13 @@ abstract interface class ZcashLightwalletdSendClient {
   );
 }
 
+/// A server that hands out a transaction by its id.
+abstract interface class ZcashLightwalletdTransactionClient {
+  /// The transaction [txid] names, as hex. It is the one the id is the hash
+  /// of, or this throws.
+  Future<String> getTransactionHex(String txid);
+}
+
 class ZcashSubmissionAcknowledgement {
   const ZcashSubmissionAcknowledgement({
     required this.errorCode,
@@ -653,6 +660,19 @@ class ZcashAccountSession {
     }
   }
 
+  /// The transaction [txid] names, as hex, from the node. The node learns
+  /// from the request that this transaction is of interest here.
+  Future<String> transactionHex(String txid) {
+    final client = _client;
+    if (_readyEndpoint == null ||
+        client is! ZcashLightwalletdTransactionClient) {
+      throw StateError('The Zcash session cannot fetch a transaction');
+    }
+    return (client as ZcashLightwalletdTransactionClient).getTransactionHex(
+      txid,
+    );
+  }
+
   Future<ZcashSubmissionAcknowledgement> submitTransactionHex(
     String transactionHex,
   ) async {
@@ -773,7 +793,8 @@ class _ProductionZcashLightwalletdClient
     implements
         ZcashLightwalletdSyncClient,
         ZcashLightwalletdTransparentClient,
-        ZcashLightwalletdSendClient {
+        ZcashLightwalletdSendClient,
+        ZcashLightwalletdTransactionClient {
   _ProductionZcashLightwalletdClient(this._client, this.endpointNetwork);
 
   final zcash.LightwalletdClient _client;
@@ -931,6 +952,26 @@ class _ProductionZcashLightwalletdClient
       zcash.treeStateFromLightwalletd(
         await _client.getTreeStateAtHeight(height).timeout(_answerTimeout),
       );
+
+  @override
+  Future<String> getTransactionHex(String txid) async {
+    final raw = await _client
+        .getTransaction(
+          zcash.TxFilter(
+            hash: _decodeTransactionHex(zcash.reverseTxidByteOrder(txid)),
+          ),
+        )
+        .timeout(_answerTimeout);
+    if (raw.data.isEmpty || raw.data.length > 2000000) {
+      throw StateError('transaction has an invalid byte length');
+    }
+    final txHex = _hex(raw.data);
+    if (zcash.transactionTxid(txHex: txHex).txid.toLowerCase() !=
+        txid.toLowerCase()) {
+      throw StateError('the node answered with another transaction');
+    }
+    return txHex;
+  }
 
   @override
   Future<String?> getBlockHash(int height) async {
