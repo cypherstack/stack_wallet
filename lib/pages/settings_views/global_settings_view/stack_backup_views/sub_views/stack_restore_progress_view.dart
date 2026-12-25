@@ -196,6 +196,8 @@ class _StackRestoreProgressViewState
   Future<void> _restore() async {
     ref.refresh(stackRestoringUIStateProvider);
     final uiState = ref.read(stackRestoringUIStateProvider);
+    // Reading pWallets sets up Wallets.sharedInstance, which the restore uses.
+    ref.read(pWallets);
 
     bool? finished;
     try {

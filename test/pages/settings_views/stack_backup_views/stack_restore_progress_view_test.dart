@@ -8,9 +8,12 @@ import 'package:stackwallet/pages/settings_views/global_settings_view/stack_back
 import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/sub_views/stack_restore_progress_view.dart';
 import 'package:stackwallet/providers/global/secure_store_provider.dart';
 import 'package:stackwallet/providers/global/shopin_bit_service_provider.dart';
+import 'package:stackwallet/providers/providers.dart';
 import 'package:stackwallet/services/shopinbit/shopinbit_service.dart';
+import 'package:stackwallet/services/wallets.dart';
 import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
 
+import '../../../support/wallet_logout_fakes.dart' show FakeWallets;
 import '../../send_view/support/fake_wallets.dart';
 import '../../send_view/support/send_view_harness.dart';
 
@@ -23,6 +26,7 @@ Future<NavigatorState> _openRestore(
   required bool desktop,
   required Future<bool?> Function() end,
   required Future<bool> Function() cancel,
+  void Function()? onWalletsRead,
 }) async {
   late NavigatorState navigator;
   StackRestore? started;
@@ -31,6 +35,12 @@ Future<NavigatorState> _openRestore(
     wallet: FakeBitcoinWallet(),
     desktop: desktop,
     overrides: [
+      pWallets.overrideWithProvider(
+        Provider<Wallets>((_) {
+          onWalletsRead?.call();
+          return FakeWallets([]);
+        }),
+      ),
       secureStoreProvider.overrideWithValue(FakeSecureStorage()),
       pShopinBitService.overrideWithValue(_ShopInBit()),
     ],
@@ -74,6 +84,24 @@ Future<NavigatorState> _openRestore(
 
 void main() {
   setUpAll(setUpSendViews);
+
+  testWidgets("a restore starts after Wallets.sharedInstance is set up", (
+    tester,
+  ) async {
+    final calls = <String>[];
+    await _openRestore(
+      tester,
+      desktop: false,
+      onWalletsRead: () => calls.add("wallets"),
+      end: () async {
+        calls.add("restore");
+        return true;
+      },
+      cancel: () async => false,
+    );
+
+    expect(calls, ["wallets", "restore"]);
+  });
 
   final failure = find.text("Cancelling the restore failed");
   final tooLate = find.text("The restore was already complete");

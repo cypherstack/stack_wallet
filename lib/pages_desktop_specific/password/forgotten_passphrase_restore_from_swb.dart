@@ -24,7 +24,6 @@ import '../../pages/settings_views/global_settings_view/stack_backup_views/helpe
 import '../../pages/settings_views/global_settings_view/stack_backup_views/sub_views/stack_restore_progress_view.dart';
 import '../../providers/desktop/storage_crypto_handler_provider.dart';
 import '../../providers/global/secure_store_provider.dart';
-import '../../providers/global/wallets_provider.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/constants.dart';
@@ -134,8 +133,6 @@ class _ForgottenPassphraseRestoreFromSWBState
         );
         return;
       }
-
-      ref.read(pWallets);
 
       await showDialog<void>(
         context: context,
