@@ -1279,6 +1279,8 @@ abstract class SWB {
 
       for (final node in nodes) {
         final nodeData = Map<String, dynamic>.from(node as Map);
+        final coinName = nodeData["coinName"] as String;
+        if (AppConfig.getCryptoCurrencyFor(coinName) == null) continue;
         await nodeService.save(
           NodeModel.fromStackBackup(nodeData, legacyPrimaryNodeIds: primaryIds),
           nodeData["password"] as String?,

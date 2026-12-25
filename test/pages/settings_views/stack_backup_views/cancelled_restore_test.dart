@@ -382,6 +382,28 @@ void main() {
     );
   }
 
+  test("a restore with nodes of unknown coin names can be "
+      "cancelled", () async {
+    final backup =
+        jsonDecode(await _backup(wallets: [_nameless])) as Map<String, dynamic>;
+    final nodes = backup["nodes"] as List;
+    nodes.addAll([
+      for (final name in ["other", "BTC"])
+        {...nodes.first as Map, "id": name, "coinName": name},
+    ]);
+    // After an unreadable password the revert uses NodeService.delete(), which
+    // rejects unknown coins.
+    final restore = await _failedRestore(
+      jsonEncode(backup),
+      secrets: _Secrets(failingReads: 1),
+    );
+    expect(_isRestored, isTrue);
+
+    expect(await _cancel(restore), isTrue);
+
+    expect(_isRestored, isFalse);
+  }, skip: skip);
+
   test("two cancellations at once share a failure and can be "
       "repeated", () async {
     final restore = await _failedRestore(
