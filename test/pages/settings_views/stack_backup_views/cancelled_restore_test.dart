@@ -1,0 +1,461 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:isar_community/isar.dart';
+import 'package:stackwallet/db/hive/db.dart';
+import 'package:stackwallet/db/isar/main_db.dart';
+import 'package:stackwallet/models/exchange/response_objects/trade.dart';
+import 'package:stackwallet/models/isar/models/contact_entry.dart';
+import 'package:stackwallet/models/node_model.dart';
+import 'package:stackwallet/models/stack_restoring_ui_state.dart';
+import 'package:stackwallet/models/trade_wallet_lookup.dart';
+import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/helpers/restore_create_backup.dart';
+import 'package:stackwallet/services/node_service.dart';
+import 'package:stackwallet/services/shopinbit/shopinbit_service.dart';
+import 'package:stackwallet/services/wallets.dart';
+import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
+import 'package:stackwallet/utilities/prefs.dart';
+import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
+import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
+import 'package:stackwallet/wallets/wallet/wallet.dart';
+
+import '../../../support/app_databases.dart';
+import '../../send_view/support/fake_wallets.dart';
+
+class _ShopInBit extends Fake implements ShopInBitService {}
+
+class _Secrets extends Fake implements SecureStorageInterface {
+  _Secrets({this.writes, this.failingReads = 0, this.failingDeletes = 0});
+
+  final Future<void>? writes;
+  int failingReads;
+  int failingDeletes;
+
+  final _firstWrite = Completer<void>();
+  Future<void> get firstWrite => _firstWrite.future;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) {
+    if (invocation.memberName == #write) {
+      if (!_firstWrite.isCompleted) _firstWrite.complete();
+      return Future<void>.value(writes);
+    }
+    if (invocation.memberName == #read && failingReads-- > 0) {
+      return Future<String?>.error(StateError("storage locked"));
+    }
+    if (invocation.memberName == #delete && failingDeletes-- > 0) {
+      return Future<void>.error(StateError("storage locked"));
+    }
+    return Future<String?>.value();
+  }
+}
+
+class _Info extends TestWalletInfo {
+  _Info(super.walletId, super.coin);
+
+  @override
+  Future<bool> isMnemonicVerified(Isar isar) async => true;
+}
+
+class _RestoringWallet extends FakeBitcoinWallet {
+  _RestoringWallet(this.walletId, this.onCall);
+
+  final Future<void> Function(String call) onCall;
+
+  @override
+  final String walletId;
+
+  @override
+  _Info get info => _info;
+  late final _info = _Info(walletId, cryptoCurrency);
+
+  @override
+  Future<void> init() => onCall("init");
+
+  @override
+  Future<void> exit() => onCall("exit");
+}
+
+class _RestoredWallets extends StackRestoringUIState {
+  _RestoredWallets(this.wallets);
+
+  @override
+  final List<Wallet> wallets;
+}
+
+/// Restoring it fails once the preferences and nodes are restored.
+final _nameless = {
+  "id": "nameless",
+  "coinName": Bitcoin(CryptoCurrencyNetwork.main).identifier,
+};
+
+const _nodeId = "restored node";
+
+final _node = Bitcoin(CryptoCurrencyNetwork.main)
+    .defaultNode(isPrimary: false)
+    .toMap();
+
+final _nodes = DB.instance.hive.box<NodeModel>(DB.boxNameNodeModels);
+
+/// A backup whose currency is EUR, while the app is set to USD. [nodes] tells
+/// for each id if it is a primary node.
+Future<String> _backup({
+  List<Object> wallets = const [],
+  Map<String, bool> nodes = const {_nodeId: false},
+}) async {
+  final prefs = Prefs.instance;
+  await prefs.init();
+  prefs.currency = "EUR";
+  final json = await SWB.createStackWalletJSON(secureStorage: _Secrets());
+  prefs.currency = "USD";
+  return jsonEncode({
+    ...json,
+    "nodes": [
+      for (final MapEntry(:key, :value) in nodes.entries)
+        {..._node, "id": key, "isPrimary": value, "password": "restored"},
+    ],
+    "wallets": wallets,
+  });
+}
+
+bool get _isRestored {
+  final hasNode = DB.instance.containsKey<NodeModel>(
+    boxName: DB.boxNameNodeModels,
+    key: _nodeId,
+  );
+  expect(Prefs.instance.currency, hasNode ? "EUR" : "USD");
+  return hasNode;
+}
+
+/// Adds a contact, a node, a trade and a trade lookup, each with its own id.
+Future<void> _addData(String name) async {
+  final isar = MainDB.instance.isar;
+  final contact = ContactEntry(
+    name: name,
+    addresses: [
+      ContactAddressEntry()
+        ..coinName = _node["coinName"] as String
+        ..address = name
+        ..label = name
+        ..other = null,
+    ],
+    isFavorite: false,
+    customId: "$name contact",
+  );
+  await isar.writeTxn(() => isar.contactEntrys.put(contact));
+  final hive = DB.instance.hive;
+  final node = NodeModel.fromStackBackup({..._node, "id": "$name node"});
+  await _nodes.put(node.id, node);
+  final trade = Trade.fromMap({
+    for (final key
+        in "uuid tradeId rateType direction payInCurrency payInAmount "
+                "payInAddress payInNetwork payInExtraId payInTxid "
+                "payOutCurrency payOutAmount payOutAddress payOutNetwork "
+                "payOutExtraId payOutTxid refundAddress refundExtraId status "
+                "exchangeName"
+            .split(" "))
+      key: "$name trade",
+    "timestamp": "2026-12-28",
+    "updatedAt": "2026-12-28",
+  });
+  await hive.box<Trade>(DB.boxNameTradesV2).put(trade.uuid, trade);
+  final lookup = TradeWalletLookup(
+    uuid: "$name lookup",
+    txid: name,
+    tradeId: name,
+    walletIds: [],
+  );
+  await hive
+      .box<TradeWalletLookup>(DB.boxNameTradeLookup)
+      .put(lookup.uuid, lookup);
+}
+
+/// Whether the app holds each entry that [_addData] adds.
+List<bool> _hasData(String name) {
+  final hive = DB.instance.hive;
+  return [
+    MainDB.instance.getContactEntry(id: "$name contact") != null,
+    _nodes.containsKey("$name node"),
+    hive.box<Trade>(DB.boxNameTradesV2).containsKey("$name trade"),
+    hive
+        .box<TradeWalletLookup>(DB.boxNameTradeLookup)
+        .containsKey("$name lookup"),
+  ];
+}
+
+Future<void> _clearData() async {
+  final isar = MainDB.instance.isar;
+  await isar.writeTxn(isar.contactEntrys.clear);
+  final hive = DB.instance.hive;
+  await _nodes.clear();
+  await hive.box<Trade>(DB.boxNameTradesV2).clear();
+  await hive.box<TradeWalletLookup>(DB.boxNameTradeLookup).clear();
+  await NodeService(secureStorageInterface: _Secrets()).updateDefaults();
+}
+
+Future<bool?> _start(
+  StackRestore restore,
+  String backup, {
+  SecureStorageInterface? secrets,
+  StackRestoringUIState? state,
+}) => SWB.restoreStackWalletJSON(
+  backup,
+  state,
+  secrets ?? _Secrets(),
+  _ShopInBit(),
+  restore: restore,
+);
+
+Future<bool> _cancel(StackRestore restore) =>
+    SWB.cancelRestore(restore).timeout(const Duration(seconds: 5));
+
+/// Starts a restore that waits at its first write to the secure storage for the
+/// returned completer.
+Future<(StackRestore, Future<bool?>, Completer<void>)> _heldRestore(
+  String backup,
+) async {
+  final writes = Completer<void>();
+  final secrets = _Secrets(writes: writes.future);
+  final restore = StackRestore();
+  final end = _start(restore, backup, secrets: secrets);
+  await secrets.firstWrite;
+  return (restore, end, writes);
+}
+
+Future<StackRestore> _failedRestore(
+  String backup, {
+  SecureStorageInterface? secrets,
+}) async {
+  final restore = StackRestore();
+  await expectLater(
+    _start(restore, backup, secrets: secrets),
+    throwsA(isA<Error>()),
+  );
+  return restore;
+}
+
+const _firstId = "00000000-0000-1000-8000-000000000001";
+
+final _pair = [
+  for (final id in [_firstId, "00000000-0000-1000-8000-000000000002"])
+    {
+      "id": id,
+      "name": id,
+      "coinName": Ethereum(CryptoCurrencyNetwork.main).identifier,
+      "mnemonic": "${"abandon " * 11}about",
+    },
+];
+
+/// Returns the wallets restored until the cancellation.
+Future<List<Wallet>> _cancelAtFirstWallet(
+  String backup,
+  SecureStorageInterface secrets,
+) async {
+  final restore = StackRestore();
+  final state = StackRestoringUIState();
+  Future<bool>? cancellation;
+  state.addListener(() {
+    if (state.wallets.isNotEmpty) cancellation ??= _cancel(restore);
+  });
+  final end = _start(restore, backup, secrets: secrets, state: state);
+  expect(await end, isFalse);
+  expect(await cancellation, isTrue);
+  return state.wallets;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  // On other platforms the wake lock needs a plugin that tests lack.
+  final skip = !Platform.isLinux;
+
+  setUpAll(() async {
+    await openAppDatabases();
+    Wallets.sharedInstance.mainDB = MainDB.instance;
+  });
+
+  setUp(() async {
+    await _clearData();
+    await DB.instance.hive
+        .box<String>(DB.boxNameWalletsToDeleteOnStart)
+        .clear();
+    final isar = MainDB.instance.isar;
+    await isar.writeTxn(isar.walletInfo.clear);
+  });
+
+  test("a restore cancelled at its start writes nothing", () async {
+    final secrets = FakeSecureStorage();
+    final restore = StackRestore();
+    final end = _start(restore, await _backup(), secrets: secrets);
+
+    expect(await _cancel(restore), isTrue);
+
+    expect(await end, isFalse);
+    expect(secrets.writes, 0);
+  }, skip: skip);
+
+  test("a restore cancelled while it runs is reverted", () async {
+    final (restore, end, writes) = await _heldRestore(await _backup());
+
+    final cancellation = _cancel(restore);
+    writes.complete();
+
+    expect(await end, isFalse);
+    expect(await cancellation, isTrue);
+    expect(_isRestored, isFalse);
+  }, skip: skip);
+
+  for (final (order, wallets) in [
+    ("first", _pair),
+    ("last", [_pair.first]),
+  ]) {
+    test("a restore cancelled during its $order wallet leaves no "
+        "wallet", () async {
+      final restored = await _cancelAtFirstWallet(
+        await _backup(wallets: wallets),
+        FakeSecureStorage(),
+      );
+
+      expect(restored, hasLength(1));
+      expect(_isRestored, isFalse);
+      expect(await MainDB.instance.isar.walletInfo.count(), 0);
+    }, skip: skip);
+  }
+
+  test("a cancelled restore keeps a wallet created meanwhile", () async {
+    final (restore, end, writes) = await _heldRestore(await _backup());
+    final info = WalletInfo.createNew(
+      coin: Ethereum(CryptoCurrencyNetwork.main),
+      name: "Created meanwhile",
+    );
+    await MainDB.instance.putWalletInfo(info);
+
+    final cancellation = _cancel(restore);
+    writes.complete();
+    await end;
+    await cancellation;
+
+    expect(
+      await MainDB.instance.isar.walletInfo.getByWalletId(info.walletId),
+      isNotNull,
+    );
+  }, skip: skip);
+
+  test("a restore keeps its wallets when another one, run meanwhile, is "
+      "cancelled", () async {
+    final backup = await _backup(wallets: _pair);
+    final (_, end, writes) = await _heldRestore(backup);
+    await _cancelAtFirstWallet(backup, FakeSecureStorage());
+
+    writes.complete();
+    expect(await end, isTrue);
+
+    final ids = await MainDB.instance.isar.walletInfo
+        .where()
+        .walletIdProperty()
+        .findAll();
+    expect(ids, hasLength(2));
+  }, skip: skip);
+
+  for (final failingReads in [0, 1]) {
+    test(
+      "a failed restore is reverted by its cancellation, after $failingReads "
+      "unreadable node passwords",
+      () async {
+        final restore = await _failedRestore(
+          await _backup(wallets: [_nameless]),
+          secrets: _Secrets(failingReads: failingReads),
+        );
+        expect(_isRestored, isTrue);
+
+        expect(await _cancel(restore), isTrue);
+
+        expect(_isRestored, isFalse);
+
+        Prefs.instance.currency = "JPY";
+        expect(await _cancel(restore), isTrue);
+        expect(Prefs.instance.currency, "JPY");
+      },
+      skip: skip,
+    );
+  }
+
+  test("two cancellations at once share a failure and can be "
+      "repeated", () async {
+    final restore = await _failedRestore(
+      await _backup(wallets: [_nameless]),
+      secrets: _Secrets(failingDeletes: 1),
+    );
+
+    await Future.wait([
+      for (var i = 0; i < 2; i++)
+        expectLater(_cancel(restore), throwsStateError),
+    ]);
+    expect(await _cancel(restore), isTrue);
+
+    expect(_isRestored, isFalse);
+  }, skip: skip);
+
+  test("a complete restore is kept by its cancellation", () async {
+    final restore = StackRestore();
+    expect(await _start(restore, await _backup(wallets: _pair)), isTrue);
+
+    expect(await _cancel(restore), isFalse);
+
+    expect(_isRestored, isTrue);
+    expect(await MainDB.instance.isar.walletInfo.count(), 2);
+  }, skip: skip);
+
+  test("the cancellation of a restore that wrote nothing keeps the changes of "
+      "a failed one", () async {
+    await _failedRestore(await _backup(wallets: [_nameless]));
+    final restore = await _failedRestore("{}");
+
+    expect(await _cancel(restore), isTrue);
+
+    expect(_isRestored, isTrue);
+  }, skip: skip);
+
+  test("a cancelled restore puts the data of the app back", () async {
+    await _addData("restored");
+    final backup = await _backup(wallets: [_nameless]);
+    await _clearData();
+    await _addData("own");
+    final restore = await _failedRestore(backup);
+    expect(_hasData("restored"), everyElement(isTrue));
+
+    expect(await _cancel(restore), isTrue);
+
+    expect(_hasData("restored"), everyElement(isFalse));
+    expect(_hasData("own"), everyElement(isTrue));
+  }, skip: skip);
+
+  test("a restore is complete before its wallets start", () async {
+    final started = Completer<void>();
+    final start = Completer<void>();
+    final wallet = _RestoringWallet("restored", (call) async {
+      if (call != "init") return;
+      started.complete();
+      await start.future;
+    });
+    addTearDown(
+      () => Wallets.sharedInstance.deleteWallet(wallet.info, _Secrets()),
+    );
+    final restore = StackRestore();
+    final end = _start(
+      restore,
+      await _backup(),
+      state: _RestoredWallets([wallet]),
+    );
+    await started.future;
+
+    final cancellation = _cancel(restore);
+    start.completeError(StateError("no library"));
+
+    expect(await end, isTrue);
+    expect(await cancellation, isFalse);
+    expect(_isRestored, isTrue);
+  }, skip: skip);
+}

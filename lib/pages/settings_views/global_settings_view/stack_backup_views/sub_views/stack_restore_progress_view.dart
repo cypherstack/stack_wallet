@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 
 import '../../../../../app_config.dart';
+import '../../../../../models/stack_restoring_ui_state.dart';
 import '../../../../../pages_desktop_specific/desktop_home_view.dart';
 import '../../../../../pages_desktop_specific/desktop_menu.dart';
 import '../../../../../providers/desktop/current_desktop_menu_item.dart';
@@ -22,10 +23,13 @@ import '../../../../../providers/global/secure_store_provider.dart';
 import '../../../../../providers/global/shopin_bit_service_provider.dart';
 import '../../../../../providers/providers.dart';
 import '../../../../../providers/stack_restore/stack_restoring_ui_state_provider.dart';
+import '../../../../../services/shopinbit/shopinbit_service.dart';
 import '../../../../../themes/stack_colors.dart';
 import '../../../../../utilities/assets.dart';
 import '../../../../../utilities/enums/stack_restoring_status.dart';
+import '../../../../../utilities/flutter_secure_storage_interface.dart';
 import '../../../../../utilities/logger.dart';
+import '../../../../../utilities/route_presentation.dart';
 import '../../../../../utilities/text_styles.dart';
 import '../../../../../utilities/util.dart';
 import '../../../../../widgets/conditional_parent.dart';
@@ -35,6 +39,7 @@ import '../../../../../widgets/desktop/secondary_button.dart';
 import '../../../../../widgets/icon_widgets/addressbook_icon.dart';
 import '../../../../../widgets/loading_indicator.dart';
 import '../../../../../widgets/rounded_container.dart';
+import '../../../../../widgets/stack_dialog.dart';
 import '../../../../home_view/home_view.dart';
 import '../dialogs/cancel_stack_restore_dialog.dart';
 import '../helpers/restore_create_backup.dart';
@@ -49,11 +54,24 @@ class StackRestoreProgressView extends ConsumerStatefulWidget {
     required this.jsonString,
     this.fromFile = false,
     this.shouldPushToHome = false,
+    this.restore = SWB.restoreStackWalletJSON,
+    this.cancelRestore = SWB.cancelRestore,
   });
 
   final String jsonString;
   final bool fromFile;
   final bool shouldPushToHome;
+
+  final Future<bool?> Function(
+    String jsonBackup,
+    StackRestoringUIState? uiState,
+    SecureStorageInterface secureStorageInterface,
+    ShopInBitService shopinbitService, {
+    StackRestore? restore,
+  })
+  restore;
+
+  final Future<bool> Function(StackRestore restore) cancelRestore;
 
   @override
   ConsumerState<StackRestoreProgressView> createState() =>
@@ -63,57 +81,79 @@ class StackRestoreProgressView extends ConsumerStatefulWidget {
 class _StackRestoreProgressViewState
     extends ConsumerState<StackRestoreProgressView> {
   bool isDesktop = Util.isDesktop;
+  final _stackRestore = StackRestore();
 
   Future<void> _cancel() async {
-    bool shouldPop = false;
-    unawaited(
-      showDialog<void>(
-        barrierDismissible: false,
-        context: context,
-        builder: (_) => WillPopScope(
-          onWillPop: () async {
-            return shouldPop;
-          },
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Material(
-                color: Colors.transparent,
-                child: Center(
-                  child: Text(
-                    "Cancelling restore. Please wait.",
-                    style: STextStyles.pageTitleH2(context).copyWith(
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.textWhite,
-                    ),
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final dialog = CurrentAwareDialogRoute<void>(
+      barrierDismissible: false,
+      context: context,
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
+      builder: (_) => WillPopScope(
+        onWillPop: () async => false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Material(
+              color: Colors.transparent,
+              child: Center(
+                child: Text(
+                  "Cancelling restore. Please wait.",
+                  style: STextStyles.pageTitleH2(context).copyWith(
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .textWhite,
                   ),
                 ),
               ),
-              const SizedBox(height: 64),
-              const Center(child: LoadingIndicator(width: 100)),
-            ],
-          ),
+            ),
+            const SizedBox(height: 64),
+            const Center(child: LoadingIndicator(width: 100)),
+          ],
         ),
       ),
     );
+    unawaited(navigator.push(dialog));
 
-    await SWB.cancelRestore();
-    shouldPop = true;
+    bool? isCancelled;
+    try {
+      isCancelled = await widget.cancelRestore(_stackRestore);
+    } catch (e, s) {
+      Logging.instance.e(
+        "Failed to cancel the restore",
+        error: e,
+        stackTrace: s,
+      );
+    }
 
-    int count = 0;
-
-    if (mounted) {
-      !isDesktop
-          ? Navigator.of(context).popUntil(
-              ModalRoute.withName(
-                widget.fromFile
-                    ? RestoreFromEncryptedStringView.routeName
-                    : StackBackupView.routeName,
-              ),
-            )
-          : Navigator.of(context).popUntil((_) => count++ >= 2);
+    await dismissCurrentAwareDialogRoute(navigator: navigator, route: dialog);
+    if (!mounted) return;
+    if (isCancelled != true) {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => StackOkDialog(
+          desktopPopRootNavigator: isDesktop,
+          maxWidth: 480,
+          title: isCancelled == null
+              ? "Cancelling the restore failed"
+              : "The restore was already complete",
+          message: isCancelled == null
+              ? "Some of the restored data may still be in the app. "
+                    "Cancel the restore again."
+              : "The restored data stays in the app.",
+        ),
+      );
+    } else if (isDesktop) {
+      Navigator.of(context).pop();
+    } else {
+      Navigator.of(context).popUntil(
+        ModalRoute.withName(
+          widget.fromFile
+              ? RestoreFromEncryptedStringView.routeName
+              : StackBackupView.routeName,
+        ),
+      );
     }
   }
 
@@ -159,17 +199,18 @@ class _StackRestoreProgressViewState
 
     bool? finished;
     try {
-      finished = await SWB.restoreStackWalletJSON(
+      finished = await widget.restore(
         widget.jsonString,
         uiState,
         ref.read(secureStoreProvider),
         ref.read(pShopinBitService),
+        restore: _stackRestore,
       );
     } catch (e, s) {
       Logging.instance.w("$e\n$s", error: e, stackTrace: s);
     }
 
-    if (finished != null && finished && uiState.done) {
+    if (finished == true) {
       setState(() {
         _success = true;
       });
@@ -185,13 +226,8 @@ class _StackRestoreProgressViewState
       return true;
     }
 
-    final shouldCancel = await _requestCancel();
-    if (shouldCancel) {
-      await _cancel();
-      return true;
-    } else {
-      return false;
-    }
+    if (await _requestCancel()) await _cancel();
+    return false;
   }
 
   Widget _getIconForState(StackRestoringStatus state) {
