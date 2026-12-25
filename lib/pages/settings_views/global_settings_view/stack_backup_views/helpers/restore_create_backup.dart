@@ -50,7 +50,6 @@ import '../../../../../utilities/format.dart';
 import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/prefs.dart';
 import '../../../../../utilities/util.dart';
-import '../../../../../wallets/crypto_currency/coins/grin.dart';
 import '../../../../../wallets/crypto_currency/intermediate/frost_currency.dart';
 import '../../../../../wallets/isar/models/frost_wallet_info.dart';
 import '../../../../../wallets/isar/models/wallet_info.dart';
@@ -706,29 +705,6 @@ abstract class SWB {
     // uiState?.notifications = RestoringState.done;
   }
 
-  /// Deletes the directory and password of each Grin wallet in [infos].
-  /// Returns the ids whose files are still there, for the next start.
-  @visibleForTesting
-  static Future<List<String>> deleteGrinWalletFiles(
-    Iterable<WalletInfo> infos,
-    SecureStorageInterface secureStorageInterface,
-  ) async {
-    final remaining = <String>[];
-    for (final info in infos.where((e) => e.coin is Grin)) {
-      var deleted = false;
-      try {
-        deleted = await GrinWallet.deleteWalletFiles(
-          walletId: info.walletId,
-          secureStore: secureStorageInterface,
-        );
-      } catch (e) {
-        Logging.instance.w("SWB revert: Grin files of ${info.walletId}: $e");
-      }
-      if (!deleted) remaining.add(info.walletId);
-    }
-    return remaining;
-  }
-
   /// The wallet ids of the restores that can still be reverted.
   static final _restoringWalletIds = <String>{};
 
@@ -1130,6 +1106,8 @@ abstract class SWB {
     for (final item in allItems) {
       await tradeTxidLookupDataService.delete(tradeWalletLookup: item);
     }
+    // The lookups come before the wallets: deleting a wallet takes its id out
+    // of them.
     if (tradeTxidLookupData != null) {
       for (int i = 0; i < tradeTxidLookupData.length; i++) {
         final json = Map<String, dynamic>.from(tradeTxidLookupData[i] as Map);
@@ -1140,27 +1118,25 @@ abstract class SWB {
 
     // finally remove any added wallets
     final walletIdsToDelete = revertToState.restoredWalletIds;
-    // A Grin wallet also has a directory and a password outside its record.
-    // Left behind, they would refuse the same backup's next restore, which
-    // reuses the id. A busy directory is deleted at the next start.
     final added = await MainDB.instance.isar.walletInfo.getAllByWalletId(
       walletIdsToDelete.toList(),
     );
-    final busy = await deleteGrinWalletFiles(
-      added.nonNulls,
-      secureStorageInterface,
-    );
-    for (final walletId in busy) {
-      await DB.instance.add<String>(
-        boxName: DB.boxNameWalletsToDeleteOnStart,
-        value: walletId,
-      );
+    (Object, StackTrace)? failure;
+    for (final info in added.nonNulls) {
+      try {
+        await Wallets.sharedInstance.deleteWallet(info, secureStorageInterface);
+      } catch (e, s) {
+        final isDeferred = Wallets.pendingDeletionIds.contains(info.walletId);
+        Logging.instance.w(
+          "SWB revert: deletion of ${info.walletId} "
+          "${isDeferred ? "deferred" : "failed"}",
+          error: e,
+          stackTrace: s,
+        );
+        if (!isDeferred) failure ??= (e, s);
+      }
     }
-    await MainDB.instance.isar.writeTxn(() async {
-      await MainDB.instance.isar.walletInfo.deleteAllByWalletId(
-        walletIdsToDelete.toList(),
-      );
-    });
+    if (failure != null) Error.throwWithStackTrace(failure.$1, failure.$2);
     _restoringWalletIds.removeAll(revertToState.restoredWalletIds);
 
     Logging.instance.d("Revert SWB complete");

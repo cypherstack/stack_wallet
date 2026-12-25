@@ -18,6 +18,7 @@ import 'package:stackwallet/services/shopinbit/shopinbit_service.dart';
 import 'package:stackwallet/services/wallets.dart';
 import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
 import 'package:stackwallet/utilities/prefs.dart';
+import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/impl/bitcoin_frost_wallet.dart';
@@ -453,6 +454,83 @@ void main() {
     expect(wallet.recovered, _frostData);
   }, skip: skip);
 
+  test("a cancelled restore deletes its wallet, and the next restore of the "
+      "backup uses another id", () async {
+    final backup = await _backup(wallets: _pair);
+    final secrets = FakeSecureStorage();
+
+    final [first] = await _cancelAtFirstWallet(backup, secrets);
+    final [again] = await _cancelAtFirstWallet(backup, secrets);
+
+    final key = Wallet.mnemonicKey(walletId: first.walletId);
+    expect(await secrets.read(key: key), isNull);
+    expect(first.walletId, _firstId);
+    expect(again.walletId, isNot(_firstId));
+  }, skip: skip);
+
+  test("a wallet whose deletion fails is left to the next start", () async {
+    await _cancelAtFirstWallet(
+      await _backup(wallets: _pair),
+      MemorySecrets()
+        ..failingDeleteKey = Wallet.mnemonicKey(walletId: _firstId),
+    );
+
+    expect(Wallets.pendingDeletionIds, {_firstId});
+    expect(_isRestored, isFalse);
+  }, skip: skip);
+
+  test("a cancelled restore takes its wallet out of the trade "
+      "lookups", () async {
+    final lookups = DB.instance.hive.box<TradeWalletLookup>(
+      DB.boxNameTradeLookup,
+    );
+    Future<void> saveLookup(List<String> walletIds) => lookups.put(
+      "trade",
+      TradeWalletLookup(
+        uuid: "trade",
+        txid: "",
+        tradeId: "",
+        walletIds: walletIds,
+      ),
+    );
+    await saveLookup([_firstId]);
+    final backup = await _backup(wallets: _pair);
+    await saveLookup([]);
+
+    await _cancelAtFirstWallet(backup, FakeSecureStorage());
+
+    expect(lookups.get("trade")!.walletIds, isEmpty);
+  }, skip: skip);
+
+  test("a cancellation fails while a wallet can be neither deleted nor left "
+      "to the next start, once the other wallets are deleted", () async {
+    final unreadable = {..._pair.first, "id": "unreadable", "mnemonic": 0};
+    final restore = await _failedRestore(
+      await _backup(wallets: [..._pair, unreadable]),
+    );
+    final isar = MainDB.instance.isar;
+    final infos = isar.walletInfo;
+    expect(await infos.count(), 2);
+    // A Xelis wallet whose folder cannot be deleted stays in the app.
+    final info = WalletInfo.createNew(
+      coin: Xelis(CryptoCurrencyNetwork.main),
+      name: "restored",
+      walletIdOverride: _firstId,
+    );
+    await isar.writeTxn(() => infos.putByWalletId(info));
+    final root = await StackFileSystem.applicationRootDirectory();
+    final xelis = await File("${root.path}/xelis").create();
+
+    await expectLater(_cancel(restore), throwsA(isA<FileSystemException>()));
+    expect(await infos.where().walletIdProperty().findAll(), [_firstId]);
+    final ids = SWB.restoredWalletIds([_firstId], currentWalletIds: []);
+    expect(ids[_firstId], isNot(_firstId));
+
+    await xelis.delete();
+    expect(await _cancel(restore), isTrue);
+    expect(await infos.count(), 0);
+  }, skip: skip);
+
   test("a cancelled restore keeps a wallet created meanwhile", () async {
     final (restore, end, writes) = await _heldRestore(await _backup());
     final info = WalletInfo.createNew(
@@ -486,6 +564,7 @@ void main() {
         .walletIdProperty()
         .findAll();
     expect(ids, hasLength(2));
+    expect(Wallets.pendingDeletionIds.intersection(ids.toSet()), isEmpty);
   }, skip: skip);
 
   for (final failingReads in [0, 1]) {
