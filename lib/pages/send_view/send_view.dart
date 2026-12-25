@@ -821,6 +821,7 @@ class _SendViewState extends ConsumerState<SendView>
       walletId: walletId,
       isToken: false,
       opReturnData: () => opReturnData,
+      zcashRecipients: () => zcashRecipients,
     );
     clipboard = widget.clipboard;
     final wallet = ref.read(pWallets).getWallet(walletId);

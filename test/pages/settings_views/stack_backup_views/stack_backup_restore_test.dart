@@ -68,13 +68,24 @@ class _Cancelling extends StackRestoringUIState {
   }
 }
 
+/// Secure storage whose next [refusals] writes fail, as while it is locked.
+class _Secrets extends MemorySecrets {
+  int refusals = 0;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      invocation.memberName == #write && refusals > 0
+      ? Future<void>.error(StateError('Locked ${refusals--}'))
+      : super.noSuchMethod(invocation);
+}
+
 /// What the app holds after the restore of a backup.
 void main() {
   listZcashCoins();
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   final service = Wallets.sharedInstance;
   late Directory root;
-  late MemorySecrets secrets;
+  late _Secrets secrets;
 
   setUpAll(() async {
     standInForWakelock();
@@ -100,7 +111,7 @@ void main() {
     await hive.openBox<NotificationModel>(DB.boxNameNotifications);
     await hive.openBox<String>(DB.boxNameWalletsToDeleteOnStart);
     await Prefs.instance.init();
-    secrets = MemorySecrets();
+    secrets = _Secrets();
     service
       ..mainDB = MainDB.instance
       ..nodeService = NodeService(secureStorageInterface: secrets);
@@ -274,6 +285,39 @@ void main() {
     await tester.tap(find.text('OK'));
     await pumpUntil(() => view.evaluate().isEmpty);
     expect(await tester.runAsync(() => other), isTrue);
+  });
+
+  test('a wallet that its card restores again is listed', () async {
+    final backup = await state();
+    backup['wallets'] = [
+      {
+        'id': 'again',
+        'name': 'Again',
+        'coinName': 'banano',
+        'mnemonic': '${'abandon ' * 23}art',
+        'mnemonicPassphrase': '',
+      },
+    ];
+    final ui = StackRestoringUIState();
+    secrets.refusals = 1;
+    expect(
+      await SWB.restoreStackWalletJSON(
+        jsonEncode(backup),
+        ui,
+        secrets,
+        _NoShop(),
+      ),
+      isTrue,
+    );
+    final card = ui.getWalletRestoreState(ui.walletStateProviders.keys.single);
+    expect(card.restoringState, StackRestoringStatus.failed);
+    expect(service.wallets, isEmpty);
+    expect(ui.loaded, isTrue);
+
+    await card.restoreAgain!();
+    expect(card.restoringState, StackRestoringStatus.success);
+    expect(service.wallets.single.info.name, 'Again');
+    await service.deleteWallet(service.wallets.single.info, secrets);
   });
 
   test('an undone restore removes its Zcash wallets with their files and keys, '
