@@ -117,9 +117,9 @@ class StackRestoringUIState extends ChangeNotifier {
   }
 
   Map<String, ChangeNotifierProvider<WalletRestoreState>>
-      _walletStateProviders = {};
+  _walletStateProviders = {};
   Map<String, ChangeNotifierProvider<WalletRestoreState>>
-      get walletStateProviders => _walletStateProviders;
+  get walletStateProviders => _walletStateProviders;
 
   WalletRestoreState getWalletRestoreState(String walletId) {
     return _walletStates[walletId]!;

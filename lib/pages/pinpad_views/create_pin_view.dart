@@ -144,14 +144,14 @@ class _CreatePinViewState extends ConsumerState<CreatePinView> {
                       disabledBorder: InputBorder.none,
                       errorBorder: InputBorder.none,
                       focusedErrorBorder: InputBorder.none,
-                      fillColor:
-                          Theme.of(
-                            context,
-                          ).extension<StackColors>()!.background,
+                      fillColor: Theme.of(context)
+                          .extension<StackColors>()!
+                          .background,
                       counterText: "",
                     ),
-                    isRandom:
-                        ref.read(prefsChangeNotifierProvider).randomizePIN,
+                    isRandom: ref
+                        .read(prefsChangeNotifierProvider)
+                        .randomizePIN,
                     submittedFieldDecoration: _pinPutDecoration,
                     selectedFieldDecoration: _pinPutDecoration,
                     followingFieldDecoration: _pinPutDecoration,
@@ -195,10 +195,9 @@ class _CreatePinViewState extends ConsumerState<CreatePinView> {
                     eachFieldHeight: 12,
                     eachFieldWidth: 12,
                     textStyle: STextStyles.infoSmall(context).copyWith(
-                      color:
-                          Theme.of(
-                            context,
-                          ).extension<StackColors>()!.textSubtitle3,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .textSubtitle3,
                       fontSize: 1,
                     ),
                     focusNode: _pinPutFocusNode2,
@@ -212,44 +211,40 @@ class _CreatePinViewState extends ConsumerState<CreatePinView> {
                       disabledBorder: InputBorder.none,
                       errorBorder: InputBorder.none,
                       focusedErrorBorder: InputBorder.none,
-                      fillColor:
-                          Theme.of(
-                            context,
-                          ).extension<StackColors>()!.background,
+                      fillColor: Theme.of(context)
+                          .extension<StackColors>()!
+                          .background,
                       counterText: "",
                     ),
                     submittedFieldDecoration: _pinPutDecoration.copyWith(
-                      color:
-                          Theme.of(
-                            context,
-                          ).extension<StackColors>()!.infoItemIcons,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .infoItemIcons,
                       border: Border.all(
                         width: 1,
-                        color:
-                            Theme.of(
-                              context,
-                            ).extension<StackColors>()!.infoItemIcons,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .infoItemIcons,
                       ),
                     ),
                     selectedFieldDecoration: _pinPutDecoration,
                     followingFieldDecoration: _pinPutDecoration,
-                    isRandom:
-                        ref.read(prefsChangeNotifierProvider).randomizePIN,
+                    isRandom: ref
+                        .read(prefsChangeNotifierProvider)
+                        .randomizePIN,
                     onSubmit: (String pin) async {
                       // _onSubmitCount++;
                       // if (_onSubmitCount - _onSubmitFailCount > 1) return;
 
                       if (_pinPutController1.text == _pinPutController2.text) {
                         // ask if want to use biometrics
-                        final bool useBiometrics =
-                            (Platform.isLinux)
-                                ? false
-                                : await biometrics.authenticate(
-                                  cancelButtonText: "SKIP",
-                                  localizedReason:
-                                      "You can use your fingerprint to unlock the wallet and confirm transactions.",
-                                  title: "Enable fingerprint authentication",
-                                );
+                        final bool useBiometrics = (Platform.isLinux)
+                            ? false
+                            : await biometrics.authenticate(
+                                cancelButtonText: "SKIP",
+                                localizedReason: "You can use your fingerprint to unlock the wallet and confirm transactions.",
+                                title: "Enable fingerprint authentication",
+                              );
 
                         //TODO investigate why this crashes IOS, maybe ios persists securestorage even after an uninstall?
                         // This should never fail as we are writing a new pin
