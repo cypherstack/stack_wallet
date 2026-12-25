@@ -7,6 +7,7 @@ import 'package:isar_community/isar.dart';
 import 'package:stackwallet/db/hive/db.dart';
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/exchange/response_objects/trade.dart';
+import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/models/contact_entry.dart';
 import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/models/stack_restoring_ui_state.dart';
@@ -19,9 +20,11 @@ import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
 import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
+import 'package:stackwallet/wallets/wallet/impl/bitcoin_frost_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 
 import '../../../support/app_databases.dart';
+import '../../../support/create_wallet.dart';
 import '../../send_view/support/fake_wallets.dart';
 
 class _ShopInBit extends Fake implements ShopInBitService {}
@@ -55,6 +58,12 @@ class _Secrets extends Fake implements SecureStorageInterface {
 class _Info extends TestWalletInfo {
   _Info(super.walletId, super.coin);
 
+  void Function()? onVerified;
+
+  @override
+  Future<void> setMnemonicVerified({required Isar isar}) async =>
+      onVerified?.call();
+
   @override
   Future<bool> isMnemonicVerified(Isar isar) async => true;
 }
@@ -75,14 +84,93 @@ class _RestoringWallet extends FakeBitcoinWallet {
   Future<void> init() => onCall("init");
 
   @override
+  Future<void> recover({required bool isRescan}) => onCall("recover");
+
+  @override
+  Future<Address?> getCurrentReceivingAddress() async => null;
+
+  @override
   Future<void> exit() => onCall("exit");
 }
+
+class _FrostWallet extends FakeWallet<BitcoinFrost>
+    implements BitcoinFrostWallet<BitcoinFrost> {
+  _FrostWallet() : super(BitcoinFrost(CryptoCurrencyNetwork.main));
+
+  Map<String, String?>? recovered;
+
+  @override
+  late final info = _Info("frost", cryptoCurrency);
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<void> recover({
+    required bool isRescan,
+    String? serializedKeys,
+    String? multisigConfig,
+  }) async => recovered = {"keys": serializedKeys, "config": multisigConfig};
+
+  @override
+  Future<Address?> getCurrentReceivingAddress() async => null;
+
+  @override
+  Future<void> exit() async {}
+}
+
+/// A multisig with one participant.
+const _frostData = {
+  "keys":
+      "09000000736563703235366b3101000100010093619964ef67bb13f2b2d4c55cdd6b8d"
+      "d4590e489793c4edba0e341bf1bd8fc60309773ec6f3297ae8ef7503a08424ac6ab4fb"
+      "ac63812f927a0fb7b9eca6351f1c",
+  "config":
+      "AQAAAAAAAAB3AQABAAAAAAAAAAEAAAAAAAAAYbFo9se6Mun4bQfUNyrscoJ5XQ3ae2IZ"
+      "Z8avqjcs4euR",
+};
 
 class _RestoredWallets extends StackRestoringUIState {
   _RestoredWallets(this.wallets);
 
   @override
   final List<Wallet> wallets;
+}
+
+/// Restores a wallet with [notes], and cancels the restore during
+/// [cancelledCall]. The recovery fails with [error] if given. Returns the init,
+/// recover and exit calls made until the restore ends. A call made while
+/// another one runs is inside its parentheses.
+Future<String> _restoreCalls({
+  String? cancelledCall,
+  Object? error,
+  Object? notes,
+}) async {
+  final calls = StringBuffer();
+  Future<bool>? cancellation;
+  late final StackRestore restore;
+  void cancelDuring(String call) {
+    if (call == cancelledCall) cancellation = _cancel(restore);
+  }
+
+  restore = StackRestore(
+    createWallet: createWalletWith(
+      (walletInfo) => _RestoringWallet(walletInfo.walletId, (call) async {
+        calls.write("$call(");
+        cancelDuring(call);
+        await pumpEventQueue();
+        calls.write(")");
+        if (call == "recover" && error != null) throw error;
+      })..info.onVerified = () => cancelDuring("setMnemonicVerified"),
+    ),
+  );
+  final wallet = {..._pair.first, "notes": notes};
+  final isComplete = await _start(restore, await _backup(wallets: [wallet]));
+  final callsAtEnd = "$calls";
+
+  expect(isComplete, cancelledCall == null);
+  expect(await cancellation, cancelledCall == null ? isNull : isTrue);
+  return callsAtEnd;
 }
 
 /// Restoring it fails once the preferences and nodes are restored.
@@ -323,6 +411,44 @@ void main() {
       expect(await MainDB.instance.isar.walletInfo.count(), 0);
     }, skip: skip);
   }
+
+  for (final call in ["init", "setMnemonicVerified"]) {
+    test("a restore cancelled during $call() of a wallet closes it without a "
+        "recovery", () async {
+      expect(await _restoreCalls(cancelledCall: call), "init()exit()");
+    }, skip: skip);
+  }
+
+  for (final error in [null, StateError("no node")]) {
+    final end = error == null ? "ended" : "failed";
+    test("a wallet of a cancelled restore is closed once its recovery "
+        "$end", () async {
+      final calls = await _restoreCalls(cancelledCall: "recover", error: error);
+      expect(calls, "init()recover()exit()");
+    }, skip: skip);
+  }
+
+  test("a wallet whose notes are unreadable is closed without a "
+      "recovery", () async {
+    expect(await _restoreCalls(notes: 0), "init()exit()");
+  }, skip: skip);
+
+  test("the recovery of a FROST wallet gets its keys and "
+      "configuration", () async {
+    final wallet = _FrostWallet();
+    final entry = {
+      ..._pair.first,
+      "coinName": wallet.info.coinName,
+      "frostWalletData": jsonEncode(_frostData),
+    };
+
+    await _start(
+      StackRestore(createWallet: createWalletWith((_) => wallet)),
+      await _backup(wallets: [entry]),
+    );
+
+    expect(wallet.recovered, _frostData);
+  }, skip: skip);
 
   test("a cancelled restore keeps a wallet created meanwhile", () async {
     final (restore, end, writes) = await _heldRestore(await _backup());

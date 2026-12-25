@@ -75,6 +75,10 @@ class PreRestoreState {
 
 /// Identifies a restore for [SWB.cancelRestore].
 class StackRestore {
+  StackRestore({@visibleForTesting this._createWallet = Wallet.create});
+
+  final CreateWallet _createWallet;
+
   Future<bool?>? _end;
   Future<bool>? _cancellation;
 
@@ -470,7 +474,7 @@ abstract class SWB {
         });
       }
 
-      wallet = await Wallet.create(
+      wallet = await restore._createWallet(
         walletInfo: info,
         mainDB: MainDB.instance,
         secureStorageInterface: secureStorageInterface,
@@ -517,17 +521,6 @@ abstract class SWB {
         } else {
           restoreHeight = walletbackup['storedChainHeight'] as int? ?? 0;
         }
-      }
-
-      final Future<void>? restoringFuture;
-      if (wallet is BitcoinFrostWallet) {
-        restoringFuture = wallet.recover(
-          isRescan: false,
-          multisigConfig: multisigConfig!,
-          serializedKeys: serializedKeys!,
-        );
-      } else {
-        restoringFuture = wallet.recover(isRescan: false);
       }
 
       uiState?.update(
@@ -579,11 +572,19 @@ abstract class SWB {
         return;
       }
 
-      // A Grin wallet's recover() creates the wallet and starts its scan.
-      // Exiting it below stops the scan and keeps the height to scan from,
-      // so the scan carries on when the wallet is next opened or synced,
-      // as with the Monero-type wallets.
-      await restoringFuture;
+      if (wallet is BitcoinFrostWallet) {
+        await wallet.recover(
+          isRescan: false,
+          multisigConfig: multisigConfig!,
+          serializedKeys: serializedKeys!,
+        );
+      } else {
+        // A Grin wallet's recover() creates the wallet and starts its scan.
+        // Exiting it below stops the scan and keeps the height to scan from,
+        // so the scan carries on when the wallet is next opened or synced,
+        // as with the Monero-type wallets.
+        await wallet.recover(isRescan: false);
+      }
 
       final currentAddress = await wallet.getCurrentReceivingAddress();
 
