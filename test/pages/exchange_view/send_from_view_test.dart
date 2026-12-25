@@ -9,6 +9,7 @@ import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/models/tx_data.dart';
 import 'package:stackwallet/wallets/wallet/impl/zcash_wallet.dart';
+import 'package:stackwallet/wallets/wallet/intermediate/zcash_send.dart';
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
 import '../../wallets/support/zcash_test_coins.dart';
@@ -66,6 +67,84 @@ void main() {
     expect(wallet.calls, ['init', 'prepareSend', 'cancelPreparation']);
     expect(find.text('Transaction failed'), findsNothing);
   });
+
+  testWithoutAnimation(
+    'a trade payment cancelled once it is prepared is released',
+    (tester) async {
+      final wallet = _ReadyWallet();
+      await pumpSendView(
+        tester,
+        wallet: wallet,
+        desktop: false,
+        view: SendFromCard(
+          walletId: wallet.walletId,
+          amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+          address: deposit,
+          trade: _trade(deposit),
+        ),
+        overrides: [
+          coinImageSecondaryProvider(wallet.cryptoCurrency)
+              .overrideWithValue('dummy.svg'),
+        ],
+      );
+
+      await tester.tap(
+        find.byKey(Key('walletsSheetItemButtonKey_${wallet.walletId}')),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      expect(wallet.calls, ['init', 'prepareSend']);
+      expect(wallet.prepared!.recipients!.single.address, deposit);
+      expect(find.text('Transaction failed'), findsNothing);
+
+      wallet._preparing.complete(wallet.prepared!);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Cancel'));
+      await tester.pump(const Duration(seconds: 3));
+      expect(wallet.discarded, same(wallet.prepared));
+      expect(find.text('Transaction failed'), findsNothing);
+    },
+  );
+
+  testWithoutAnimation('a trade that a Zcash wallet cannot pay says why in '
+      'words, its amounts as the wallet shows them', (tester) async {
+    final wallet = _ClosedZcashWallet()
+      ..refusal = const ZcashTooManyNotesException(
+        notes: 60,
+        maximum: 50,
+        sendableZatoshis: 120000000,
+      );
+    await pumpSendView(
+      tester,
+      wallet: wallet,
+      desktop: false,
+      view: SendFromCard(
+        walletId: wallet.walletId,
+        amount: Amount(rawValue: BigInt.from(40000), fractionDigits: 8),
+        address: deposit,
+        trade: _trade(deposit),
+      ),
+      overrides: [
+        coinImageSecondaryProvider(wallet.cryptoCurrency)
+            .overrideWithValue('dummy.svg'),
+      ],
+    );
+
+    await tester.tap(
+      find.byKey(Key('walletsSheetItemButtonKey_${wallet.walletId}')),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 3));
+
+    expect(find.text('Transaction failed'), findsOneWidget);
+    expect(
+      find.textContaining('one transaction spends 50 at most'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('1.20000000 ZEC'), findsOneWidget);
+    expect(find.textContaining('zatoshis'), findsNothing);
+  });
 }
 
 Trade _trade(String deposit) => Trade(
@@ -115,10 +194,14 @@ class _ClosedZcashWallet extends FakeWallet<Zcash> implements ZcashWallet {
     isClosed = false;
   }
 
+  /// What a payment is refused with, once the wallet is open.
+  Object? refusal;
+
   @override
   Future<TxData> prepareSend({required TxData txData}) {
     if (isClosed) throw StateError('This Zcash wallet is closed');
     calls.add('prepareSend');
+    if (refusal case final refusal?) return Future.error(refusal);
     prepared = txData;
     return _preparing.future;
   }
@@ -127,5 +210,24 @@ class _ClosedZcashWallet extends FakeWallet<Zcash> implements ZcashWallet {
   void cancelPreparation() {
     calls.add('cancelPreparation');
     _preparing.completeError(StateError('The preparation was cancelled'));
+  }
+}
+
+class _ReadyWallet extends _ClosedZcashWallet {
+  TxData? discarded;
+
+  @override
+  void cancelPreparation() {
+    if (!_preparing.isCompleted) super.cancelPreparation();
+  }
+
+  @override
+  Future<void> checkPaysExactly(TxData prepared, Amount amount) async {
+    expect(prepared.amount, amount);
+  }
+
+  @override
+  Future<void> cancelSend({required TxData txData}) async {
+    discarded = txData;
   }
 }

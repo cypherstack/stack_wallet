@@ -20,6 +20,7 @@ import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/fee_rate_type_enum.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/send_failure_text.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
@@ -38,7 +39,7 @@ import '../../widgets/desktop/desktop_dialog_close_button.dart';
 import '../../widgets/rounded_white_container.dart';
 import '../../widgets/stack_dialog.dart';
 import '../home_view/home_view.dart';
-import '../send_view/sub_widgets/building_transaction_dialog.dart';
+import '../send_view/sub_widgets/building_transaction_route.dart';
 import 'shopinbit_confirm_send_view.dart';
 
 class ShopInBitSendFromView extends ConsumerStatefulWidget {
@@ -285,44 +286,14 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
       }
     }
 
-    bool wasCancelled = false;
-
+    final parentWallet = ref.read(pWallets).getWallet(walletId);
+    if (!mounted) return;
+    final building = BuildingTransactionRoute.show(
+      context,
+      wallet: parentWallet,
+      isSpark: false,
+    );
     try {
-      final parentWallet = ref.read(pWallets).getWallet(walletId);
-
-      unawaited(
-        showDialog<dynamic>(
-          context: context,
-          useSafeArea: false,
-          barrierDismissible: false,
-          builder: (context) {
-            return ConditionalParent(
-              condition: Util.isDesktop,
-              builder: (child) => DesktopDialog(
-                maxWidth: 400,
-                maxHeight: double.infinity,
-                child: Padding(padding: const EdgeInsets.all(32), child: child),
-              ),
-              child: BuildingTransactionDialog(
-                coin: coin,
-                isSpark: false,
-                progress: parentWallet is ZcashWallet
-                    ? parentWallet.preparationProgress
-                    : null,
-                onCancel: () {
-                  wasCancelled = true;
-                  if (parentWallet is ZcashWallet) {
-                    parentWallet.cancelPreparation();
-                  }
-
-                  Navigator.of(context).pop();
-                },
-              ),
-            );
-          },
-        ),
-      );
-
       if (parentWallet is ExternalWallet) {
         await parentWallet.init();
         await parentWallet.open();
@@ -331,7 +302,7 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
       // payment from it opens it again. One cancelled meanwhile stops here.
       if (parentWallet is ZcashWallet && parentWallet.isClosed) {
         await parentWallet.init();
-        if (wasCancelled) return;
+        if (building.isCancelled) return;
       }
 
       final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
@@ -377,11 +348,9 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
         await wallet.checkPaysExactly(txData, sendAmount);
       }
 
-      if (!wasCancelled) {
-        if (mounted) {
-          Navigator.of(context, rootNavigator: true).pop();
-        }
-
+      if (!await building.close()) {
+        await wallet.cancelSend(txData: txData);
+      } else {
         txData = txData.copyWith(note: "ShopinBit payment");
 
         if (mounted) {
@@ -412,9 +381,7 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
       }
     } catch (e, s) {
       Logging.instance.e("$e\n$s", error: e, stackTrace: s);
-      if (mounted && !wasCancelled) {
-        Navigator.of(context, rootNavigator: true).pop();
-
+      if (await building.close() && mounted) {
         await showDialog<dynamic>(
           context: context,
           useSafeArea: false,
@@ -422,7 +389,11 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
           builder: (context) {
             return StackDialog(
               title: "Transaction failed",
-              message: e.toString(),
+              message: sendFailureText(
+                coin,
+                e,
+                ref.read(pAmountFormatter(coin)),
+              ),
               rightButton: TextButton(
                 style: Theme.of(context)
                     .extension<StackColors>()!

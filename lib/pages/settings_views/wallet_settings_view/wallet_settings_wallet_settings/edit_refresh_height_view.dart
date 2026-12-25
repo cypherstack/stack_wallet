@@ -21,6 +21,7 @@ import '../../../../widgets/desktop/desktop_dialog.dart';
 import '../../../../widgets/desktop/desktop_dialog_close_button.dart';
 import '../../../../widgets/desktop/primary_button.dart';
 import '../../../../widgets/icon_widgets/x_icon.dart';
+import '../../../../widgets/stack_dialog.dart';
 import '../../../../widgets/stack_text_field.dart';
 import '../../../../widgets/textfield_icon_button.dart';
 
@@ -169,9 +170,9 @@ class _EditRefreshHeightViewState extends ConsumerState<EditRefreshHeightView> {
         builder: (child) {
           return Background(
             child: Scaffold(
-              backgroundColor: Theme.of(
-                context,
-              ).extension<StackColors>()!.background,
+              backgroundColor: Theme.of(context)
+                  .extension<StackColors>()!
+                  .background,
               appBar: AppBar(
                 leading: AppBarBackButton(
                   onPressed: () {
@@ -251,3 +252,18 @@ class _EditRefreshHeightViewState extends ConsumerState<EditRefreshHeightView> {
     );
   }
 }
+
+/// Shows the [restoreHeight] of a wallet whose restore height is not changed
+/// here: that of a Zcash wallet, whose saved sync state cannot start above
+/// it.
+Future<void> showRestoreHeight(BuildContext context, int restoreHeight) =>
+    showDialog<void>(
+      context: context,
+      builder: (_) => StackOkDialog(
+        title: "Restore height",
+        message:
+            "This wallet's history starts at block $restoreHeight. Enter this "
+            "block height to restore the wallet from its recovery phrase.",
+        desktopPopRootNavigator: Util.isDesktop,
+      ),
+    );

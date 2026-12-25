@@ -288,7 +288,6 @@ class ZcashWallet extends Bip39Wallet<Zcash> {
   /// is in use and not connected the connection is direct unless the kill
   /// switch is set, and then there is none. Throws when the node's settings
   /// do not allow the way that is left.
-  @visibleForTesting
   static ZcashProxy? torRoute({
     required NodeModel node,
     required bool useTor,

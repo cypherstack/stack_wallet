@@ -26,6 +26,7 @@ import '../../../../models/send_view_auto_fill_data.dart';
 import '../../../../pages/send_view/confirm_transaction_view.dart';
 import '../../../../pages/send_view/send_form/address.dart';
 import '../../../../pages/send_view/sub_widgets/building_transaction_dialog.dart';
+import '../../../../pages/send_view/sub_widgets/building_transaction_route.dart';
 import '../../../../pages/send_view/sub_widgets/multi_recipient.dart';
 import '../../../../pages/slatepack/slatepack_send_flow.dart';
 import '../../../../pages/slatepack/slatepack_recipient_field.dart';
@@ -50,6 +51,7 @@ import '../../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../../utilities/integer_input.dart';
 import '../../../../utilities/logger.dart';
 import '../../../../utilities/prefs.dart';
+import '../../../../utilities/send_failure_text.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/crypto_currency/crypto_currency.dart';
@@ -57,7 +59,6 @@ import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../wallets/models/tx_data.dart';
 import '../../../../wallets/wallet/impl/firo_wallet.dart';
 import '../../../../wallets/wallet/impl/salvium_wallet.dart';
-import '../../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -398,45 +399,15 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
       }
     }
 
-    bool wasCancelled = false;
+    if (!mounted) return;
+    final building = BuildingTransactionRoute.show(
+      context,
+      wallet: wallet,
+      isSpark:
+          wallet is FiroWallet &&
+          ref.read(publicPrivateBalanceStateProvider) == BalanceType.private,
+    );
     try {
-      if (mounted) {
-        unawaited(
-          showDialog<dynamic>(
-            context: context,
-            useSafeArea: false,
-            barrierDismissible: false,
-            builder: (context) {
-              return DesktopDialog(
-                maxWidth: 400,
-                maxHeight: double.infinity,
-                child: Padding(
-                  padding: const EdgeInsets.all(32),
-                  child: BuildingTransactionDialog(
-                    coin: wallet.info.coin,
-                    isSpark:
-                        wallet is FiroWallet &&
-                        ref
-                                .read(publicPrivateBalanceStateProvider.state)
-                                .state ==
-                            BalanceType.private,
-                    progress: wallet is ZcashWallet
-                        ? wallet.preparationProgress
-                        : null,
-                    onCancel: () {
-                      wasCancelled = true;
-                      if (wallet is ZcashWallet) wallet.cancelPreparation();
-
-                      Navigator.of(context).pop();
-                    },
-                  ),
-                ),
-              );
-            },
-          ),
-        );
-      }
-
       final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
 
       TxData txData;
@@ -615,12 +586,12 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
 
       txData = results.first as TxData;
 
-      if (wasCancelled || !mounted) {
+      if (!await building.close()) {
         await wallet.cancelSend(txData: txData);
         return;
       }
 
-      if (!wasCancelled && mounted) {
+      if (mounted) {
         if (isPaynymSend) {
           txData = txData.copyWith(
             paynymAccountLite: widget.accountLite!,
@@ -632,9 +603,6 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             txData = txData.copyWith(noteOnChain: _onChainNote ?? "");
           }
         }
-        // pop building dialog
-        Navigator.of(context, rootNavigator: true).pop();
-
         unawaited(
           showDialog(
             context: context,
@@ -655,10 +623,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
       }
     } catch (e, s) {
       Logging.instance.e("Desktop send: ", error: e, stackTrace: s);
-      if (mounted && !wasCancelled) {
-        // pop building dialog
-        Navigator.of(context, rootNavigator: true).pop();
-
+      if (await building.close() && mounted) {
         unawaited(
           showDialog<void>(
             context: context,
@@ -685,7 +650,11 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                       Padding(
                         padding: const EdgeInsets.only(right: 32),
                         child: Text(
-                          e.toString(),
+                          sendFailureText(
+                            coin,
+                            e,
+                            ref.read(pAmountFormatter(coin)),
+                          ),
                           textAlign: TextAlign.left,
                           style: STextStyles.desktopTextExtraExtraSmall(context)
                               .copyWith(fontSize: 18),
@@ -1611,8 +1580,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             );
           },
         ),
-        if (hasOptionalMemo || isValidSparkAddress) const SizedBox(height: 10),
-        if (hasOptionalMemo || isValidSparkAddress)
+        if ((hasOptionalMemo && !hidesMemo) || isValidSparkAddress)
+          const SizedBox(height: 10),
+        if ((hasOptionalMemo && !hidesMemo) || isValidSparkAddress)
           ClipRRect(
             borderRadius: BorderRadius.circular(
               Constants.size.circularBorderRadius,
@@ -1673,6 +1643,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             ),
           ),
         if (isMemoTooLong) FieldErrorText(memoTooLongMessage),
+        if (isMemoRefused) FieldErrorText(memoRefusal),
         if (!isPaynymSend) const SizedBox(height: 20),
         if (hasSendFee(coin) && coin is! Grin)
           DesktopSendFeeForm(

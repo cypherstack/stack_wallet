@@ -43,6 +43,12 @@ final pRecipient = StateProvider.family<RecipientData?, RecipientId>(
   (ref, id) => null,
 );
 
+/// Whether a recipient's amount is the one a payment request asked for, and not
+/// one the user entered.
+final pIsRequestAmount = StateProvider.family<bool, RecipientId>(
+  (ref, id) => false,
+);
+
 class Recipient extends ConsumerStatefulWidget {
   const Recipient({
     super.key,
@@ -116,6 +122,9 @@ class _RecipientState extends ConsumerState<Recipient> {
     final address = addressController.text.trim();
     final amount = _parseAmount();
     final previous = ref.read(pRecipient(_id));
+    if (previous?.amount != amount) {
+      ref.read(pIsRequestAmount(_id).notifier).state = false;
+    }
 
     ref.read(pRecipient(_id).notifier).state = (
       address: address,
@@ -148,6 +157,14 @@ class _RecipientState extends ConsumerState<Recipient> {
           "here";
       paymentData = null;
     }
+    // A Zcash memo goes with a single recipient, and this form is one of
+    // several.
+    if (widget.coin is Zcash && !isSingle && paymentData?.memo != null) {
+      _requestRefusal =
+          "This payment request has a memo, which cannot be sent to one of "
+          "several recipients";
+      paymentData = null;
+    }
 
     if (paymentData != null) {
       if (paymentData.isMultiRecipient) {
@@ -163,6 +180,7 @@ class _RecipientState extends ConsumerState<Recipient> {
 
       addressController.text = paymentData.address.trim();
 
+      final isRequestAmount = ref.read(pIsRequestAmount(_id).notifier);
       if (paymentData.hasAmount) {
         final amount = paymentData.amountFor(widget.coin.fractionDigits);
         if (amount != null) {
@@ -172,6 +190,10 @@ class _RecipientState extends ConsumerState<Recipient> {
         } else {
           amountController.clear();
         }
+        isRequestAmount.state = true;
+      } else if (isRequestAmount.state) {
+        // The amount of an earlier request is not this one's.
+        amountController.clear();
       }
 
       setState(() {
