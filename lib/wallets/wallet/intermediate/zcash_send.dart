@@ -160,6 +160,7 @@ class ZcashSendPreparationRequest {
     this.sendAll = false,
     this.regtestNu63ActivationHeight,
     this.moveFrom,
+    this.moveOnlyOutpoints,
     this.unifiedAddress,
     this.unavailableOutpoints = const {},
     this.onSyncProgress,
@@ -212,6 +213,11 @@ class ZcashSendPreparationRequest {
   /// as its recipient.
   final ZcashMovablePool? moveFrom;
 
+  /// When set, a move of transparent funds moves these coins and no other,
+  /// each a `txid:index`: the ones the user chose in coin control. A coin
+  /// of them that cannot be moved refuses the move.
+  final Set<String>? moveOnlyOutpoints;
+
   /// The wallet's Unified Address, which a move needs: its records name it
   /// as the recipient of the move, which pays the wallet's internal address
   /// that no view shows.
@@ -229,6 +235,42 @@ class ZcashMoveException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// A chosen coin that a move cannot take now, with why. [valueZatoshis] is
+/// null for a coin the wallet does not hold.
+typedef ZcashUnmovableCoin = ({
+  String outpoint,
+  int? valueZatoshis,
+  String reason,
+});
+
+/// Coins the user chose that a move cannot take now. A move of chosen coins
+/// moves all of them or none, so that it never moves less than was shown.
+class ZcashUnmovableCoinsException extends ZcashMoveException {
+  ZcashUnmovableCoinsException(this.coins)
+    : super(_describe(coins, (zatoshis) => '$zatoshis zatoshis'));
+
+  final List<ZcashUnmovableCoin> coins;
+
+  /// What the user is told, each coin named by its amount as [amount]
+  /// words it, as coin control shows it.
+  String describe(String Function(int zatoshis) amount) =>
+      _describe(coins, amount);
+
+  static String _describe(
+    List<ZcashUnmovableCoin> coins,
+    String Function(int zatoshis) amount,
+  ) => [
+    coins.length == 1
+        ? 'A chosen coin cannot be moved now:'
+        : 'These chosen coins cannot be moved now:',
+    for (final coin in coins)
+      switch (coin.valueZatoshis) {
+        null => 'The coin ${coin.outpoint}: ${coin.reason}.',
+        final value => 'The coin of ${amount(value)}: ${coin.reason}.',
+      },
+  ].join('\n');
 }
 
 /// What [prove] gives, with [request] told that the proof is under way.
@@ -898,6 +940,41 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
     ]..sort((left, right) => right.valueZatoshis.compareTo(left.valueZatoshis));
   }
 
+  /// The coin [outpoint] of [state], which [movableTransparentCoins] leaves
+  /// out at [chainHeight], with why.
+  static ZcashUnmovableCoin unmovableCoin(
+    zcash.ZcashWalletSyncState state,
+    Set<String> unavailable,
+    int chainHeight,
+    String outpoint,
+  ) {
+    final output = state.transparent.unspentOutputs
+        .where((output) => '${output.txid}:${output.outputIndex}' == outpoint)
+        .firstOrNull;
+    if (output == null) {
+      return (
+        outpoint: outpoint,
+        valueZatoshis: null,
+        reason: 'the wallet does not hold it unspent as of its last sync',
+      );
+    }
+    final coin = zcash.TransparentCoinSet.fromUtxos(
+      utxos: [output.utxo],
+      chainHeight: chainHeight,
+      coinbaseOutpoints: {if (output.isCoinbase) outpoint},
+    ).tracked.single;
+    return (
+      outpoint: outpoint,
+      valueZatoshis: output.valueZatoshis,
+      reason: unavailable.contains(outpoint)
+          ? 'it is frozen, or part of a move that may still be mined'
+          : coin.status == zcash.TransparentCoinStatus.immature
+          ? 'it is a mining reward, which can be moved from block '
+                '${coin.spendableAtHeight}'
+          : 'it holds no more than the fee of its own move',
+    );
+  }
+
   /// Moves the wallet's Sapling notes, the largest [maxSpendNotes] of them,
   /// to its Ironwood receiver.
   Future<ZcashPreparedWalletSend> _prepareSaplingMove(
@@ -936,7 +1013,8 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
   }
 
   /// Moves the wallet's transparent coins, the largest [maxSpendNotes] of
-  /// them, to its Ironwood receiver.
+  /// them, to its Ironwood receiver, or the coins of
+  /// [ZcashSendPreparationRequest.moveOnlyOutpoints] when it names some.
   Future<ZcashPreparedWalletSend> _prepareTransparentMove(
     ZcashSendPreparationRequest request,
   ) async {
@@ -946,6 +1024,34 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
       request.unavailableOutpoints,
       chainHeight,
     );
+    final chosen = request.moveOnlyOutpoints;
+    if (chosen != null) {
+      // The user chose these coins: the move is of all of them or it is
+      // not made, so that it never moves less than they were shown.
+      outputs.retainWhere(
+        (output) => chosen.contains('${output.txid}:${output.outputIndex}'),
+      );
+      if (chosen.length > maxSpendNotes) {
+        throw ZcashMoveException(
+          'One transaction moves at most $maxSpendNotes coins. Choose '
+          'fewer of them.',
+        );
+      }
+      final moved = {
+        for (final output in outputs) '${output.txid}:${output.outputIndex}',
+      };
+      final refused = [
+        for (final outpoint in chosen)
+          if (!moved.contains(outpoint))
+            unmovableCoin(
+              request.state,
+              request.unavailableOutpoints,
+              chainHeight,
+              outpoint,
+            ),
+      ];
+      if (refused.isNotEmpty) throw ZcashUnmovableCoinsException(refused);
+    }
     if (outputs.length > maxSpendNotes) {
       outputs.removeRange(maxSpendNotes, outputs.length);
     }
@@ -963,9 +1069,12 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
       ironwoodOutputs: 1,
     ).fee;
     if (total <= fee) {
-      throw const ZcashMoveException(
-        'The transparent funds of this wallet do not cover the fee of '
-        'moving them.',
+      throw ZcashMoveException(
+        chosen != null
+            ? 'The chosen coins do not cover the fee of moving them. '
+                  'Choose more of them.'
+            : 'The transparent funds of this wallet do not cover the fee '
+                  'of moving them.',
       );
     }
     return _propose(request, coins: outputs);

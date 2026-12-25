@@ -10,6 +10,7 @@ import 'package:path/path.dart' as path;
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
+import 'package:stackwallet/models/isar/models/blockchain_data/utxo.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/services/node_service.dart';
@@ -3445,6 +3446,7 @@ void main() {
       required ZcashMovablePool pool,
       ZcashDatabaseCall? database,
       ZcashPreparationCancellation? cancellation,
+      Set<String>? chosen,
       Set<String> unavailableOutpoints = const {},
       int tip = 42 + zcashAnchorDepth,
       void Function(int scannedBlocks, int totalBlocks)? onSyncProgress,
@@ -3455,6 +3457,7 @@ void main() {
       pendingSends: pending,
       database: database ?? _ProposalDatabase(state).call,
       cancellation: cancellation,
+      moveOnlyOutpoints: chosen,
       seedHex: seedHex,
       unifiedAddress: address.ua,
       payments: const [],
@@ -3672,6 +3675,153 @@ void main() {
         throwsA(isA<ZcashMoveException>()),
       );
       expect(backend.preparations, hasLength(1));
+    });
+
+    test('a move of chosen transparent coins moves all of them and no other, '
+        'or is refused', () async {
+      final state = _transparentFundedState(seedHex);
+      // The coins by their value: 50000, 30000, one of 5000 that would cost
+      // what it holds, and a coinbase output of 70000 that is not mature.
+      final coins = {
+        for (final coin in state.transparent.unspentOutputs)
+          coin.valueZatoshis: '${coin.txid}:${coin.outputIndex}',
+      };
+      final database = _ProposalDatabase(state);
+      ZcashProductionWalletSendService service({int maxSpendNotes = 50}) =>
+          ZcashProductionWalletSendService(maxSpendNotes: maxSpendNotes);
+      ZcashSendPreparationRequest chosen(
+        Set<String> outpoints, {
+        Set<String> unavailable = const {},
+      }) => request(
+        state: state,
+        pool: ZcashMovablePool.transparent,
+        database: database.call,
+        chosen: outpoints,
+        unavailableOutpoints: unavailable,
+      );
+
+      Matcher refuses(String reason) => throwsA(
+        isA<ZcashMoveException>().having(
+          (e) => e.message,
+          'message',
+          contains(reason),
+        ),
+      );
+
+      // The smaller coin alone: the larger one stays where it is.
+      final one = await service().prepare(chosen({coins[30000]!}));
+      expect(database.preparations.single['outpoints'], [coins[30000]]);
+      expect(one.amountZatoshis, 15000);
+      expect(one.outpoints, {coins[30000]});
+
+      // Both of them.
+      await service().prepare(chosen({coins[50000]!, coins[30000]!}));
+      expect(
+        database.preparations.last['outpoints'],
+        unorderedEquals([coins[50000], coins[30000]]),
+      );
+
+      // A move never moves less than was chosen, and names each coin that
+      // refuses it, with why: a coinbase output that is not mature,
+      Matcher names(List<ZcashUnmovableCoin> unmovable, String message) =>
+          throwsA(
+            isA<ZcashUnmovableCoinsException>()
+                .having((e) => e.coins, 'coins', unmovable)
+                .having(
+                  (e) => e.describe((zatoshis) => '${zatoshis / 1e8} ZEC'),
+                  'describe',
+                  message,
+                ),
+          );
+      database.preparations.clear();
+      await expectLater(
+        service().prepare(chosen({coins[30000]!, coins[70000]!})),
+        names(
+          [
+            (
+              outpoint: coins[70000]!,
+              valueZatoshis: 70000,
+              reason:
+                  'it is a mining reward, which can be moved from block 140',
+            ),
+          ],
+          'A chosen coin cannot be moved now:\n'
+          'The coin of 0.0007 ZEC: it is a mining reward, which can be moved '
+          'from block 140.',
+        ),
+      );
+      // a coin that a move or a freeze holds,
+      await expectLater(
+        service().prepare(
+          chosen({coins[50000]!, coins[30000]!}, unavailable: {coins[50000]!}),
+        ),
+        names(
+          [
+            (
+              outpoint: coins[50000]!,
+              valueZatoshis: 50000,
+              reason: 'it is frozen, or part of a move that may still be mined',
+            ),
+          ],
+          'A chosen coin cannot be moved now:\n'
+          'The coin of 0.0005 ZEC: it is frozen, or part of a move that may '
+          'still be mined.',
+        ),
+      );
+      // one that would cost what it holds, and one the wallet does not
+      // have.
+      await expectLater(
+        service().prepare(
+          chosen({coins[30000]!, coins[5000]!, '${'ab' * 32}:0'}),
+        ),
+        names(
+          [
+            (
+              outpoint: coins[5000]!,
+              valueZatoshis: 5000,
+              reason: 'it holds no more than the fee of its own move',
+            ),
+            (
+              outpoint: '${'ab' * 32}:0',
+              valueZatoshis: null,
+              reason: 'the wallet does not hold it unspent as of its last sync',
+            ),
+          ],
+          'These chosen coins cannot be moved now:\n'
+          'The coin of 0.00005 ZEC: it holds no more than the fee of its own '
+          'move.\n'
+          'The coin ${'ab' * 32}:0: the wallet does not hold it unspent as of '
+          'its last sync.',
+        ),
+      );
+      // More coins than a transaction moves.
+      await expectLater(
+        service(maxSpendNotes: 1)
+            .prepare(chosen({coins[50000]!, coins[30000]!})),
+        refuses('at most 1 coins'),
+      );
+      expect(database.preparations, isEmpty);
+
+      // Chosen coins that do not cover the fee of their move are told as
+      // such, and not as all of the wallet's transparent funds.
+      final short = _transparentFundedState(seedHex, small: 6000);
+      final tiny = short.transparent.unspentOutputs.singleWhere(
+        (coin) => coin.valueZatoshis == 6000,
+      );
+      await expectLater(
+        service().prepare(
+          request(
+            state: short,
+            pool: ZcashMovablePool.transparent,
+            chosen: {'${tiny.txid}:${tiny.outputIndex}'},
+            database: (_) => fail('fee must be checked before signing'),
+          ),
+        ),
+        refuses(
+          'The chosen coins do not cover the fee of moving them. Choose '
+          'more of them.',
+        ),
+      );
     });
 
     test('funds that could not pay the fee of their move are not offered', () {
@@ -3927,6 +4077,122 @@ void main() {
       );
     });
 
+    test('coin control lists the transparent coins of the wallet, keeps a '
+        'frozen one out of every move and moves the chosen ones', () async {
+      final secrets = MemorySecrets();
+      final service = TransparentMoveSendService();
+      final wallet = await _wallet(
+        RefusingSendClient(chainName: 'test'),
+        service,
+        'coin-control',
+        coin: Zcash.regtest(),
+        secureStorage: secrets,
+      );
+      // The state of the wallet as a sync stores it, at a tip of 42: coins
+      // of 50000, 30000 and 5000 from block 40, and a coinbase output of
+      // 70000 from block 41.
+      final state = _transparentFundedState(
+        zcash
+            .nativeMnemonicToSeed(
+              'abandon abandon abandon abandon abandon abandon abandon '
+              'abandon abandon abandon abandon about',
+            )
+            .seedHex,
+      );
+      final root = await StackFileSystem.applicationRootDirectory();
+      final file = path.join(root.path, 'zcash', '${wallet.walletId}.db');
+      final store = _FixtureStore(
+        path: file,
+        walletId: wallet.walletId,
+        network: zcash.ZcashAddressNetwork.regtest.name,
+        regtestNu63ActivationHeight: 130,
+        accountFingerprint: state.accountFingerprint,
+        secureStorage: secrets,
+      );
+      Future<void> synced() => store.save(
+        ZcashPersistedWalletState(syncState: state, observedChainHeight: 42),
+      );
+      Future<List<UTXO>> listed() async =>
+          (await MainDB.instance.getUTXOs(wallet.walletId).findAll())
+            ..sort((left, right) => right.value.compareTo(left.value));
+      Future<BigInt> movable() async =>
+          (await wallet.movableFunds())[ZcashMovablePool.transparent]!.raw;
+      String outpoint(UTXO coin) => '${coin.txid}:${coin.vout}';
+
+      await synced();
+      expect(await wallet.updateUTXOs(), isTrue);
+      var coins = await listed();
+      expect(coins.map((coin) => coin.value), [70000, 50000, 30000, 5000]);
+      expect(coins.map((coin) => coin.isCoinbase), [true, false, false, false]);
+      expect(coins.map((coin) => coin.address).toSet(), {
+        state.transparent.unspentOutputs.first.address,
+      });
+      expect(coins.map((coin) => coin.getConfirmations(42)), [2, 3, 3, 3]);
+      expect(coins.where((coin) => coin.isBlocked), isEmpty);
+      // The two that are mature and worth their move can be moved.
+      expect(await movable(), BigInt.from(80000));
+
+      // The user freezes the coin of 30000. It stays frozen when the coins
+      // are listed again, and is not counted with what can be moved.
+      await MainDB.instance.putUTXOs([coins[2].copyWith(isBlocked: true)]);
+      expect(await wallet.updateUTXOs(), isFalse);
+      coins = await listed();
+      expect(coins.map((coin) => coin.isBlocked), [false, false, true, false]);
+      expect(await movable(), BigInt.from(50000));
+
+      // A state that has not read the transparent addresses through the
+      // tip, as after a rescan, holds none of the coins. They are not
+      // listed from it: the rows stay, and the freeze with them.
+      await store.save(
+        ZcashPersistedWalletState(
+          syncState: zcash.ZcashWalletSyncState.atBirthday(
+            nextHeight: 43,
+            network: zcash.ZcashAddressNetwork.regtest,
+            accountFingerprint: state.accountFingerprint,
+          ),
+          observedChainHeight: 42,
+        ),
+      );
+      expect(await wallet.updateUTXOs(), isFalse);
+      expect((await listed()).map((coin) => coin.isBlocked), [
+        false,
+        false,
+        true,
+        false,
+      ]);
+
+      // The moves sync with the node of the fixture, which has none of
+      // these coins: the wallet starts from a state of its own for them.
+      await store.reset();
+
+      // A move of the transparent funds leaves it where it is.
+      await wallet.prepareMoveToIronwood(ZcashMovablePool.transparent);
+      expect(service.requests.last.unavailableOutpoints, {outpoint(coins[2])});
+      expect(service.requests.last.moveOnlyOutpoints, isNull);
+
+      // A move of the coins chosen in coin control names them.
+      service.coin = (txid: coins[1].txid, index: coins[1].vout);
+      final move = await wallet.prepareCoinMoveToIronwood({outpoint(coins[1])});
+      expect(service.requests.last.moveFrom, ZcashMovablePool.transparent);
+      expect(service.requests.last.moveOnlyOutpoints, {outpoint(coins[1])});
+      expect(service.requests.last.payments, isEmpty);
+      expect(service.requests.last.unavailableOutpoints, {outpoint(coins[2])});
+      expect(
+        move.recipients!.single.address,
+        (await wallet.getCurrentReceivingAddress())!.value,
+      );
+
+      // Once it is handed to the node its coin is on its way out, and is no
+      // longer listed. The frozen coin still is.
+      await wallet.confirmSend(txData: move);
+      await synced();
+      await wallet.updateUTXOs();
+      coins = await listed();
+      expect(coins.map((coin) => coin.value), [70000, 30000, 5000]);
+      expect(coins.map((coin) => coin.isBlocked), [false, true, false]);
+      await wallet.exit();
+    });
+
     test('the wallet prepares a move to its own address and holds the coins '
         'of a transparent move that may have reached the node', () async {
       final client = RefusingSendClient();
@@ -4127,6 +4393,83 @@ void main() {
         expect(service.requests.last.unavailableOutpoints, isEmpty);
       },
     );
+
+    for (final retry in [false, true]) {
+      test('freezing a coin during the durable write stops the '
+          '${retry ? "retry" : "first attempt"}', () async {
+        final client = RefusingSendClient(chainName: 'test');
+        final service = TransparentMoveSendService()
+          ..coin = (txid: 'b1' * 32, index: 0);
+        final wallet = await _wallet(
+          client,
+          service,
+          'freeze-at-handoff-$retry',
+          coin: Zcash.regtest(),
+        );
+        addTearDown(wallet.exit);
+        final prepared = await wallet.prepareMoveToIronwood(
+          ZcashMovablePool.transparent,
+        );
+        if (retry) {
+          client.lose = true;
+          await expectLater(
+            wallet.confirmSend(txData: prepared),
+            throwsA(isA<ZcashSendUnansweredException>()),
+          );
+          await wallet.cancelSend(txData: prepared);
+          client.lose = false;
+        }
+        final state = _transparentFundedState(
+          zcash.nativeMnemonicToSeed(await wallet.getMnemonic()).seedHex,
+        );
+        final root = await StackFileSystem.applicationRootDirectory();
+        final file = path.join(root.path, 'zcash', '${wallet.walletId}.db');
+        final actions = <String>[];
+        wallet.deliveryOverride = (request) async {
+          if (request['action'] case final String action) actions.add(action);
+          if (request['action'] == 'begin') {
+            await MainDB.instance.putUTXOs([
+              UTXO(
+                walletId: wallet.walletId,
+                txid: service.coin.txid,
+                vout: service.coin.index,
+                value: 50000,
+                name: '',
+                isBlocked: true,
+                blockedReason: null,
+                isCoinbase: false,
+                blockHash: null,
+                blockHeight: 40,
+                blockTime: 0,
+              ),
+            ]);
+            // Refresh coin control while this move holds the selected coin.
+            _FixtureStore.snapshots[file] = ZcashPersistedWalletState(
+              syncState: state,
+              observedChainHeight: 42,
+            );
+            await wallet.updateUTXOs();
+          }
+          return _fakeDelivery(request);
+        };
+        if (retry) {
+          await wallet.updateTransactions();
+          expect(actions, ['status', 'begin', 'unknown']);
+          expect(client.attempts, 1);
+        } else {
+          await expectLater(
+            wallet.confirmSend(txData: prepared),
+            throwsA(isA<ZcashNotSubmittedException>()),
+          );
+          expect(actions, ['begin', 'refused']);
+          expect(client.attempts, 0);
+        }
+        expect(client.submitted, isEmpty);
+        await wallet.updateUTXOs();
+        final coins = await MainDB.instance.getUTXOs(wallet.walletId).findAll();
+        expect(coins.where((c) => c.isBlocked).single.txid, service.coin.txid);
+      });
+    }
 
     test(
       'cancelling a move during the durable write prevents submission',
@@ -4415,6 +4758,63 @@ void main() {
       expect(moving.pendingSpendable.raw, BigInt.zero);
       expect(moving.blockedTotal.raw, BigInt.zero);
       expect(await history(), isNot(contains(move.txid)));
+      await wallet.exit();
+    });
+
+    test('a move whose coin was frozen is not handed to the node again, and '
+        'holds back no other', () async {
+      final client = RefusingSendClient();
+      final service = TransparentMoveSendService();
+      final wallet = await _wallet(client, service, 'move-frozen-coin');
+      client.lose = true;
+      Future<void> lose() async {
+        final move = await wallet.prepareMoveToIronwood(
+          ZcashMovablePool.transparent,
+        );
+        await expectLater(
+          wallet.confirmSend(txData: move),
+          throwsA(isA<ZcashSendUnansweredException>()),
+        );
+        await wallet.cancelSend(txData: move);
+      }
+
+      await lose();
+      service
+        ..coin = (txid: '52' * 32, index: 0)
+        ..transaction = transparentTransfer(
+          {null: 40000},
+          prevout: '52' * 32,
+          height: 40,
+        );
+      await lose();
+      expect(client.attempts, 2);
+
+      final frozen = UTXO(
+        walletId: wallet.walletId,
+        txid: TransparentMoveSendService.coinTxid,
+        vout: 1,
+        value: 50000,
+        name: '',
+        isBlocked: true,
+        blockedReason: null,
+        isCoinbase: false,
+        blockHash: null,
+        blockHeight: 39,
+        blockTime: null,
+      );
+      await MainDB.instance.putUTXOs([frozen]);
+      client.lose = false;
+      await wallet.updateTransactions();
+      expect(client.attempts, 3);
+      expect(client.submitted.single, isNot([0, 255, 32]));
+      await wallet.updateTransactions();
+      expect(client.attempts, 3);
+
+      // It is handed over once it is no longer frozen.
+      await MainDB.instance.putUTXOs([frozen.copyWith(isBlocked: false)]);
+      await wallet.updateTransactions();
+      expect(client.attempts, 4);
+      expect(client.submitted.last, [0, 255, 32]);
       await wallet.exit();
     });
 
