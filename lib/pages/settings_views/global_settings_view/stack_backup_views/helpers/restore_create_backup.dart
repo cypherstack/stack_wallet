@@ -729,10 +729,12 @@ abstract class SWB {
     return remaining;
   }
 
-  /// The id each wallet in a backup is restored under: its own, unless a
-  /// wallet uses it or it waits to be deleted at the next start. The
-  /// startup cleanup removes whatever is stored under a queued id, so a
-  /// wallet restored under one would be deleted too.
+  /// The id each wallet in a backup is restored under: its own, except when
+  /// - a wallet uses it;
+  /// - it waits to be deleted at the next start: the startup cleanup removes
+  ///   whatever is stored under it;
+  /// - it is not a lower-case UUID: some coins use the id as a folder name, and
+  ///   some systems ignore the case of folder names.
   @visibleForTesting
   static Map<String, String> restoredWalletIds(
     Iterable<String> backupIds, {
@@ -744,7 +746,12 @@ abstract class SWB {
     };
     return {
       for (final id in backupIds)
-        id: taken.contains(id) ? const Uuid().v1() : id,
+        id:
+            taken.contains(id) ||
+                !Uuid.isValidUUID(fromString: id) ||
+                id != id.toLowerCase()
+            ? const Uuid().v1()
+            : id,
     };
   }
 
