@@ -65,8 +65,7 @@ typedef _Identity = (String, String, String, int?);
 /// authenticates it and excludes writers from other isolates and processes.
 final class _Session {
   final lifecycle = Mutex();
-  final pending = Mutex();
-  final projection = Mutex();
+  final document = Mutex();
   ({String handle, _Identity identity, Digest keyDigest})? active;
   bool deleted = false;
 
@@ -84,8 +83,8 @@ _Session _sessionFor(String file) => _sessions[file] ??= _Session();
 
 typedef DatabaseDocument = Map<String, Object?>;
 
-/// The two views share a key and handle. Each view serializes its own
-/// mutations. The native writer verifies each revision at commit.
+/// The stores of one wallet share a key and a handle. The native code
+/// serializes what they ask of it.
 abstract base class ZcashWalletDatabase {
   ZcashWalletDatabase({
     required this.path,
@@ -104,8 +103,6 @@ abstract base class ZcashWalletDatabase {
   final int? regtestNu63ActivationHeight;
   final _Session _session;
   Future<void>? _closing;
-
-  String get kind;
 
   static bool _locked = false;
   static int _generation = 0;
@@ -280,13 +277,15 @@ abstract base class ZcashWalletDatabase {
     }
   }
 
-  Future<DatabaseDocument> invoke(DatabaseDocument request) async {
-    final handle = await _access(create: false);
+  /// With [create] the database is made first when there is none.
+  Future<DatabaseDocument> invoke(
+    DatabaseDocument request, {
+    bool create = false,
+  }) async {
+    final handle = await _access(create: create);
     if (handle == null) throw _unavailable;
     return _call(handle, request);
   }
-
-  Future<DatabaseDocument?> readWalletView() => readOperation('view');
 
   /// What the database answers to [op], or null while there is none.
   Future<DatabaseDocument?> readOperation(String op) async {
@@ -295,62 +294,26 @@ abstract base class ZcashWalletDatabase {
     return _call(handle, {'op': op});
   }
 
-  /// A batch carries the revision it started from. A much later callback
-  /// cannot acquire a new revision and overwrite newer discovery progress.
-  Future<DatabaseDocument> writeCheckpoint(
-    DatabaseDocument data,
-    DatabaseDocument operation,
-    int? revision,
+  /// What the wallet keeps in the database of its own.
+  Future<DatabaseDocument?> readDocument() async =>
+      (await readOperation('read'))?['value'] as DatabaseDocument?;
+
+  Future<void> updateDocument(
+    DatabaseDocument? Function(DatabaseDocument?) change,
   ) async {
     _requireOpen();
     final generation = _generation;
-    return _session.projection.protect(() async {
-      if (generation != _generation) throw _unavailable;
-      final handle = await _access(create: revision == null);
-      if (handle == null) throw _unavailable;
-      if (revision == null) {
-        final current = await _call(handle, {'op': 'read', 'kind': kind});
-        if (current['value'] != null ||
-            await _access(create: false) != handle) {
-          throw _unavailable;
-        }
-        revision = current['revision'] as int;
-      }
-      return _call(handle, {
-        ...operation,
-        'kind': kind,
-        'revision': revision,
-        'value': data,
-      });
-    });
-  }
-
-  Future<DatabaseDocument?> readDocument() async {
-    final handle = await _access(create: false);
-    if (handle == null) return null;
-    final result = await _call(handle, {'op': 'read', 'kind': kind});
-    return result['value'] as DatabaseDocument?;
-  }
-
-  Future<void> updateDocument(
-    DatabaseDocument? Function(DatabaseDocument?) change, {
-    DatabaseDocument command = const {'op': 'write'},
-  }) async {
-    _requireOpen();
-    final generation = _generation;
-    final mutex = kind == 'pending' ? _session.pending : _session.projection;
-    await mutex.protect(() async {
+    await _session.document.protect(() async {
       // A mutation queued before the lock must not run after authentication.
       if (generation != _generation) throw _unavailable;
       final handle = (await _access(create: true))!;
-      final current = await _call(handle, {'op': 'read', 'kind': kind});
+      final current = await _call(handle, {'op': 'read'});
       final value = change(current['value'] as DatabaseDocument?);
       // A device lock or key replacement while reading the prior revision
       // must stop the write, including one authorizing a submission.
       if (await _access(create: false) != handle) throw _unavailable;
       await _call(handle, {
-        ...command,
-        'kind': kind,
+        'op': 'write',
         'revision': current['revision'] as int,
         'value': value,
       });

@@ -39,8 +39,8 @@ import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
 import '../support/isar_test_utils.dart';
 import 'support/xelis_test_fakes.dart';
+import 'support/zcash_blocks.dart';
 import 'support/zcash_test_coins.dart';
-import 'support/zcash_transparent_fixture.dart';
 
 /// Secrets that run [beforeMnemonicRead], and wait for it, before a read of
 /// the mnemonic.
@@ -82,10 +82,7 @@ final class SendNodes extends Fake implements NodeService {
 }
 
 final class SendClient
-    implements
-        ZcashLightwalletdSyncClient,
-        ZcashLightwalletdTransparentClient,
-        ZcashLightwalletdSendClient {
+    implements ZcashLightwalletdSyncClient, ZcashLightwalletdSendClient {
   SendClient({this.chainName = 'main', this.treeState});
 
   final String chainName;
@@ -121,8 +118,10 @@ final class SendClient
       throw StateError('caught-up fixture must not request blocks');
 
   @override
-  Future<zcash.LightdInfo> getInfo() async =>
-      zcash.LightdInfo(chainName: chainName);
+  Future<zcash.LightdInfo> getInfo() async => zcash.LightdInfo(
+    chainName: chainName,
+    lightwalletProtocolVersion: 'v0.5.0',
+  );
 
   @override
   Future<int> getTipHeight() async {
@@ -136,30 +135,6 @@ final class SendClient
     if (gate != null) await gate;
     return 42;
   }
-
-  @override
-  Future<ZcashTransparentActivityResult> getTransparentAddressActivity(
-    List<String> addresses, {
-    required int startHeight,
-    required int chainHeight,
-  }) async => ZcashTransparentActivityResult.empty;
-
-  @override
-  Future<zcash.ZcashTransparentRefresh> getTransparentRefresh(
-    zcash.ZcashTransparentState state, {
-    int maxRangeSize = 1000,
-    int? maxUtxos,
-    Set<String> knownSpentOutpoints = const {},
-  }) async => zcash.ZcashTransparentRefresh(
-    network: state.network,
-    accountFingerprint: state.accountFingerprint,
-    queriedAddresses: state.addresses,
-    chainHeight: 42,
-    chainTipHash: '44' * 32,
-    canonicalBlockHashes: {42: '44' * 32},
-    unspentOutputs: const [],
-    observedSpends: const [],
-  );
 
   @override
   Future<zcash.TreeState> getTreeState(int height) async {
@@ -318,15 +293,12 @@ final class ParameterResolvingSendService implements ZcashWalletSendService {
   }) => throw StateError('parameter fixture must not reach broadcast');
 }
 
-/// The database returns a token and a summary. Only 'begin' returns wire
-/// bytes, and from then on the send is recorded, as the native library does
-/// in the transaction that hands them out.
-final class _ProposalDatabase {
-  _ProposalDatabase(this.state);
-  final zcash.ZcashWalletSyncState state;
-  final preparations = <Map<String, Object?>>[];
-
-  /// The recorded sends, as `sends` answers them.
+/// The sends of a wallet as its database keeps them. Only 'begin' returns the
+/// bytes of a transaction that was signed, and from then on the send is on
+/// file, as the native library records it in the transaction that hands them
+/// out.
+class _DeliveryDatabase {
+  /// The sends on file, as `sends` answers them.
   final recorded = <Map<String, Object?>>[];
   final _reviewed = <Object?, Map<String, Object?>>{};
   final _refused = <Object?>{};
@@ -337,6 +309,9 @@ final class _ProposalDatabase {
 
   List<zcash.ZcashWalletSend> get sends =>
       zcash.ZcashWalletSend.listFromJson({'sends': recorded});
+
+  /// Takes [send], which was signed and may be submitted.
+  void review(Map<String, Object?> send) => _reviewed[send['txid']] = send;
 
   Future<Map<String, Object?>> call(Map<String, Object?> request) async {
     if (failing) {
@@ -352,8 +327,6 @@ final class _ProposalDatabase {
     final txid = request['txid'];
     final row = recorded.where((send) => send['txid'] == txid).firstOrNull;
     switch (request['action']) {
-      case 'prepare':
-        break;
       case 'begin':
         _first = request['retry'] == false;
         final reviewed = _reviewed.remove(txid);
@@ -387,6 +360,19 @@ final class _ProposalDatabase {
       default:
         return _fakeDelivery(request);
     }
+  }
+}
+
+/// A [_DeliveryDatabase] that also signs what is proposed to it from the funds
+/// of [state]. It returns a token and a summary.
+final class _ProposalDatabase extends _DeliveryDatabase {
+  _ProposalDatabase(this.state);
+  final zcash.ZcashWalletSyncState state;
+  final preparations = <Map<String, Object?>>[];
+
+  @override
+  Future<Map<String, Object?>> call(Map<String, Object?> request) async {
+    if (failing || request['action'] != 'prepare') return super.call(request);
     expect(request['op'], 'delivery');
     expect(request.keys, isNot(contains('witnesses')));
     expect(request.keys, isNot(contains('anchor')));
@@ -398,8 +384,8 @@ final class _ProposalDatabase {
     final input = [
       for (final n in [...state.ironwood.notes, ...state.sapling.notes])
         if (nullifiers.contains(n.nullifier)) n.value,
-      for (final c in state.transparent.unspentOutputs)
-        if (outpoints.contains('${c.txid}:${c.outputIndex}')) c.valueZatoshis,
+      for (final c in state.transparent)
+        if (outpoints.contains(c.outpoint)) c.valueZatoshis,
     ].fold<int>(0, (sum, v) => sum + v);
     final fee = zcash.NativeZcashFees(
       network: 'regtest',
@@ -419,27 +405,21 @@ final class _ProposalDatabase {
     final amount = payments.isEmpty
         ? input - fee
         : payments.fold<int>(0, (sum, p) => sum + (p['amount'] as int));
-    if (source != 'transparent') {
-      _reviewed['ee' * 32] = {
-        'txid': 'ee' * 32,
-        'accepted': false,
-        'fee': fee,
-        'expiry': request['expiry'],
-        'created': request['tip'],
-        'source': source,
-        'nullifiers': nullifiers,
-        'payments': [
-          for (final payment in payments.reversed) {'memo': null, ...payment},
-          if (payments.isEmpty)
-            {
-              'address': null,
-              'pool': 'ironwood',
-              'amount': amount,
-              'memo': null,
-            },
-        ],
-      };
-    }
+    review({
+      'txid': 'ee' * 32,
+      'accepted': false,
+      'fee': fee,
+      'expiry': request['expiry'],
+      'created': request['tip'],
+      'source': source,
+      'nullifiers': nullifiers,
+      'outpoints': outpoints,
+      'payments': [
+        for (final payment in payments.reversed)
+          {'memo': null, 'own': false, ...payment},
+        if (payments.isEmpty) _moved(amount),
+      ],
+    });
     return {
       'token': 'ab' * 32,
       'txid': 'ee' * 32,
@@ -453,6 +433,15 @@ final class _ProposalDatabase {
     };
   }
 }
+
+/// The payment of a move of [zatoshis] to the wallet's Ironwood notes.
+Map<String, Object?> _moved(int zatoshis) => {
+  'address': null,
+  'pool': 'ironwood',
+  'amount': zatoshis,
+  'memo': null,
+  'own': true,
+};
 
 /// Prepares, while [holdNotes] is set, a send from the notes of
 /// [_ironwoodFundedState] in place of the wallet's own, as the wallet's
@@ -524,15 +513,18 @@ final class _TransparentMove extends ZcashPreparedWalletSend {
     required this.transaction,
   }) : super(actualOutputPool: zcash.ProposalOutputPool.ironwood, memo: null);
 
-  final ZcashAuthenticatedTransparentTransaction? transaction;
+  final zcash.CompactTx? transaction;
   @override
   final int expiryHeight;
   @override
   final Set<String> outpoints;
   @override
-  String get transactionHex => transaction?.rawTransactionHex ?? '00ff20';
+  String get transactionHex => transaction == null ? '00ff20' : '00ff21';
   @override
-  String get txid => transaction?.summary.txid ?? '77' * 32;
+  String get txid => switch (transaction) {
+    final transaction? => txidOf(transaction),
+    null => '77' * 32,
+  };
   @override
   int get amountZatoshis => 40000;
   @override
@@ -544,16 +536,25 @@ final class _TransparentMove extends ZcashPreparedWalletSend {
 }
 
 /// A send service whose prepared transaction is a move of one transparent
-/// coin, and whose broadcast is the production one.
+/// coin, which it signs in [database], and whose broadcast is the production
+/// one.
 final class TransparentMoveSendService implements ZcashWalletSendService {
   static const coinTxid =
       '5151515151515151515151515151515151515151515151515151515151515151';
 
   /// The coin that the prepared move spends.
   ({String txid, int index}) coin = (txid: coinTxid, index: 1);
-  ZcashAuthenticatedTransparentTransaction? transaction;
 
+  /// The prepared move as a block holds it, for one that is mined.
+  zcash.CompactTx? transaction;
+
+  final database = _DeliveryDatabase();
   final List<ZcashSendPreparationRequest> requests = [];
+
+  /// The coins that the sends on file hold, as the last move was prepared.
+  Set<String> get held => {
+    for (final send in requests.last.pendingSends) ...send.outpoints,
+  };
 
   /// Runs while a move is prepared.
   void Function(ZcashSendPreparationRequest request)? whilePreparing;
@@ -564,13 +565,25 @@ final class TransparentMoveSendService implements ZcashWalletSendService {
   ) async {
     requests.add(request);
     whilePreparing?.call(request);
-    return _TransparentMove(
+    final move = _TransparentMove(
       transaction: transaction,
       outpoints: {'${coin.txid}:${coin.index}'},
       expiryHeight: request.targetHeight + 40,
       sessionGeneration: request.sessionGeneration,
       encodedRecipient: request.unifiedAddress!,
     );
+    database.review({
+      'txid': move.txid,
+      'accepted': false,
+      'fee': move.feeZatoshis,
+      'expiry': move.expiryHeight,
+      'created': request.targetHeight - 1,
+      'source': 'transparent',
+      'nullifiers': <String>[],
+      'outpoints': [...move.outpoints],
+      'payments': [_moved(move.amountZatoshis)],
+    });
+    return move;
   }
 
   @override
@@ -668,42 +681,24 @@ final class RefusingSendClient extends SendClient {
   }
 }
 
-/// A [RefusingSendClient] that counts the syncs of the wallet's transparent
-/// coins, which every sync makes, and those after a transaction was handed
-/// to it.
+/// A [RefusingSendClient] that counts how often it is asked for its tip, which
+/// every sync does, after a transaction was handed to it.
 final class _CountingSendClient extends RefusingSendClient {
   _CountingSendClient() : super(chainName: 'test');
 
   @override
   Future<String?> getBlockHash(int height) async => '$height' * 32;
 
-  int transparentRefreshes = 0;
-  int transparentRefreshesAfterSubmit = 0;
+  int tipHeightCallsAfterSubmit = 0;
 
   /// Called as the node is asked for its tip.
   void Function()? onTipHeight;
 
   @override
   Future<int> getTipHeight() {
+    if (attempts > 0) tipHeightCallsAfterSubmit++;
     onTipHeight?.call();
     return super.getTipHeight();
-  }
-
-  @override
-  Future<zcash.ZcashTransparentRefresh> getTransparentRefresh(
-    zcash.ZcashTransparentState state, {
-    int maxRangeSize = 1000,
-    int? maxUtxos,
-    Set<String> knownSpentOutpoints = const {},
-  }) {
-    transparentRefreshes++;
-    if (attempts > 0) transparentRefreshesAfterSubmit++;
-    return super.getTransparentRefresh(
-      state,
-      maxRangeSize: maxRangeSize,
-      maxUtxos: maxUtxos,
-      knownSpentOutpoints: knownSpentOutpoints,
-    );
   }
 }
 
@@ -933,37 +928,39 @@ final class _SwitchedTorPrefs extends SessionPrefs {
   bool get useTor => tor;
 }
 
-/// A deposit and an optional spend in the next block. A UTXO list alone
-/// cannot establish either transaction in WalletDb.
+/// A node whose first block pays the wallet a coin.
 final class _CoinSendClient extends RefusingSendClient {
   _CoinSendClient({int height = 2000000, int value = 50000})
-    : deposit = transparentTransfer({
-        transparentReceiver(zcash.ZcashTransparentReceiverScope.external, 0):
-            value,
-      }, height: height);
+    : _first = height,
+      deposit = compactTx([(transparentAddress(0), value)]) {
+    _blocks.add([deposit]);
+  }
 
-  final ZcashAuthenticatedTransparentTransaction deposit;
-  ZcashAuthenticatedTransparentTransaction? spent;
-  int get tip => (spent ?? deposit).height;
+  final int _first;
+  final _blocks = <List<zcash.CompactTx>>[];
+  final zcash.CompactTx deposit;
 
-  ZcashAuthenticatedTransparentTransaction spend(int value) =>
-      transparentTransfer(
-        {null: value},
-        prevout: deposit.summary.txid,
-        height: deposit.height + 1,
-        blockHash: '55' * 32,
-      );
+  int get tip => _first + _blocks.length - 1;
+
+  /// Another block, which holds [transactions].
+  void mine([List<zcash.CompactTx> transactions = const []]) =>
+      _blocks.add(transactions);
+
+  /// A transaction that spends the coin and pays [zatoshis] to someone else.
+  zcash.CompactTx spend(int zatoshis) =>
+      compactTx([(null, zatoshis)], spends: [(deposit, 0)]);
+
+  static String _hash(int height) => height.toRadixString(16).padLeft(64, '0');
 
   @override
   Future<int> getTipHeight() async => tip;
 
   @override
+  Future<String?> getBlockHash(int height) async => _hash(height);
+
+  @override
   Future<zcash.TreeState> getTreeState(int height) async => zcash.TreeState(
-    hash: height == spent?.height
-        ? spent!.blockHash
-        : height == deposit.height
-        ? deposit.blockHash
-        : '00' * 32,
+    hash: zcash.reverseTxidByteOrder(_hash(height)),
     height: height,
     time: 1700000000,
   );
@@ -972,133 +969,15 @@ final class _CoinSendClient extends RefusingSendClient {
   Future<zcash.ZcashLightwalletdScanSource> getBlockRange(
     int start,
     int end,
-  ) async {
-    expect((start, end), (tip, tip));
-    return transparentBlock(
-      tip,
-      (spent ?? deposit).blockHash,
-      previous: spent == null ? null : deposit.blockHash,
-    );
-  }
-
-  @override
-  Future<ZcashTransparentActivityResult> getTransparentAddressActivity(
-    List<String> addresses, {
-    required int startHeight,
-    required int chainHeight,
-  }) async {
-    final address = deposit.summary.transparent.outputs.single.address!;
-    if (!addresses.contains(address)) {
-      return ZcashTransparentActivityResult.empty;
-    }
-    return ZcashTransparentActivityResult(
-      activeAddresses: {address},
-      transactions: [if (deposit.height >= startHeight) deposit, ?spent],
-    );
-  }
-
-  @override
-  Future<zcash.ZcashTransparentRefresh> getTransparentRefresh(
-    zcash.ZcashTransparentState state, {
-    int maxRangeSize = 1000,
-    int? maxUtxos,
-    Set<String> knownSpentOutpoints = const {},
-  }) async => zcash.ZcashTransparentRefresh(
-    network: state.network,
-    accountFingerprint: state.accountFingerprint,
-    queriedAddresses: state.addresses,
-    chainHeight: tip,
-    chainTipHash: (spent ?? deposit).blockHash,
-    canonicalBlockHashes: {
-      deposit.height: deposit.blockHash,
-      if (spent case final tx?) tx.height: tx.blockHash,
-    },
-    unspentOutputs: spent == null ? transparentOutputs(deposit) : const [],
-    observedSpends: const [],
-  );
-}
-
-/// A [_CoinSendClient] whose chain goes on, with blocks of nothing else.
-final class _GrowingSendClient extends _CoinSendClient {
-  int blocks = 0;
-
-  int get _last => (spent ?? deposit).height;
-
-  String _hash(int height) => switch (height) {
-    _ when height == deposit.height => deposit.blockHash,
-    _ when height == spent?.height => spent!.blockHash,
-    _ when height < deposit.height => '00' * 32,
-    // The same in either byte order.
-    _ => (0x60 + height - deposit.height).toRadixString(16) * 32,
-  };
-
-  @override
-  int get tip => deposit.height + blocks;
-
-  @override
-  Future<String?> getBlockHash(int height) async => _hash(height);
-
-  @override
-  Future<zcash.TreeState> getTreeState(int height) async =>
-      zcash.TreeState(hash: _hash(height), height: height, time: 1700000000);
-
-  @override
-  Future<zcash.ZcashLightwalletdScanSource> getBlockRange(
-    int start,
-    int end,
-  ) async {
-    expect((start, end), (tip, tip));
-    return transparentBlock(
-      tip,
-      _hash(tip),
-      previous: tip == deposit.height ? null : _hash(tip - 1),
-    );
-  }
-
-  @override
-  Future<zcash.ZcashTransparentRefresh> getTransparentRefresh(
-    zcash.ZcashTransparentState state, {
-    int maxRangeSize = 1000,
-    int? maxUtxos,
-    Set<String> knownSpentOutpoints = const {},
-  }) async => zcash.ZcashTransparentRefresh(
-    network: state.network,
-    accountFingerprint: state.accountFingerprint,
-    queriedAddresses: state.addresses,
-    chainHeight: tip,
-    chainTipHash: _hash(tip),
-    canonicalBlockHashes: {
-      for (var height = deposit.height; height <= tip; height++)
-        height: _hash(height),
-    },
-    unspentOutputs: spent == null || tip < _last
-        ? transparentOutputs(deposit)
-        : const [],
-    observedSpends: const [],
-  );
-}
-
-/// A [TransparentMoveSendService] that says when the move reaches its
-/// submission.
-final class _ArmingMoveSendService extends TransparentMoveSendService {
-  void Function()? onSubmitting;
-
-  @override
-  Future<void> broadcast({
-    required ZcashPreparedWalletSend prepared,
-    required int chainHeight,
-    required Future<ZcashSubmissionAcknowledgement> Function(
-      String transactionHex,
-    )
-    submit,
-  }) => super.broadcast(
-    prepared: prepared,
-    chainHeight: chainHeight,
-    submit: (transactionHex) {
-      onSubmitting?.call();
-      return submit(transactionHex);
-    },
-  );
+  ) async => zcash.ZcashLightwalletdScanSource([
+    for (var height = start; height <= end; height++)
+      compactBlock(
+        height,
+        _hash(height),
+        previous: _hash(height - 1),
+        transactions: _blocks[height - _first],
+      ),
+  ]);
 }
 
 /// Secrets that run [beforePendingRead], and wait for it, before a read of
@@ -1433,7 +1312,6 @@ void main() {
     final file = path.join(root.path, 'zcash', '${wallet.walletId}.db');
     _FixtureStore.snapshots[file] = ZcashPersistedWalletState(
       syncState: _ironwoodFundedState(noteHeight: 40, tx: txid),
-      observedChainHeight: 40,
     );
     await MainDB.instance.updateOrPutTransactionV2s([
       TransactionV2(
@@ -1467,6 +1345,60 @@ void main() {
     expect(database.requests, hasLength(1));
     expect(client.asked, isEmpty);
     await wallet.exit();
+  });
+
+  test('the node is not asked for a transaction that touches a transparent '
+      'address of the wallet', () async {
+    final client = MemoClient();
+    final wallet = await _wallet(client, RecordingSendService(), 'memo-coins');
+    addTearDown(wallet.exit);
+    await wallet.updateTransactions();
+    wallet.configureMemoReader(MemoDatabase(['thanks']).call);
+    final root = await StackFileSystem.applicationRootDirectory();
+    final file = path.join(root.path, 'zcash', '${wallet.walletId}.db');
+    final txid = '79' * 32;
+    final state = zcash.ZcashWalletSyncState.atBirthday(
+      nextHeight: 43,
+      network: zcash.ZcashAddressNetwork.regtest,
+      accountFingerprint: _mainnetFingerprint(),
+    );
+    // A payment to a transparent address, and a move of coins to Ironwood,
+    // both from before a restore. Then a send of Ironwood funds.
+    for (final pools in [
+      ['transparent'],
+      ['ironwood', 'transparent'],
+      ['ironwood'],
+    ]) {
+      _FixtureStore.snapshots[file] = ZcashPersistedWalletState(
+        syncState: zcash.ZcashWalletSyncState(
+          nextHeight: state.nextHeight,
+          network: state.network,
+          accountFingerprint: state.accountFingerprint,
+          sapling: state.sapling,
+          orchard: state.orchard,
+          ironwood: state.ironwood,
+          minedHistory: zcash.ZcashTransactionHistory.fromWallet([
+            {
+              'tx': zcash.reverseTxidByteOrder(txid),
+              'height': 40,
+              'received': 20000,
+              'spent': 50000,
+              'pools': pools,
+              'block_hash': '22' * 32,
+              'time': 1700000000,
+              'fee': null,
+              'zip318_kind': 0,
+              'pool_crossing_value': null,
+              'ironwood_received': pools.contains('ironwood') ? 20000 : 0,
+            },
+          ]),
+        ),
+      );
+      final memo = await wallet.memoOf(txid, minedHeight: 40);
+      final asks = !pools.contains('transparent');
+      expect(memo, asks ? 'thanks' : null, reason: '$pools');
+      expect(client.asked, asks ? [txid] : isEmpty, reason: '$pools');
+    }
   });
 
   test('the memo of a received transaction is read from the node once, and '
@@ -1780,8 +1712,7 @@ void main() {
     );
     final database = MemoDatabase([]);
     wallet.configureMemoReader(database.call);
-    // A step of a migration, which went to the node on a circuit of its own,
-    // and a move of transparent coins.
+    // A step of a migration, which went to the node on a circuit of its own.
     await ZcashEncryptedPendingSendStore(
       path: path.join(
         (await StackFileSystem.applicationRootDirectory()).path,
@@ -1797,14 +1728,24 @@ void main() {
         feeZatoshis: 15000,
         expiryHeight: 100,
         movedZatoshis: 100000000,
-        pool: 'orchard',
-      );
-      moves['ce' * 32] = const ZcashMoveRecord(
-        feeZatoshis: 15000,
-        expiryHeight: 100,
-        movedZatoshis: 85000,
       );
     });
+    // And a move of transparent coins.
+    wallet.deliveryOverride = (request) async => {
+      'sends': [
+        {
+          'txid': 'ce' * 32,
+          'accepted': true,
+          'fee': 15000,
+          'expiry': 100,
+          'created': 39,
+          'source': 'transparent',
+          'nullifiers': <String>[],
+          'outpoints': ['${'51' * 32}:1'],
+          'payments': [_moved(85000)],
+        },
+      ],
+    };
 
     expect(await wallet.memoOf('cd' * 32, minedHeight: 40), isNull);
     expect(await wallet.memoOf('CE' * 32, minedHeight: 40), isNull);
@@ -1920,34 +1861,6 @@ void main() {
     expect(await wallet.memoOf(transfer, minedHeight: 41), isNull);
     expect(database.requests, hasLength(2));
     expect(client.asked, isEmpty);
-    await wallet.exit();
-  });
-
-  test('the wallet counts its Sapling and transparent addresses as its own, '
-      'with its Unified Address', () async {
-    final wallet = await _wallet(
-      SendClient(),
-      RecordingSendService(),
-      'own-addresses',
-    );
-    final state = _ironwoodFundedState();
-    final own = await wallet.ownAddresses(
-      ZcashWalletSnapshot(
-        chainHeight: 42,
-        balance: state.balance(),
-        history: state.history(),
-        // Found used by the scan of the gap limit.
-        transparentAddresses: const {'t1Watched'},
-      ),
-    );
-
-    // What a send pays to any of them is listed as a transfer to self, and
-    // stays in the balance.
-    expect(own, hasLength(4));
-    expect(own, contains((await wallet.getCurrentReceivingAddress())!.value));
-    expect(own.where((address) => address.startsWith('zs1')), hasLength(1));
-    expect(own.where((address) => address.startsWith('t1')), hasLength(2));
-    expect(own, contains('t1Watched'));
     await wallet.exit();
   });
 
@@ -3699,7 +3612,7 @@ void main() {
         'restart-user-flow-$scenario',
         coin: Zcash.regtest(),
         secureStorage: secrets,
-        restoreHeight: 1,
+        restoreHeight: 39,
       );
       final walletId = original.walletId;
       await original.exit();
@@ -3779,7 +3692,6 @@ void main() {
       );
       final reboundState = ZcashPersistedWalletState(
         syncState: _withAccountFingerprint(alignedState, metadata.fingerprint),
-        observedChainHeight: 42,
       );
       final root = await StackFileSystem.applicationRootDirectory();
       final stateStore = _FixtureStore(
@@ -4263,7 +4175,7 @@ void main() {
       ZcashDatabaseCall? database,
       ZcashPreparationCancellation? cancellation,
       Set<String>? chosen,
-      Set<String> unavailableOutpoints = const {},
+      Set<String> frozenOutpoints = const {},
       int tip = 42 + zcashAnchorDepth,
       void Function(int scannedBlocks, int totalBlocks)? onSyncProgress,
     }) => ZcashSendPreparationRequest(
@@ -4283,7 +4195,7 @@ void main() {
       resolveSaplingProvingParameters: () async => parameters,
       regtestNu63ActivationHeight: 40,
       moveFrom: pool,
-      unavailableOutpoints: unavailableOutpoints,
+      frozenOutpoints: frozenOutpoints,
       onSyncProgress: onSyncProgress,
     );
 
@@ -4437,18 +4349,16 @@ void main() {
       },
     );
 
-    test('a move of transparent coins spends the mature coins that no '
-        'submitted move holds', () async {
+    test('a move of transparent coins spends those that can be moved now and '
+        'are not frozen', () async {
       final state = _transparentFundedState(seedHex);
       final free = ZcashProductionWalletSendService.movableTransparentCoins(
         state,
         const {},
-        42,
       );
-      // The coinbase output is not mature at height 42, and the coin of 5000
-      // would cost what it holds.
+      // The mining reward is not mature, the coin of 5000 would cost what it
+      // is worth, and the one of 40000 is part of a submitted move.
       expect(free.map((coin) => coin.valueZatoshis), [50000, 30000]);
-      final held = '${free.first.txid}:${free.first.outputIndex}';
 
       final backend = _ProposalDatabase(state);
       const service = ZcashProductionWalletSendService();
@@ -4458,15 +4368,13 @@ void main() {
           state: state,
           pool: ZcashMovablePool.transparent,
           database: backend.call,
-          unavailableOutpoints: {held},
+          frozenOutpoints: {free.first.outpoint},
         ),
       );
 
       final build = backend.preparations.single;
       expect(build['source'], 'transparent');
-      expect(build['outpoints'], [
-        '${free.last.txid}:${free.last.outputIndex}',
-      ]);
+      expect(build['outpoints'], [free.last.outpoint]);
       expect(build['payments'], isEmpty);
       expect(build['nullifiers'], isEmpty);
       expect(prepared, isA<ZcashWalletProposal>());
@@ -4483,9 +4391,7 @@ void main() {
             state: state,
             pool: ZcashMovablePool.transparent,
             database: backend.call,
-            unavailableOutpoints: {
-              for (final coin in free) '${coin.txid}:${coin.outputIndex}',
-            },
+            frozenOutpoints: {for (final coin in free) coin.outpoint},
           ),
         ),
         throwsA(isA<ZcashMoveException>()),
@@ -4496,24 +4402,24 @@ void main() {
     test('a move of chosen transparent coins moves all of them and no other, '
         'or is refused', () async {
       final state = _transparentFundedState(seedHex);
-      // The coins by their value: 50000, 30000, one of 5000 that would cost
-      // what it holds, and a coinbase output of 70000 that is not mature.
+      // The coins by their value: 50000, 30000, one of 40000 that is part of
+      // a submitted move, one of 5000 that would cost what it is worth, and a
+      // mining reward of 70000 that is not mature.
       final coins = {
-        for (final coin in state.transparent.unspentOutputs)
-          coin.valueZatoshis: '${coin.txid}:${coin.outputIndex}',
+        for (final coin in state.transparent) coin.valueZatoshis: coin.outpoint,
       };
       final database = _ProposalDatabase(state);
       ZcashProductionWalletSendService service({int maxSpendNotes = 50}) =>
           ZcashProductionWalletSendService(maxSpendNotes: maxSpendNotes);
       ZcashSendPreparationRequest chosen(
         Set<String> outpoints, {
-        Set<String> unavailable = const {},
+        Set<String> frozen = const {},
       }) => request(
         state: state,
         pool: ZcashMovablePool.transparent,
         database: database.call,
         chosen: outpoints,
-        unavailableOutpoints: unavailable,
+        frozenOutpoints: frozen,
       );
 
       Matcher refuses(String reason) => throwsA(
@@ -4538,7 +4444,7 @@ void main() {
       );
 
       // A move never moves less than was chosen, and names each coin that
-      // refuses it, with why: a coinbase output that is not mature,
+      // refuses it, with why: a mining reward that is not mature,
       Matcher names(List<ZcashUnmovableCoin> unmovable, String message) =>
           throwsA(
             isA<ZcashUnmovableCoinsException>()
@@ -4566,25 +4472,34 @@ void main() {
           'from block 140.',
         ),
       );
-      // a coin that a move or a freeze holds,
+      // one that the user froze, and one that was submitted,
       await expectLater(
         service().prepare(
-          chosen({coins[50000]!, coins[30000]!}, unavailable: {coins[50000]!}),
+          chosen(
+            {coins[50000]!, coins[30000]!, coins[40000]!},
+            frozen: {coins[50000]!},
+          ),
         ),
         names(
           [
             (
               outpoint: coins[50000]!,
               valueZatoshis: 50000,
-              reason: 'it is frozen, or part of a move that may still be mined',
+              reason: 'it is frozen',
+            ),
+            (
+              outpoint: coins[40000]!,
+              valueZatoshis: 40000,
+              reason: 'it is part of a transaction that may still be mined',
             ),
           ],
-          'A chosen coin cannot be moved now:\n'
-          'The coin of 0.0005 ZEC: it is frozen, or part of a move that may '
-          'still be mined.',
+          'These chosen coins cannot be moved now:\n'
+          'The coin of 0.0005 ZEC: it is frozen.\n'
+          'The coin of 0.0004 ZEC: it is part of a transaction that may still '
+          'be mined.',
         ),
       );
-      // one that would cost what it holds, and one the wallet does not
+      // one that would cost what it is worth, and one the wallet does not
       // have.
       await expectLater(
         service().prepare(
@@ -4595,7 +4510,7 @@ void main() {
             (
               outpoint: coins[5000]!,
               valueZatoshis: 5000,
-              reason: 'it holds no more than the fee of its own move',
+              reason: 'it is worth no more than the fee of its own move',
             ),
             (
               outpoint: '${'ab' * 32}:0',
@@ -4604,8 +4519,8 @@ void main() {
             ),
           ],
           'These chosen coins cannot be moved now:\n'
-          'The coin of 0.00005 ZEC: it holds no more than the fee of its own '
-          'move.\n'
+          'The coin of 0.00005 ZEC: it is worth no more than the fee of its '
+          'own move.\n'
           'The coin ${'ab' * 32}:0: the wallet does not hold it unspent as of '
           'its last sync.',
         ),
@@ -4621,7 +4536,7 @@ void main() {
       // Chosen coins that do not cover the fee of their move are told as
       // such, and not as all of the wallet's transparent funds.
       final short = _transparentFundedState(seedHex, small: 6000);
-      final tiny = short.transparent.unspentOutputs.singleWhere(
+      final tiny = short.transparent.singleWhere(
         (coin) => coin.valueZatoshis == 6000,
       );
       await expectLater(
@@ -4629,7 +4544,7 @@ void main() {
           request(
             state: short,
             pool: ZcashMovablePool.transparent,
-            chosen: {'${tiny.txid}:${tiny.outputIndex}'},
+            chosen: {tiny.outpoint},
             database: (_) => fail('fee must be checked before signing'),
           ),
         ),
@@ -4781,12 +4696,7 @@ void main() {
             regtestNu63ActivationHeight: 130,
             accountFingerprint: state.accountFingerprint,
             secureStorage: secrets,
-          ).save(
-            ZcashPersistedWalletState(
-              syncState: state,
-              observedChainHeight: 42,
-            ),
-          );
+          ).save(ZcashPersistedWalletState(syncState: state));
           await const ZcashProductionWalletSendService().prepare(
             ZcashSendPreparationRequest(
               network: request.network,
@@ -4858,12 +4768,14 @@ void main() {
         'created': 42,
         'source': 'ironwood',
         'nullifiers': ['bb' * 32],
+        'outpoints': <String>[],
         'payments': [
           {
             'address': 'payee',
             'pool': 'ironwood',
             'amount': 40000,
             'memo': null,
+            'own': false,
           },
         ],
       });
@@ -4904,17 +4816,14 @@ void main() {
         coin: Zcash.regtest(),
         secureStorage: secrets,
       );
-      // The state of the wallet as a sync stores it, at a tip of 42: coins
-      // of 50000, 30000 and 5000 from block 40, and a coinbase output of
-      // 70000 from block 41.
-      final state = _transparentFundedState(
-        zcash
-            .nativeMnemonicToSeed(
-              'abandon abandon abandon abandon abandon abandon abandon '
-              'abandon abandon abandon abandon about',
-            )
-            .seedHex,
-      );
+      final seedHex = zcash
+          .nativeMnemonicToSeed(
+            'abandon abandon abandon abandon abandon abandon abandon '
+            'abandon abandon abandon abandon about',
+          )
+          .seedHex;
+      // The wallet as of block 42, with a coin that a move on file spends.
+      final state = _transparentFundedState(seedHex);
       final root = await StackFileSystem.applicationRootDirectory();
       final file = path.join(root.path, 'zcash', '${wallet.walletId}.db');
       final store = _FixtureStore(
@@ -4925,9 +4834,8 @@ void main() {
         accountFingerprint: state.accountFingerprint,
         secureStorage: secrets,
       );
-      Future<void> synced() => store.save(
-        ZcashPersistedWalletState(syncState: state, observedChainHeight: 42),
-      );
+      Future<void> synced(zcash.ZcashWalletSyncState state) =>
+          store.save(ZcashPersistedWalletState(syncState: state));
       Future<List<UTXO>> listed() async =>
           (await MainDB.instance.getUTXOs(wallet.walletId).findAll())
             ..sort((left, right) => right.value.compareTo(left.value));
@@ -4935,13 +4843,17 @@ void main() {
           (await wallet.movableFunds())[ZcashMovablePool.transparent]!.raw;
       String outpoint(UTXO coin) => '${coin.txid}:${coin.vout}';
 
-      await synced();
+      await synced(state);
+      await wallet.info.updateCachedChainHeight(
+        newHeight: 42,
+        isar: MainDB.instance.isar,
+      );
       expect(await wallet.updateUTXOs(), isTrue);
       var coins = await listed();
       expect(coins.map((coin) => coin.value), [70000, 50000, 30000, 5000]);
       expect(coins.map((coin) => coin.isCoinbase), [true, false, false, false]);
       expect(coins.map((coin) => coin.address).toSet(), {
-        state.transparent.unspentOutputs.first.address,
+        state.transparent.first.address,
       });
       expect(coins.map((coin) => coin.getConfirmations(42)), [2, 3, 3, 3]);
       expect(coins.where((coin) => coin.isBlocked), isEmpty);
@@ -4956,34 +4868,27 @@ void main() {
       expect(coins.map((coin) => coin.isBlocked), [false, false, true, false]);
       expect(await movable(), BigInt.from(50000));
 
-      // A state that has not read the transparent addresses through the
-      // tip, as after a rescan, holds none of the coins. They are not
-      // listed from it: the rows stay, and the freeze with them.
-      await store.save(
-        ZcashPersistedWalletState(
-          syncState: zcash.ZcashWalletSyncState.atBirthday(
-            nextHeight: 43,
-            network: zcash.ZcashAddressNetwork.regtest,
-            accountFingerprint: state.accountFingerprint,
-          ),
-          observedChainHeight: 42,
+      // While the blocks are read again, as after a rescan, the wallet knows
+      // none of the coins. The frozen one stays, and the freeze with it. The
+      // others are listed again once the wallet knows them.
+      await synced(
+        zcash.ZcashWalletSyncState.atBirthday(
+          nextHeight: 42,
+          network: zcash.ZcashAddressNetwork.regtest,
+          accountFingerprint: state.accountFingerprint,
         ),
       );
       expect(await wallet.updateUTXOs(), isFalse);
-      expect((await listed()).map((coin) => coin.isBlocked), [
-        false,
-        false,
-        true,
-        false,
-      ]);
+      final [kept] = await listed();
+      expect((kept.value, kept.isBlocked), (30000, true));
 
       // The moves sync with the node of the fixture, which has none of
-      // these coins: the wallet starts from a state of its own for them.
-      await store.reset();
+      // these coins: the wallet reads its own database for them.
+      _FixtureStore.snapshots.remove(file);
 
       // A move of the transparent funds leaves it where it is.
       await wallet.prepareMoveToIronwood(ZcashMovablePool.transparent);
-      expect(service.requests.last.unavailableOutpoints, {outpoint(coins[2])});
+      expect(service.requests.last.frozenOutpoints, {outpoint(coins[2])});
       expect(service.requests.last.moveOnlyOutpoints, isNull);
 
       // A move of the coins chosen in coin control names them.
@@ -4992,7 +4897,7 @@ void main() {
       expect(service.requests.last.moveFrom, ZcashMovablePool.transparent);
       expect(service.requests.last.moveOnlyOutpoints, {outpoint(coins[1])});
       expect(service.requests.last.payments, isEmpty);
-      expect(service.requests.last.unavailableOutpoints, {outpoint(coins[2])});
+      expect(service.requests.last.frozenOutpoints, {outpoint(coins[2])});
       expect(
         move.recipients!.single.address,
         (await wallet.getCurrentReceivingAddress())!.value,
@@ -5001,11 +4906,20 @@ void main() {
       // Once it is handed to the node its coin is on its way out, and is no
       // longer listed. The frozen coin still is.
       await wallet.confirmSend(txData: move);
-      await synced();
+      await synced(
+        _transparentFundedState(seedHex, held: {outpoint(coins[1])}),
+      );
       await wallet.updateUTXOs();
       coins = await listed();
       expect(coins.map((coin) => coin.value), [70000, 30000, 5000]);
       expect(coins.map((coin) => coin.isBlocked), [false, true, false]);
+
+      // Another wallet with the same seed spends it: the row goes.
+      await synced(
+        _transparentFundedState(seedHex, spent: {outpoint(coins[1])}),
+      );
+      await wallet.updateUTXOs();
+      expect((await listed()).map((coin) => coin.value), [70000, 50000, 5000]);
       await wallet.exit();
     });
 
@@ -5050,7 +4964,7 @@ void main() {
       final unsent = await wallet.prepareMoveToIronwood(
         ZcashMovablePool.transparent,
       );
-      expect(service.requests.last.unavailableOutpoints, isEmpty);
+      expect(service.held, isEmpty);
       await expectLater(
         wallet.confirmSend(txData: unsent),
         throwsA(isA<ZcashNotSubmittedException>()),
@@ -5063,7 +4977,7 @@ void main() {
       final lost = await wallet.prepareMoveToIronwood(
         ZcashMovablePool.transparent,
       );
-      expect(service.requests.last.unavailableOutpoints, isEmpty);
+      expect(service.held, isEmpty);
       // The user is told that the wallet sends it again, as for a send.
       final unanswered = isA<ZcashSendUnansweredException>().having(
         (error) => error.expiryHeight,
@@ -5075,9 +4989,6 @@ void main() {
       await expectLater(wallet.confirmSend(txData: lost), throwsA(unanswered));
       expect(client.attempts, 4);
       client.lose = false;
-      // While the confirmation view holds it, a refresh leaves it there.
-      await wallet.updateTransactions();
-      expect(client.attempts, 4);
       // The user leaves the view, and the next refresh hands it to the node
       // again. A refusal leaves it to the refresh after, until the node
       // takes it.
@@ -5094,7 +5005,7 @@ void main() {
       final again = await wallet.prepareMoveToIronwood(
         ZcashMovablePool.transparent,
       );
-      expect(service.requests.last.unavailableOutpoints, {outpoint});
+      expect(service.held, {outpoint});
 
       // The fixture prepares the same transaction again. Confirmed once the
       // node took it, it is sent, and the node is handed nothing more,
@@ -5104,80 +5015,9 @@ void main() {
       expect(client.attempts, 6);
       client.refuse = false;
       await wallet.prepareMoveToIronwood(ZcashMovablePool.transparent);
-      expect(service.requests.last.unavailableOutpoints, {outpoint});
+      expect(service.held, {outpoint});
       await wallet.exit();
     });
-
-    for (final outcome in ['refused', 'absent']) {
-      test(
-        'an interrupted move with native status $outcome cannot be resent',
-        () async {
-          final client = RefusingSendClient()..lose = true;
-          final service = TransparentMoveSendService();
-          final wallet = await _wallet(
-            client,
-            service,
-            'move-recovered-$outcome',
-          );
-          addTearDown(wallet.exit);
-          final prepared = await wallet.prepareMoveToIronwood(
-            ZcashMovablePool.transparent,
-          );
-          await expectLater(
-            wallet.confirmSend(txData: prepared),
-            throwsA(isA<ZcashSendUnansweredException>()),
-          );
-          // A fatal exit after the native refusal or before the first handoff
-          // leaves the same stale, unanswered display row on restart.
-          await wallet.cancelSend(txData: prepared);
-          client.lose = false;
-          wallet.deliveryOverride = (request) async =>
-              request['action'] == 'status'
-              ? {'delivery_status': outcome}
-              : _fakeDelivery(request);
-          await wallet.updateTransactions();
-          expect(client.attempts, 1);
-          expect(client.submitted, isEmpty);
-          await wallet.prepareMoveToIronwood(ZcashMovablePool.transparent);
-          expect(service.requests.last.unavailableOutpoints, isEmpty);
-        },
-      );
-    }
-
-    for (final status in ['garbled', null]) {
-      test('a move whose status cannot be read does not keep the others from '
-          'the node (status=$status)', () async {
-        final client = RefusingSendClient()..lose = true;
-        final service = TransparentMoveSendService();
-        final wallet = await _wallet(client, service, 'move-status-$status');
-        addTearDown(wallet.exit);
-        for (final index in [1, 2]) {
-          service.coin = (txid: service.coin.txid, index: index);
-          final prepared = await wallet.prepareMoveToIronwood(
-            ZcashMovablePool.transparent,
-          );
-          await expectLater(
-            wallet.confirmSend(txData: prepared),
-            throwsA(isA<ZcashSendUnansweredException>()),
-          );
-          await wallet.cancelSend(txData: prepared);
-          service.transaction = transparentTransfer({null: 40000}, height: 42);
-        }
-        client
-          ..lose = false
-          ..attempts = 0;
-        Object? first;
-        wallet.deliveryOverride = (request) async {
-          if (request['action'] != 'status') return _fakeDelivery(request);
-          first ??= request['txid'];
-          if (request['txid'] != first) return {'delivery_status': 'unknown'};
-          if (status == null) throw StateError('unreadable');
-          return {'delivery_status': status};
-        };
-        await wallet.updateTransactions();
-        expect(client.attempts, 1);
-      });
-    }
 
     test(
       'enabling Wi-Fi only during the durable write stops the move',
@@ -5196,7 +5036,7 @@ void main() {
           if (request['action'] == 'begin') {
             (wallet.prefs as SessionPrefs).wifiOnly = true;
           }
-          return _fakeDelivery(request);
+          return service.database.call(request);
         };
         await expectLater(
           wallet.confirmSend(txData: prepared),
@@ -5206,7 +5046,7 @@ void main() {
         expect(client.attempts, 0);
         (wallet.prefs as SessionPrefs).wifiOnly = false;
         await wallet.prepareMoveToIronwood(ZcashMovablePool.transparent);
-        expect(service.requests.last.unavailableOutpoints, isEmpty);
+        expect(service.held, isEmpty);
       },
     );
 
@@ -5237,6 +5077,7 @@ void main() {
         }
         final state = _transparentFundedState(
           zcash.nativeMnemonicToSeed(await wallet.getMnemonic()).seedHex,
+          held: {'${service.coin.txid}:${service.coin.index}'},
         );
         final root = await StackFileSystem.applicationRootDirectory();
         final file = path.join(root.path, 'zcash', '${wallet.walletId}.db');
@@ -5262,15 +5103,14 @@ void main() {
             // Refresh coin control while this move holds the selected coin.
             _FixtureStore.snapshots[file] = ZcashPersistedWalletState(
               syncState: state,
-              observedChainHeight: 42,
             );
             await wallet.updateUTXOs();
           }
-          return _fakeDelivery(request);
+          return service.database.call(request);
         };
         if (retry) {
           await wallet.updateTransactions();
-          expect(actions, ['status', 'begin', 'unknown']);
+          expect(actions, ['begin', 'unknown']);
           expect(client.attempts, 1);
         } else {
           await expectLater(
@@ -5302,7 +5142,7 @@ void main() {
           if (request['action'] == 'begin') {
             cancelled.complete(wallet.cancelSend(txData: prepared));
           }
-          return _fakeDelivery(request);
+          return service.database.call(request);
         };
         await expectLater(
           wallet.confirmSend(txData: prepared),
@@ -5311,7 +5151,7 @@ void main() {
         await cancelled.future;
         expect(client.attempts, 0);
         await wallet.prepareMoveToIronwood(ZcashMovablePool.transparent);
-        expect(service.requests.last.unavailableOutpoints, isEmpty);
+        expect(service.held, isEmpty);
       },
     );
 
@@ -5319,23 +5159,19 @@ void main() {
         'submitted and frees its coins', () async {
       final client = RefusingSendClient();
       final replacement = RefusingSendClient();
-      final service = _ArmingMoveSendService();
-      final secrets = _PendingKeyAsyncHook();
+      final service = TransparentMoveSendService();
       final wallet = await _wallet(
         client,
         service,
         'move-node-change-record',
-        secureStorage: secrets,
         replacement: replacement,
       );
       final prepared = await wallet.prepareMoveToIronwood(
         ZcashMovablePool.transparent,
       );
-      const outpoint = '${TransparentMoveSendService.coinTxid}:1';
-      // The node changes as the record of the move is read for its write.
-      service.onSubmitting = () => secrets.beforePendingRead = () async {
-        secrets.beforePendingRead = null;
-        await wallet.updateNode();
+      wallet.deliveryOverride = (request) async {
+        if (request['action'] == 'begin') await wallet.updateNode();
+        return service.database.call(request);
       };
 
       await expectLater(
@@ -5349,17 +5185,17 @@ void main() {
       expect(replacement.attempts, 0);
       // The record of the move is gone: its coin is free.
       await wallet.prepareMoveToIronwood(ZcashMovablePool.transparent);
-      expect(service.requests.last.unavailableOutpoints, isNot({outpoint}));
-      expect(service.requests.last.unavailableOutpoints, isEmpty);
+      expect(service.held, isEmpty);
       await wallet.exit();
     });
 
     test('a move without an answer that a block holds is sent when it is '
         'confirmed again after the node changed', () async {
       final client = _CoinSendClient();
+      final move = client.spend(40000);
       final service = TransparentMoveSendService()
-        ..coin = (txid: client.deposit.summary.txid, index: 0)
-        ..transaction = client.spend(40000);
+        ..coin = (txid: txidOf(client.deposit), index: 0)
+        ..transaction = move;
       final wallet = await _wallet(
         client,
         service,
@@ -5376,7 +5212,7 @@ void main() {
       );
       client.lose = false;
       // A block holds it, and the history lists it.
-      client.spent = service.transaction;
+      client.mine([move]);
       await wallet.updateNode();
       await wallet.updateTransactions();
       final sent = await wallet.confirmSend(txData: lost);
@@ -5529,13 +5365,13 @@ void main() {
       await wallet.exit();
     });
 
-    test('a move whose coins another transaction spent leaves the balance '
-        'and the history', () async {
+    test('a move whose coins another transaction spent leaves the '
+        'balance', () async {
       final client = _CoinSendClient();
       final wallet = await _wallet(
         client,
         TransparentMoveSendService()
-          ..coin = (txid: client.deposit.summary.txid, index: 0),
+          ..coin = (txid: txidOf(client.deposit), index: 0),
         'move-spent-elsewhere',
         restoreHeight: client.tip,
       );
@@ -5543,12 +5379,6 @@ void main() {
         await wallet.updateBalance();
         return wallet.info.cachedBalance;
       }
-
-      Future<List<String>> history() => MainDB.instance.isar.transactionV2s
-          .where()
-          .walletIdEqualTo(wallet.walletId)
-          .txidProperty()
-          .findAll();
 
       // The wallet holds the coin of the move.
       await wallet.updateTransactions();
@@ -5563,17 +5393,15 @@ void main() {
       expect(moving.total.raw, BigInt.from(40000));
       expect(moving.pendingSpendable.raw, BigInt.from(40000));
       expect(moving.blockedTotal.raw, BigInt.zero);
-      expect(await history(), contains(move.txid));
 
       // Another transaction spends the coin, from another wallet of the same
       // seed: the move is never mined.
-      client.spent = client.spend(30000);
+      client.mine([client.spend(30000)]);
       await wallet.updateTransactions();
       moving = await balance();
       expect(moving.total.raw, BigInt.zero);
       expect(moving.pendingSpendable.raw, BigInt.zero);
       expect(moving.blockedTotal.raw, BigInt.zero);
-      expect(await history(), isNot(contains(move.txid)));
       await wallet.exit();
     });
 
@@ -5597,11 +5425,7 @@ void main() {
       await lose();
       service
         ..coin = (txid: '52' * 32, index: 0)
-        ..transaction = transparentTransfer(
-          {null: 40000},
-          prevout: '52' * 32,
-          height: 40,
-        );
+        ..transaction = compactTx([(null, 40000)]);
       await lose();
       expect(client.attempts, 2);
 
@@ -5634,14 +5458,13 @@ void main() {
       await wallet.exit();
     });
 
-    test('a move that left the history does not return as expired, and one '
-        'the node took is handed to it again', () async {
-      final client = _GrowingSendClient();
-      final service = TransparentMoveSendService()
-        ..coin = (txid: client.deposit.summary.txid, index: 0);
+    test('a move that the node took and no block holds is handed to it again, '
+        'until it expires', () async {
+      final client = _CoinSendClient();
       final wallet = await _wallet(
         client,
-        service,
+        TransparentMoveSendService()
+          ..coin = (txid: txidOf(client.deposit), index: 0),
         'move-handed-again',
         restoreHeight: client.tip,
       );
@@ -5656,7 +5479,7 @@ void main() {
           .findFirst();
       Future<void> grow(int blocks) async {
         for (var i = 0; i < blocks; i++) {
-          client.blocks++;
+          client.mine();
           await wallet.updateTransactions();
         }
       }
@@ -5683,31 +5506,13 @@ void main() {
       await grow(1);
       expect(client.attempts, 3);
 
-      // Another wallet of the seed spends the coin: the move leaves, and
-      // does not return once it has expired.
-      client.spent = transparentTransfer(
-        {null: 30000},
-        prevout: client.deposit.summary.txid,
-        height: client.tip + 1,
-        blockHash: '55' * 32,
-      );
-      await grow(1);
-      expect(await row(move.txid!), isNull);
-      await grow(25);
-      expect(await row(move.txid!), isNull);
-      expect(client.attempts, 3);
-
-      // Nor with the next move.
-      service
-        ..coin = (txid: 'cc' * 32, index: 0)
-        ..transaction = client.spent;
-      final next = await wallet.prepareMoveToIronwood(
-        ZcashMovablePool.transparent,
-      );
-      expect(next.txid, isNot(move.txid));
-      await wallet.confirmSend(txData: next);
-      await wallet.updateTransactions();
-      expect(await row(move.txid!), isNull);
+      // Another wallet of the seed spends the coin, and the move expires.
+      client.mine([client.spend(30000)]);
+      await grow(40);
+      expect((await row(move.txid!))!.isExpired, isTrue);
+      final handed = client.attempts;
+      await grow(later);
+      expect(client.attempts, handed);
       await wallet.exit();
     });
 
@@ -5747,12 +5552,14 @@ void main() {
         'created': 1,
         'source': 'ironwood',
         'nullifiers': ['11' * 32],
+        'outpoints': <String>[],
         'payments': [
           {
             'address': 'u1destination',
             'pool': 'ironwood',
             'amount': 40000,
             'memo': null,
+            'own': false,
           },
         ],
       });
@@ -6428,10 +6235,8 @@ void main() {
           );
           addTearDown(wallet.exit);
           final tips = client.tipHeightCalls;
-          final syncs = client.transparentRefreshes;
           final proposal = await wallet.proposeOrchardMigration();
           expect(client.tipHeightCalls, tips);
-          expect(client.transparentRefreshes, syncs);
           expect(proposal.chainHeight, 42);
           expect(proposal.orchardZatoshis, 470075500);
           expect(proposal.ticket, isNotEmpty);
@@ -6619,7 +6424,6 @@ void main() {
           expect(client.submitted.single, [0x0e, 0x01]);
           final moves = await store.loadMoves();
           expect(moves.keys, [preparation.txid]);
-          expect(moves.values.single.pool, 'orchard');
           expect(moves.values.single.movedZatoshis, 0);
           expect(moves.values.single.feeZatoshis, 80000);
           // Over a connection of its own, which no other connection shares a
@@ -6630,9 +6434,9 @@ void main() {
             endpoints.where((endpoint) => endpoint.isolation != null),
             hasLength(1),
           );
-          // It reads the node's tip to check it is on the right chain, and
-          // nothing of the wallet's.
-          expect(client.transparentRefreshesAfterSubmit, 0);
+          // It reads the node's tip to check that it is on the right chain,
+          // and does nothing after that but hand the transaction over.
+          expect(client.tipHeightCallsAfterSubmit, 0);
           await wallet.exit();
         },
       );
@@ -7691,7 +7495,6 @@ void main() {
           feeZatoshis: 15000,
           expiryHeight: 69120,
           movedZatoshis: moved,
-          pool: 'orchard',
           orchardNote: note,
         );
         await store.updateMoves((moves) {
@@ -7747,69 +7550,96 @@ zcash.ZcashWalletSyncState _saplingFundedState() {
   return state;
 }
 
-/// Transparent coins of 50000, 30000 and 5000 from height 40, and a
-/// coinbase output of 70000 from height 41, as of height 42. Or [coins] from
-/// height 40.
+/// Transparent coins as of block 42: of 50000, 30000 and [small] from block
+/// 40, one of 40000 that is part of a submitted move, and a mining reward of
+/// 70000 from block 41. A submitted move also spends those of [held]. Or
+/// [coins] from block 40.
 zcash.ZcashWalletSyncState _transparentFundedState(
   String seedHex, {
   int small = 5000,
   List<int>? coins,
+  Set<String> held = const {},
+  Set<String> spent = const {},
 }) {
-  final account = zcash.deriveNativeAccountMetadata(
-    seedHex: seedHex,
-    network: zcash.ZcashNetwork.regtest,
-  );
-  final viewingKeys = zcash.deriveNativeViewingKeys(
-    seedHex: seedHex,
-    network: zcash.ZcashNetwork.regtest,
-  );
-  final own = viewingKeys.transparent.defaultExternalAddress!;
-  zcash.ZcashTransparentOutputObservation coin(
+  final own = zcash
+      .deriveNativeViewingKeys(
+        seedHex: seedHex,
+        network: zcash.ZcashNetwork.regtest,
+      )
+      .transparent
+      .defaultExternalAddress!;
+  zcash.ZcashTransparentCoin coin(
     String tx,
     int value, {
-    int height = 40,
-    bool coinbase = false,
-  }) => zcash.ZcashTransparentOutputObservation(
-    address: own,
-    protocolTxid: tx * 32,
-    outputIndex: 0,
-    scriptHex: '51',
-    valueZatoshis: value,
-    minedHeight: height,
-    blockHash: '22' * 32,
-    blockTime: 1700000000,
-    isCoinbase: coinbase,
-  );
-  final transparent =
-      zcash.ZcashTransparentState.fromAccount(
-        account: account,
-        viewingKeys: viewingKeys,
-      )..applyRefresh(
-        zcash.ZcashTransparentRefresh(
-          network: zcash.ZcashAddressNetwork.regtest,
-          accountFingerprint: account.fingerprint,
-          queriedAddresses: [own],
-          chainHeight: 42,
-          chainTipHash: '99' * 32,
-          canonicalBlockHashes: {40: '22' * 32, 41: '22' * 32, 42: '99' * 32},
-          unspentOutputs: [
-            if (coins != null)
-              for (final (index, value) in coins.indexed) coin('c$index', value)
-            else ...[
-              coin('b1', 50000),
-              coin('b2', 30000),
-              coin('b4', small),
-              coin('b3', 70000, height: 41, coinbase: true),
-            ],
-          ],
-          observedSpends: const [],
-        ),
-      );
-  return zcash.ZcashWalletSyncState.atBirthday(
+    zcash.ZcashTransparentCoinStatus status =
+        zcash.ZcashTransparentCoinStatus.spendable,
+  }) {
+    final reward = status == zcash.ZcashTransparentCoinStatus.immature;
+    return zcash.ZcashTransparentCoin(
+      address: own,
+      txid: tx * 32,
+      outputIndex: 0,
+      valueZatoshis: value,
+      height: reward ? 41 : 40,
+      blockHash: '22' * 32,
+      blockTime: 1700000000,
+      isCoinbase: reward,
+      status: held.contains('${tx * 32}:0')
+          ? zcash.ZcashTransparentCoinStatus.held
+          : status,
+    );
+  }
+
+  final empty = zcash.ZcashWalletSyncState.atBirthday(
     nextHeight: 43,
     network: zcash.ZcashAddressNetwork.regtest,
-    accountFingerprint: account.fingerprint,
-    transparent: transparent,
+    accountFingerprint: zcash
+        .deriveNativeAccountMetadata(
+          seedHex: seedHex,
+          network: zcash.ZcashNetwork.regtest,
+        )
+        .fingerprint,
+  );
+  return zcash.ZcashWalletSyncState(
+    nextHeight: empty.nextHeight,
+    network: empty.network,
+    accountFingerprint: empty.accountFingerprint,
+    sapling: empty.sapling,
+    orchard: empty.orchard,
+    ironwood: empty.ironwood,
+    minedHistory: zcash.ZcashTransactionHistory.fromWallet([
+      for (final outpoint in spent)
+        {
+          'tx': zcash.reverseTxidByteOrder(outpoint.split(':').first),
+          'height': 40,
+          'received': 30000,
+          'spent': 0,
+          'pools': ['transparent'],
+          'block_hash': '22' * 32,
+          'time': 1700000000,
+          'fee': null,
+          'zip318_kind': 0,
+          'pool_crossing_value': null,
+          'ironwood_received': 0,
+        },
+    ]),
+    transparent: [
+      if (coins != null)
+        for (final (index, value) in coins.indexed) coin('c$index', value)
+      else ...[
+        coin('b1', 50000),
+        coin('b2', 30000),
+        coin(
+          'b4',
+          small,
+          status: small > 5000
+              ? zcash.ZcashTransparentCoinStatus.spendable
+              : zcash.ZcashTransparentCoinStatus.uneconomic,
+        ),
+        coin('b5', 40000, status: zcash.ZcashTransparentCoinStatus.held),
+        coin('b3', 70000, status: zcash.ZcashTransparentCoinStatus.immature),
+      ],
+    ].where((coin) => !spent.contains(coin.outpoint)).toList(),
   );
 }
 
@@ -8008,18 +7838,14 @@ zcash.ZcashWalletSyncState _withAccountFingerprint(
     ironwood: zcash.IronwoodNoteStore.fromJson(
       renamed(state.ironwood.toJson()),
     ),
-    transparent: zcash.ZcashTransparentState.fromJson(
-      renamed(state.transparent.toJson()),
-    ),
+    transparent: state.transparent,
   );
 }
 
 // Synthetic notes in service tests never enter WalletDb. Other tests use
 // the actual encrypted checkpoint, including the pending reservations.
 final class _FixtureStore extends ZcashEncryptedWalletStateStore {
-  final bool fixture;
   _FixtureStore({
-    this.fixture = true,
     required super.path,
     required super.walletId,
     required super.network,
@@ -8030,7 +7856,6 @@ final class _FixtureStore extends ZcashEncryptedWalletStateStore {
 
   factory _FixtureStore.wrap(ZcashEncryptedWalletStateStore store) =>
       _FixtureStore(
-        fixture: false,
         path: store.path,
         walletId: store.walletId,
         network: store.network,
@@ -8046,9 +7871,14 @@ final class _FixtureStore extends ZcashEncryptedWalletStateStore {
       snapshots[this.path] ?? await super.load();
 
   @override
-  Future<DatabaseDocument> invoke(DatabaseDocument request) async {
+  Future<DatabaseDocument> invoke(
+    DatabaseDocument request, {
+    bool create = false,
+  }) async {
     final state = snapshots[this.path]?.syncState;
-    if (state == null || request['op'] != 'next') return super.invoke(request);
+    if (state == null || request['op'] != 'next') {
+      return super.invoke(request, create: create);
+    }
     final tip = request['tip']! as int;
     return {
       'birthday': 1,
@@ -8065,17 +7895,9 @@ final class _FixtureStore extends ZcashEncryptedWalletStateStore {
     return height == state.nextHeight - 1 ? state.priorBlockHash : null;
   }
 
-  @override
-  Future<int?> save(
-    ZcashPersistedWalletState state, {
-    DatabaseDocument command = const {'op': 'write'},
-  }) async {
-    if (!fixture && !snapshots.containsKey(this.path)) {
-      return super.save(state, command: command);
-    }
-    snapshots[this.path] = state;
-    return null;
-  }
+  /// From now on [state] is what the wallet has synced.
+  Future<void> save(ZcashPersistedWalletState state) async =>
+      snapshots[this.path] = state;
 }
 
 Future<ZcashWallet> _wallet(
@@ -8121,7 +7943,11 @@ Future<ZcashWallet> _wallet(
       },
     ),
   );
-  wallet.deliveryOverride = database ?? _fakeDelivery;
+  wallet.deliveryOverride =
+      database ??
+      (service is TransparentMoveSendService
+          ? service.database.call
+          : _fakeDelivery);
   wallet.configureSendService(service);
   if (saplingParameterResolver != null) {
     wallet.configureSaplingParameterResolver(
@@ -8250,7 +8076,7 @@ Future<(ZcashWallet, ZcashEncryptedPendingSendStore)> _orchardWallet(
     id,
     coin: Zcash.regtest(),
     secureStorage: secrets,
-    restoreHeight: 1,
+    restoreHeight: 20,
   );
   final walletId = original.walletId;
   await original.exit();
@@ -8311,7 +8137,6 @@ Future<(ZcashWallet, ZcashEncryptedPendingSendStore)> _orchardWallet(
         ),
         metadata.fingerprint,
       ),
-      observedChainHeight: 42,
     ),
   );
   final store = ZcashEncryptedPendingSendStore(
@@ -8393,6 +8218,7 @@ Map<String, Object?> _sendsWithMemos(Map<String, List<String?>> memos) => {
         'created': 30,
         'source': 'ironwood',
         'nullifiers': [txid],
+        'outpoints': <String>[],
         'payments': [
           for (final memo in memos)
             {
@@ -8400,6 +8226,7 @@ Map<String, Object?> _sendsWithMemos(Map<String, List<String?>> memos) => {
               'pool': 'ironwood',
               'amount': 1000000,
               'memo': memo == null ? null : _memoHex(memo),
+              'own': false,
             },
         ],
       },

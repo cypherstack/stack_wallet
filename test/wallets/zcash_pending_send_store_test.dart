@@ -154,12 +154,10 @@ void main() {
         accountFingerprint: 'account-a',
         secureStorage: secrets,
       );
-      final outpoint = '${'51' * 32}:1';
       await store.updateMoves(
-        (moves) => moves['77' * 32] = ZcashMoveRecord(
+        (moves) => moves['77' * 32] = const ZcashMoveRecord(
           feeZatoshis: 15000,
           expiryHeight: 83,
-          outpoints: {outpoint},
         ),
       );
 
@@ -182,36 +180,6 @@ void main() {
       expect(await File(path).readAsBytes(), before);
     },
   );
-
-  test('an unanswered move requires its original pool and coin list', () {
-    final move = ZcashMoveRecord(
-      feeZatoshis: 15000,
-      expiryHeight: 83,
-      awaitingReply: true,
-      outpoints: {'${'51' * 32}:1'},
-    ).toJson();
-    for (final broken in [
-      {...move}..remove('awaiting'),
-      {...move}..remove('pool'),
-      {...move, 'pool': 'other'},
-      {...move}..remove('outpoints'),
-      {...move, 'outpoints': <String>[]},
-      {
-        ...move,
-        'outpoints': ['invalid'],
-      },
-      {
-        ...move,
-        'outpoints': ['${'51' * 32}:4294967296'],
-      },
-      {
-        ...move,
-        'outpoints': ['${'51' * 32}:01'],
-      },
-    ]) {
-      expect(() => ZcashMoveRecord.fromJson(broken), throwsFormatException);
-    }
-  });
 
   test(
     'a save that cannot read the key leaves the moves as they were',
@@ -250,75 +218,75 @@ void main() {
     },
   );
 
-  test('transparent moves are kept with the pending sends, and saving one '
-      'keeps the other', () async {
-    final directory = await Directory.systemTemp.createTemp(
-      'zcash_pending_store_',
-    );
-    addTearDown(() => directory.delete(recursive: true));
-    final secrets = MemorySecrets();
-    final path = '${directory.path}/wallet.db';
-    ZcashEncryptedPendingSendStore store() => ZcashEncryptedPendingSendStore(
-      path: path,
-      walletId: 'wallet-id',
-      network: 'main',
-      accountFingerprint: 'account-a',
-      secureStorage: secrets,
-    );
-    final outpoint = '${'51' * 32}:1';
+  test(
+    'moves from Orchard are kept, and saving one keeps the others',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'zcash_pending_store_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final secrets = MemorySecrets();
+      final path = '${directory.path}/wallet.db';
+      ZcashEncryptedPendingSendStore store() => ZcashEncryptedPendingSendStore(
+        path: path,
+        walletId: 'wallet-id',
+        network: 'main',
+        accountFingerprint: 'account-a',
+        secureStorage: secrets,
+      );
+      final note = '51' * 32;
 
-    // Nothing was saved yet.
-    expect(await store().loadMoves(), isEmpty);
-    await store().updateMoves(
-      (moves) => moves['77' * 32] = ZcashMoveRecord(
-        feeZatoshis: 15000,
-        expiryHeight: 83,
-        movedZatoshis: 235000,
-        outpoints: {outpoint},
-        awaitingReply: true,
-      ),
-    );
-    expect(await store().loadSends(), isEmpty);
-    expect(
-      latin1.decode(await File(path).readAsBytes()),
-      isNot(contains('51' * 32)),
-    );
-
-    // A write that changes nothing keeps the moves.
-    await store().updateMoves((_) {});
-    var moves = await store().loadMoves();
-    expect(moves.keys, ['77' * 32]);
-    expect(moves.values.single.feeZatoshis, 15000);
-    expect(moves.values.single.expiryHeight, 83);
-    expect(moves.values.single.movedZatoshis, 235000);
-    expect(moves.values.single.pool, 'transparent');
-    expect(moves.values.single.outpoints, {outpoint});
-    // WalletDb owns the bytes. Only the unanswered status belongs here.
-    expect(moves.values.single.awaitingReply, isTrue);
-    expect(moves.values.single.toJson(), isNot(contains('tx')));
-    await store().updateMoves(
-      (moves) => moves['77' * 32] = moves['77' * 32]!.answered,
-    );
-    moves = await store().loadMoves();
-    expect(moves.values.single.awaitingReply, isFalse);
-    expect(moves.values.single.outpoints, {outpoint});
-    expect(moves.values.single.movedZatoshis, 235000);
-
-    // Updates that start together each see what the other stored.
-    await Future.wait([
-      for (final txid in ['88' * 32, '99' * 32])
-        store().updateMoves(
-          (moves) => moves[txid] = const ZcashMoveRecord(
-            feeZatoshis: 20000,
-            expiryHeight: 90,
-          ),
+      // Nothing was saved yet.
+      expect(await store().loadMoves(), isEmpty);
+      await store().updateMoves(
+        (moves) => moves['77' * 32] = ZcashMoveRecord(
+          feeZatoshis: 15000,
+          expiryHeight: 83,
+          movedZatoshis: 235000,
+          orchardNote: note,
+          awaitingReply: true,
         ),
-    ]);
-    await store().updateMoves((moves) => moves.remove('77' * 32));
-    moves = await store().loadMoves();
-    expect(moves.keys.toSet(), {'88' * 32, '99' * 32});
-    expect(moves.values.map((move) => move.outpoints), everyElement(isEmpty));
-  });
+      );
+      expect(await store().loadSends(), isEmpty);
+      expect(
+        latin1.decode(await File(path).readAsBytes()),
+        isNot(contains(note)),
+      );
+
+      // A write that changes nothing keeps the moves.
+      await store().updateMoves((_) {});
+      var moves = await store().loadMoves();
+      expect(moves.keys, ['77' * 32]);
+      expect(moves.values.single.feeZatoshis, 15000);
+      expect(moves.values.single.expiryHeight, 83);
+      expect(moves.values.single.movedZatoshis, 235000);
+      expect(moves.values.single.orchardNote, note);
+      // WalletDb owns the bytes. Only the unanswered status belongs here.
+      expect(moves.values.single.awaitingReply, isTrue);
+      expect(moves.values.single.toJson(), isNot(contains('tx')));
+      await store().updateMoves(
+        (moves) => moves['77' * 32] = moves['77' * 32]!.answered,
+      );
+      moves = await store().loadMoves();
+      expect(moves.values.single.awaitingReply, isFalse);
+      expect(moves.values.single.orchardNote, note);
+      expect(moves.values.single.movedZatoshis, 235000);
+
+      // Updates that start together each see what the other stored.
+      await Future.wait([
+        for (final txid in ['88' * 32, '99' * 32])
+          store().updateMoves(
+            (moves) => moves[txid] = const ZcashMoveRecord(
+              feeZatoshis: 20000,
+              expiryHeight: 90,
+            ),
+          ),
+      ]);
+      await store().updateMoves((moves) => moves.remove('77' * 32));
+      moves = await store().loadMoves();
+      expect(moves.keys.toSet(), {'88' * 32, '99' * 32});
+    },
+  );
 
   group('the migration of Orchard funds', () {
     late Directory directory;
@@ -395,7 +363,6 @@ void main() {
         (moves) => moves['ab' * 32] = ZcashMoveRecord(
           feeZatoshis: 80000,
           expiryHeight: 3594240,
-          pool: 'orchard',
           orchardNote: '62' * 32,
           awaitingReply: true,
         ),
@@ -405,7 +372,6 @@ void main() {
         migration().toJson(),
       );
       final move = (await store().loadMoves())['ab' * 32]!;
-      expect(move.pool, 'orchard');
       expect(move.orchardNote, '62' * 32);
       expect(move.movedZatoshis, 0);
 
@@ -437,7 +403,6 @@ void main() {
         (moves) => moves['ab' * 32] = const ZcashMoveRecord(
           feeZatoshis: 80000,
           expiryHeight: 3594240,
-          pool: 'orchard',
           awaitingReply: true,
         ),
         migration(stopped: true),

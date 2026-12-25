@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:convert/convert.dart' show hex;
-import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/transaction_v2.dart';
@@ -12,14 +10,13 @@ import 'package:stackwallet/wallets/wallet/intermediate/zcash_account_session.da
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_persistence.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_state.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_state_controller.dart';
-import 'package:stackwallet/wallets/wallet/intermediate/zcash_transparent_receiver_discovery.dart';
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
-import 'support/zcash_transparent_fixture.dart';
+import 'support/zcash_blocks.dart';
 
 void main() {
   test(
-    'the wallet database and its checkpoint advance together on scan',
+    'a scan that loses access to the database goes on where it stopped',
     () async {
       final directory = await Directory.systemTemp.createTemp('zcash_scan_db_');
       addTearDown(() => directory.delete(recursive: true));
@@ -43,12 +40,12 @@ void main() {
       final store = open();
       final keyName = zcashWalletDatabaseKey('wallet');
       final progress = <int>[];
-      final source = _Chain(419201);
+      final source = _Chain(419202);
       final controller = await ZcashWalletStateController.open(
         store: store,
         accountFingerprint: account.fingerprint,
         network: 'main',
-        birthdayHeight: 419200,
+        birthdayHeight: 419201,
         saplingActivationHeight: 419200,
         loadBirthdayTreeState: source.getTreeState,
         ufvk: account.ufvk,
@@ -66,14 +63,14 @@ void main() {
         throwsA(isA<ZcashStatePersistenceException>()),
       );
       await secrets.write(key: keyName, value: key);
-      expect((await store.load())!.syncState.nextHeight, 419201);
-      expect((await store.invoke({'op': 'info'}))['scanned'], 419200);
+      expect((await store.load())!.syncState.nextHeight, 419202);
+      expect((await store.invoke({'op': 'info'}))['scanned'], 419201);
       await controller.refresh();
-      expect(progress, [419200, 419201, 419201]);
+      expect(progress, [419201, 419202, 419202]);
       controller.close();
       await store.close();
       final reopened = open();
-      expect((await reopened.load())!.syncState.nextHeight, 419202);
+      expect((await reopened.load())!.syncState.nextHeight, 419203);
       await reopened.close();
       final verified = await zcash.accessWalletDatabase({
         'op': 'open',
@@ -88,8 +85,8 @@ void main() {
           'handle': verified['handle'],
         });
       });
-      expect(verified['birthday'], 419200);
-      expect(verified['scanned'], 419201);
+      expect(verified['birthday'], 419201);
+      expect(verified['scanned'], 419202);
       final balances = await zcash.accessWalletDatabase({
         'op': 'balances',
         'handle': verified['handle'],
@@ -99,260 +96,6 @@ void main() {
       }
     },
   );
-
-  test(
-    'a mined self-payment can precede transparent discovery on reopen',
-    () async {
-      final directory = await Directory.systemTemp.createTemp('zcash_partial_');
-      addTearDown(() => directory.delete(recursive: true));
-      const network = zcash.ZcashNetwork.mainnet;
-      final seed = zcash
-          .nativeMnemonicToSeed(
-            'abandon abandon abandon abandon abandon abandon abandon abandon '
-            'abandon abandon abandon about',
-          )
-          .seedHex;
-      final account = zcash.deriveNativeAccountMetadata(
-        seedHex: seed,
-        network: network,
-      );
-      final keys = zcash.deriveNativeViewingKeys(
-        seedHex: seed,
-        network: network,
-      );
-      final secrets = FakeSecureStorage();
-      ZcashEncryptedWalletStateStore open() => ZcashEncryptedWalletStateStore(
-        path: '${directory.path}/wallet.db',
-        walletId: 'wallet',
-        network: 'main',
-        accountFingerprint: account.fingerprint,
-        secureStorage: secrets,
-      );
-      const height = 2000000;
-      final chain = _Chain(height);
-      final store = open();
-      final controller = await ZcashWalletStateController.open(
-        store: store,
-        source: chain,
-        ufvk: account.ufvk,
-        network: 'main',
-        accountFingerprint: account.fingerprint,
-        birthdayHeight: height,
-        loadBirthdayTreeState: chain.getTreeState,
-      );
-      await controller.refresh();
-      final state = (await store.load())!;
-      final transparent = state.syncState.transparent;
-      transparent.registerAccountReceivers(account: account, viewingKeys: keys);
-      transparent.refreshedThroughHeight = height - 1;
-      transparent.refreshedThroughBlockHash = chain.hash(height - 1);
-      // Reproduce a nonfinal batch. WalletDb knows a mined output to us,
-      // but the transparent refresh still covers only the preceding block.
-      final tx = transparentTransfer({
-        transparent.addresses.single: 50000,
-      }, blockHash: chain.hash(height));
-      await store.save(
-        state,
-        command: {
-          'op': 'write',
-          'transparent_transactions': [
-            {
-              'height': height,
-              'block_hash': tx.blockHash,
-              'txid': tx.summary.txid,
-              'hex': tx.rawTransactionHex,
-            },
-          ],
-        },
-      );
-      await store.close();
-
-      final reopened = open();
-      addTearDown(reopened.close);
-      expect((await reopened.readWalletView())!['outputs'], hasLength(1));
-      final partial = (await reopened.load())!;
-      final prior = partial.syncState.transparent;
-      expect(prior.outputs, isEmpty);
-      expect(prior.refreshedThroughHeight, height - 1);
-      prior.applyRefresh(
-        zcash.ZcashTransparentRefresh(
-          network: prior.network,
-          accountFingerprint: account.fingerprint,
-          queriedAddresses: prior.addresses,
-          chainHeight: height,
-          chainTipHash: tx.blockHash,
-          canonicalBlockHashes: {
-            height: tx.blockHash,
-            height - 1: chain.hash(height - 1),
-          },
-          unspentOutputs: transparentOutputs(tx),
-          observedSpends: const [],
-        ),
-      );
-      await reopened.save(partial);
-      final caughtUp = (await reopened.load())!.syncState.transparent;
-      expect(caughtUp.outputs.single.valueZatoshis, 50000);
-    },
-  );
-
-  group('a restore height later than a transparent coin', () {
-    const height = 2000000;
-    const network = zcash.ZcashNetwork.mainnet;
-    late Directory directory;
-    late ZcashEncryptedWalletStateStore store;
-    late zcash.ZcashAccountMetadata account;
-    late zcash.ZcashViewingKeys keys;
-    late String address;
-    final chain = _Chain(height);
-
-    setUp(() async {
-      directory = await Directory.systemTemp.createTemp('zcash_birthday_');
-      final seed = zcash
-          .nativeMnemonicToSeed(
-            'abandon abandon abandon abandon abandon abandon abandon abandon '
-            'abandon abandon abandon about',
-          )
-          .seedHex;
-      account = zcash.deriveNativeAccountMetadata(
-        seedHex: seed,
-        network: network,
-      );
-      keys = zcash.deriveNativeViewingKeys(seedHex: seed, network: network);
-      address = keys.transparent.defaultExternalAddress!;
-      store = ZcashEncryptedWalletStateStore(
-        path: '${directory.path}/wallet.db',
-        walletId: 'wallet',
-        network: 'main',
-        accountFingerprint: account.fingerprint,
-        secureStorage: FakeSecureStorage(),
-      );
-    });
-    tearDown(() async {
-      await store.close();
-      await directory.delete(recursive: true);
-    });
-
-    /// One sync in which the node reports [unspent] and the history of the
-    /// wallet's address from its birthday on is [history].
-    Future<void> sync({
-      List<zcash.ZcashTransparentOutputObservation> unspent = const [],
-      List<ZcashAuthenticatedTransparentTransaction> history = const [],
-    }) async {
-      final discovery = ZcashTransparentReceiverDiscovery(
-        network: network,
-        viewingKeys: keys,
-        gapLimit: 2,
-        hardChildLimit: 12,
-      );
-      final controller = await ZcashWalletStateController.open(
-        store: store,
-        source: chain,
-        ufvk: account.ufvk,
-        network: 'main',
-        accountFingerprint: account.fingerprint,
-        birthdayHeight: height,
-        loadBirthdayTreeState: chain.getTreeState,
-        accountMetadata: account,
-        viewingKeys: keys,
-        transparentDiscovery: discovery,
-        additionalTransparentReceivers: discovery.initialReceivers().where(
-          (r) => r.address != address,
-        ),
-        transparentActivity: (addresses, _, _) async =>
-            history.isNotEmpty && addresses.contains(address)
-            ? ZcashTransparentActivityResult(
-                activeAddresses: {address},
-                transactions: history,
-              )
-            : ZcashTransparentActivityResult.empty,
-        refreshTransparent: (state, _) async => zcash.ZcashTransparentRefresh(
-          network: state.network,
-          accountFingerprint: state.accountFingerprint,
-          queriedAddresses: state.addresses,
-          chainHeight: height,
-          chainTipHash: chain.hash(height),
-          canonicalBlockHashes: {
-            for (final output in unspent) output.minedHeight: output.blockHash,
-            height: chain.hash(height),
-          },
-          unspentOutputs: unspent,
-          observedSpends: const [],
-        ),
-      );
-      await controller.refresh();
-    }
-
-    test('a load that a scan runs into reads the wallet again', () async {
-      await sync();
-      final state = (await store.load())!;
-      final scanned = _ScannedStore(
-        path: store.path,
-        walletId: store.walletId,
-        network: store.network,
-        accountFingerprint: store.accountFingerprint,
-        secureStorage: store.secureStorage,
-      )..afterView = () => store.save(state);
-      addTearDown(scanned.close);
-      expect(
-        (await scanned.load())!.observedChainHeight,
-        state.observedChainHeight,
-      );
-      expect(scanned.views, greaterThan(1));
-    });
-
-    test('leaves out a coin mined before it', () async {
-      await sync(
-        unspent: transparentOutputs(
-          transparentTransfer({address: 50000}, height: height - 10),
-        ),
-      );
-      expect((await store.load())!.syncState.transparent.outputs, isEmpty);
-      expect((await store.readWalletView())!['outputs'], isEmpty);
-    });
-
-    test('leaves out a later spend of such a coin', () async {
-      final spend = transparentTransfer(
-        {null: 40000},
-        tag: 7,
-        blockHash: chain.hash(height),
-      );
-      final deposit = transparentTransfer({
-        address: 50000,
-      }, blockHash: chain.hash(height));
-      await sync(
-        history: [spend, deposit],
-        unspent: transparentOutputs(deposit),
-      );
-      expect((await store.readWalletView())!['outputs'], hasLength(1));
-    });
-
-    test('keeps a coin the history shows, whatever height the node gives '
-        'it', () async {
-      final deposit = transparentTransfer({
-        address: 50000,
-      }, blockHash: chain.hash(height));
-      final output = transparentOutputs(deposit).single;
-      await expectLater(
-        sync(
-          history: [deposit],
-          unspent: [
-            zcash.ZcashTransparentOutputObservation(
-              address: output.address,
-              protocolTxid: output.protocolTxid,
-              outputIndex: output.outputIndex,
-              scriptHex: output.scriptHex,
-              valueZatoshis: output.valueZatoshis,
-              minedHeight: height - 10,
-              blockHash: '55' * 32,
-              blockTime: output.blockTime,
-              isCoinbase: false,
-            ),
-          ],
-        ),
-        throwsStateError,
-      );
-    });
-  });
 
   test('an open under way writes nothing once the wallet is closed', () async {
     final directory = await Directory.systemTemp.createTemp(
@@ -402,33 +145,21 @@ void main() {
   group('encrypted scan', () {
     late ZcashEncryptedWalletStateStore store;
     late zcash.ZcashAccountMetadata account;
-    late zcash.ZcashViewingKeys viewingKeys;
-    late ZcashTransparentReceiverDiscovery discovery;
+    late String seed;
     late _Chain chain;
     late Directory directory;
-    // The coins the node has for the wallet's addresses.
-    late List<zcash.ZcashTransparentOutputObservation> unspent;
 
     setUp(() async {
-      unspent = [];
       directory = await Directory.systemTemp.createTemp('zcash_controller_');
-      final seed = zcash.nativeMnemonicToSeed(
-        'abandon abandon abandon abandon abandon abandon abandon abandon '
-        'abandon abandon abandon about',
-      );
+      seed = zcash
+          .nativeMnemonicToSeed(
+            'abandon abandon abandon abandon abandon abandon abandon abandon '
+            'abandon abandon abandon about',
+          )
+          .seedHex;
       account = zcash.deriveNativeAccountMetadata(
-        seedHex: seed.seedHex,
+        seedHex: seed,
         network: zcash.ZcashNetwork.regtest,
-      );
-      viewingKeys = zcash.deriveNativeViewingKeys(
-        seedHex: seed.seedHex,
-        network: zcash.ZcashNetwork.regtest,
-      );
-      discovery = ZcashTransparentReceiverDiscovery(
-        network: zcash.ZcashNetwork.regtest,
-        viewingKeys: viewingKeys,
-        gapLimit: 2,
-        hardChildLimit: 12,
       );
       chain = _Chain(150);
       store = ZcashEncryptedWalletStateStore(
@@ -445,13 +176,9 @@ void main() {
     });
 
     Future<ZcashWalletStateController> open({
-      int Function()? transparentTip,
-      String Function(int)? tipHash,
-      ZcashTransparentActivityCallback? activity,
       int birthday = 100,
       int? activation,
       int rangeSize = 100,
-      List<zcash.ZcashTransparentReceiver>? receivers,
       void Function(int, int)? onProgress,
     }) => ZcashWalletStateController.open(
       store: store,
@@ -464,52 +191,174 @@ void main() {
       loadBirthdayTreeState: chain.getTreeState,
       rangeSize: rangeSize,
       onProgress: onProgress,
-      accountMetadata: transparentTip == null ? null : account,
-      viewingKeys: transparentTip == null ? null : viewingKeys,
-      transparentDiscovery: activity == null ? null : discovery,
-      transparentActivity: activity,
-      additionalTransparentReceivers:
-          receivers ??
-          (activity == null
-              ? const []
-              : discovery.initialReceivers().where(
-                  (r) =>
-                      r.address !=
-                      viewingKeys.transparent.defaultExternalAddress,
-                )),
-      refreshTransparent: transparentTip == null
-          ? null
-          : (state, _) async {
-              final height = transparentTip();
-              final hash = tipHash?.call(height) ?? chain.hash(height);
-              return zcash.ZcashTransparentRefresh(
-                network: state.network,
-                accountFingerprint: state.accountFingerprint,
-                queriedAddresses: state.addresses,
-                chainHeight: height,
-                chainTipHash: hash,
-                canonicalBlockHashes: {
-                  for (final output in unspent)
-                    output.minedHeight: output.blockHash,
-                  height: hash,
-                  if (state.refreshedThroughHeight case final h?
-                      when h <= height)
-                    h: chain.hash(h),
-                },
-                unspentOutputs: [
-                  for (final output in unspent)
-                    if (state.addresses.contains(output.address)) output,
-                ],
-                observedSpends: const [],
-              );
-            },
     );
+
+    test('finds in the blocks what pays the transparent address the wallet '
+        'shows, and what spends it', () async {
+      final shown = await zcash.deriveAddress(
+        seedHex: seed,
+        network: zcash.ZcashNetwork.regtest,
+      );
+      final deposit = compactTx([
+        (shown.transparentAddress!, 50000),
+        (null, 7000),
+        (shown.transparentAddress!, 60000),
+      ]);
+      final reward = compactTx([(shown.transparentAddress!, 625000000)]);
+      chain.mined[120] = [deposit];
+      chain.coinbases[121] = reward;
+      final controller = await open();
+      expect((await controller.refresh()).transparentCoins, {
+        '${txidOf(deposit)}:0': 50000,
+        '${txidOf(deposit)}:2': 60000,
+        '${txidOf(reward)}:0': 625000000,
+      });
+      final coins = (await store.load())!.syncState.transparent;
+      expect(
+        {for (final coin in coins) coin.outpoint: coin.status},
+        {
+          '${txidOf(deposit)}:0': zcash.ZcashTransparentCoinStatus.spendable,
+          '${txidOf(deposit)}:2': zcash.ZcashTransparentCoinStatus.spendable,
+          '${txidOf(reward)}:0': zcash.ZcashTransparentCoinStatus.immature,
+        },
+      );
+      expect(coins.map((coin) => coin.address).toSet(), {
+        shown.transparentAddress,
+      });
+      expect(coins.map((coin) => (coin.height, coin.blockTime)).toSet(), {
+        (120, 1700000120),
+        (121, 1700000121),
+      });
+
+      final spend = compactTx([(null, 40000)], spends: [(deposit, 0)]);
+      chain
+        ..mined[151] = [spend]
+        ..chainHeight = 151;
+      final snapshot = await controller.refresh();
+      expect(snapshot.transparentCoins, {
+        '${txidOf(deposit)}:2': 60000,
+        '${txidOf(reward)}:0': 625000000,
+      });
+      expect(
+        {
+          for (final entry in snapshot.history.entries)
+            entry.txid: (entry.receivedZatoshis, entry.spentZatoshis),
+        },
+        {
+          txidOf(deposit): (110000, 0),
+          txidOf(reward): (625000000, 0),
+          txidOf(spend): (0, 50000),
+        },
+      );
+    });
+
+    for (final tip in [150, 152]) {
+      test(
+        'a coin that a reorganisation up to block $tip takes away is gone',
+        () async {
+          final address = zcash
+              .deriveNativeViewingKeys(
+                seedHex: seed,
+                network: zcash.ZcashNetwork.regtest,
+              )
+              .transparent
+              .defaultExternalAddress!;
+          final early = compactTx([(address, 50000)]);
+          final late = compactTx([(address, 60000)]);
+          chain.mined[120] = [early];
+          chain.mined[149] = [late];
+          final controller = await open();
+          expect((await controller.refresh()).transparentCoins, hasLength(2));
+          chain
+            ..fork = 140
+            ..mined.remove(149)
+            ..chainHeight = tip;
+          final snapshot = await controller.refresh();
+          expect(snapshot.transparentCoins, {'${txidOf(early)}:0': 50000});
+          expect(snapshot.history.entries.single.txid, txidOf(early));
+        },
+      );
+    }
+
+    test('scans again when an address comes into view that an older block '
+        'pays', () async {
+      Future<zcash.CompactTx> pay(List<int> indexes) async => compactTx([
+        for (final index in indexes)
+          (
+            await zcash.deriveTransparentAddress(
+              seedHex: seed,
+              network: zcash.ZcashNetwork.regtest,
+              childIndex: index,
+            ),
+            50000 + index,
+          ),
+      ]);
+      // The wallet watches the 200 addresses after the last used one, and none
+      // past 200 unused ones. So 10 brings 205 into view, on the next scan 215
+      // and 411 too, and then 417 and 617.
+      final first = await pay([0, 205]);
+      final spend = compactTx([(null, 50205)], spends: [(first, 1)]);
+      chain
+        ..mined[101] = [first]
+        ..mined[102] = [spend]
+        ..mined[141] = [
+          await pay([3, 411]),
+        ]
+        ..mined[161] = [
+          await pay([215]),
+        ]
+        ..mined[181] = [
+          await pay([4, 617]),
+        ]
+        ..mined[201] = [
+          await pay([417]),
+        ]
+        ..mined[221] = [
+          await pay([10]),
+        ]
+        ..chainHeight = 239;
+      final progress = <int>[];
+      final controller = await open(
+        rangeSize: 20,
+        onProgress: (through, _) => progress.add(through),
+      );
+      final snapshot = await controller.refresh();
+      expect(
+        {for (final value in snapshot.transparentCoins.values) value - 50000},
+        {0, 3, 411, 215, 4, 617, 417, 10},
+      );
+      final spent = snapshot.history.entries.singleWhere(
+        (entry) => entry.txid == txidOf(spend),
+      );
+      expect(spent.spentZatoshis, 50205);
+      final ends = [
+        for (var scan = 0; scan < 4; scan++)
+          for (var end = 119; end <= 239; end += 20) end,
+      ];
+      expect([for (final (_, end) in chain.ranges) end], ends);
+      expect(progress, ends);
+    });
+
+    test('a load that a scan runs into reads the wallet again', () async {
+      await (await open()).refresh();
+      final scanned = _ScannedStore(
+        path: store.path,
+        walletId: store.walletId,
+        network: store.network,
+        accountFingerprint: store.accountFingerprint,
+        secureStorage: store.secureStorage,
+      );
+      addTearDown(scanned.close);
+      chain.chainHeight = 151;
+      scanned.afterView = () async => (await open()).refresh();
+      expect((await scanned.load())!.observedChainHeight, 151);
+      expect(scanned.views, greaterThan(1));
+    });
 
     test('scans each range once, reopens and asks for no old blocks', () async {
       final first = await open(rangeSize: 20);
       expect((await first.refresh()).chainHeight, 150);
       expect(chain.ranges, [(100, 119), (120, 139), (140, 150)]);
-      expect((await store.readDocument())!.keys, isNot(contains('sync_state')));
       first.close();
       final next = await open();
       chain.ranges.clear();
@@ -573,15 +422,15 @@ void main() {
       await expectLater(controller.refresh(), throwsStateError);
     });
 
-    test('a stale controller cannot overwrite a newer revision', () async {
+    test('two controllers of a wallet scan no block twice', () async {
       final a = await open();
       final b = await open();
+      expect(b.syncedHeight, isNull);
       await a.refresh();
-      await expectLater(
-        b.refresh(),
-        throwsA(isA<ZcashStatePersistenceException>()),
-      );
+      expect(a.syncedHeight, 150);
       expect((await b.refresh()).chainHeight, 150);
+      expect(b.syncedHeight, 150);
+      expect(chain.ranges, [(100, 150)]);
     });
 
     test(
@@ -686,30 +535,6 @@ void main() {
       expect(chain.ranges, [(120, 139), (140, 150)]);
     });
 
-    test('progress only rises and ends at the tip', () async {
-      final reports = <double>[];
-      var forked = false;
-      final controller = await open(
-        rangeSize: 20,
-        onProgress: (through, tip) {
-          reports.add((through - 99) / (tip - 99));
-          if (through == 299 && !forked) {
-            forked = true;
-            chain
-              ..fork = 250
-              ..chainHeight = 420;
-          }
-        },
-      );
-      chain.chainHeight = 400;
-      await controller.refresh();
-      expect(forked, isTrue);
-      expect(reports, [...reports]..sort());
-      expect(reports.toSet(), hasLength(reports.length));
-      expect(reports.last, 1);
-      expect(await store.blockHash(420), chain.hash(420));
-    });
-
     test('a rescan starts at the birthday, on a changed chain too', () async {
       for (final fork in [null, 98]) {
         final controller = await open();
@@ -717,10 +542,9 @@ void main() {
         controller.close();
         chain.fork = fork;
         await store.reset();
-        expect(await store.load(), isNull);
+        expect((await store.load())!.observedChainHeight, 99);
         chain.ranges.clear();
         final again = await open();
-        expect((await store.load())!.syncState.nextHeight, 100);
         await again.refresh();
         again.close();
         expect(chain.ranges.first, (100, 150));
@@ -744,7 +568,7 @@ void main() {
       chain.chainHeight = 98;
       final controller = await open(activation: 100);
       expect((await controller.refresh()).chainHeight, 99);
-      expect(await store.birthday(), isNull);
+      expect(await store.load(), isNull);
       controller.close();
       chain.chainHeight = 101;
       await (await open(activation: 100)).refresh();
@@ -758,38 +582,6 @@ void main() {
       expect(chain.trees.where((height) => height < 100), isEmpty);
       expect(await store.blockHash(99), chain.hash(99));
       expect(await store.blockHash(102), chain.hash(102));
-    });
-
-    test('a rewind that is cut short reads the addresses again', () async {
-      final activity = <(int, int)>[];
-      Future<ZcashWalletStateController> reopen() => open(
-        transparentTip: () => chain.chainHeight,
-        rangeSize: 20,
-        activity: (addresses, start, end) async {
-          activity.add((start, end));
-          return ZcashTransparentActivityResult.empty;
-        },
-      );
-      final controller = await reopen();
-      await controller.refresh();
-      chain
-        ..fork = 119
-        ..chainHeight = 151
-        ..rejectTreeAt = 139;
-      await expectLater(controller.refresh(), throwsStateError);
-      controller.close();
-      final stopped = (await store.load())!;
-      expect(stopped.syncState.nextHeight, 140);
-      expect(stopped.syncState.transparent.refreshedThroughHeight, 119);
-      expect(
-        stopped.syncState.transparent.refreshedThroughBlockHash,
-        chain.hash(119),
-      );
-      expect(stopped.transparentHistoryFrontiers.values, everyElement(119));
-      chain.rejectTreeAt = null;
-      activity.clear();
-      await (await reopen()).refresh();
-      expect(activity, [(120, 151)]);
     });
 
     test('an inconsistent node cannot trigger unlimited rescans', () async {
@@ -819,279 +611,31 @@ void main() {
       expect(chain.trees.where((h) => h == 99), hasLength(2));
     });
 
-    test(
-      'transparent discovery rewinds the matching frontier on a fork',
-      () async {
-        final ranges = <(int, int)>[];
-        Future<ZcashWalletStateController> reopen() => open(
-          transparentTip: () => chain.chainHeight,
-          activity: (addresses, start, end) async {
-            ranges.add((start, end));
-            return ZcashTransparentActivityResult.empty;
-          },
-        );
-        final controller = await reopen();
-        await controller.refresh();
-        await controller.refresh();
-        chain.chainHeight = 152;
-        await controller.refresh();
-        final reopened = await reopen();
-        await reopened.refresh();
-        chain
-          ..fork = 150
-          ..chainHeight = 153;
-        await reopened.refresh();
-        expect(ranges, [(100, 150), (151, 152), (151, 153)]);
-        expect((await store.load())!.syncState.priorBlockHash, chain.hash(153));
-      },
-    );
-
-    test('backfills newly discovered receivers on both branches', () async {
-      final requests = <(int, int)>[];
-      final active = discovery
-          .initialReceivers()
-          .where((r) => r.childIndex == 1)
-          .map((r) => r.address)
-          .toSet();
-      // A receipt is what makes an address a used one.
-      final receipt = transparentTransfer(
-        {for (final address in active) address: 1000},
-        height: 151,
-        blockHash: chain.hash(151),
-        network: zcash.ZcashNetwork.regtest,
-      );
-      final controller = await open(
-        transparentTip: () => chain.chainHeight,
-        activity: (addresses, start, end) async {
-          requests.add((start, end));
-          return ZcashTransparentActivityResult(
-            activeAddresses: start == 151 ? active : {},
-            transactions: [if (start == 151) receipt],
-          );
-        },
-      );
-      await controller.refresh();
-      chain.chainHeight = 151;
-      unspent = transparentOutputs(receipt);
-      await controller.refresh();
-      expect(requests, [(100, 150), (151, 151), (100, 151)]);
-      expect(
-        (await store.load())!.syncState.transparent.receivers,
-        hasLength(8),
-      );
-    });
-
-    // The database watches 20 receivers ahead, as the wallet does. With a gap
-    // of 2 it knows the later receiver before the wallet does.
-    for (final (gap, next, last) in [(20, 10, 25), (2, 1, 3)]) {
-      test('a transaction read again for a new receiver brings no spent coin '
-          'back, with a gap of $gap', () async {
-        discovery = ZcashTransparentReceiverDiscovery(
-          network: zcash.ZcashNetwork.regtest,
-          viewingKeys: viewingKeys,
-          gapLimit: gap,
-        );
-        final external = discovery.deriveRange(
-          zcash.ZcashTransparentReceiverScope.external,
-          0,
-          last + 1,
-        );
-        ZcashAuthenticatedTransparentTransaction mined(
-          int height,
-          Map<String?, int> outputs, {
-          String? prevout,
-        }) {
-          final tx = transparentTransfer(
-            outputs,
-            prevout: prevout,
-            tag: height - 150,
-            network: zcash.ZcashNetwork.regtest,
-          );
-          return ZcashAuthenticatedTransparentTransaction(
-            summary: tx.summary,
-            height: height,
-            blockHash: chain.hash(height),
-            blockTime: 1700000000 + height,
-            rawTransactionHex: tx.rawTransactionHex,
-          );
-        }
-
-        // It pays the first receiver, and one that is not watched yet.
-        final both = mined(151, {
-          external[0].address: 50000,
-          external[last].address: 60000,
-        });
-        final spend = mined(152, {null: 40000}, prevout: both.summary.txid);
-        final receipt = mined(153, {external[next].address: 70000});
-        final histories = {
-          external[0].address: [both, spend],
-          external[next].address: [receipt],
-          external[last].address: [both],
-        };
-        final controller = await open(
-          transparentTip: () => chain.chainHeight,
-          activity: (addresses, start, end) async {
-            final found = {
-              for (final address in addresses)
-                address: [
-                  for (final tx
-                      in histories[address] ??
-                          const <ZcashAuthenticatedTransparentTransaction>[])
-                    if (tx.height >= start && tx.height <= end) tx,
-                ],
-            };
-            return ZcashTransparentActivityResult(
-              activeAddresses: {
-                for (final entry in found.entries)
-                  if (entry.value.isNotEmpty) entry.key,
-              },
-              transactions: [
-                ...{for (final transactions in found.values) ...transactions},
-              ],
-            );
-          },
-        );
-        Future<List<int>> coins() async {
-          await controller.refresh();
-          final state = (await store.load())!.syncState.transparent;
-          return [for (final coin in state.unspentOutputs) coin.valueZatoshis];
-        }
-
-        final [first, later] = transparentOutputs(both);
-        chain.chainHeight = 151;
-        unspent = [first, later];
-        expect(await coins(), [50000]);
-        chain.chainHeight = 152;
-        unspent = [later];
-        expect(await coins(), isEmpty);
-        // This receipt makes the wallet watch the later receiver.
-        chain.chainHeight = 153;
-        unspent = [later, ...transparentOutputs(receipt)];
-        expect(await coins(), [60000, 70000]);
-        chain.chainHeight = 154;
-        expect(await coins(), [60000, 70000]);
-      });
-    }
-
-    test('records the unified address transparent child index', () async {
-      final address = await zcash.deriveAddress(
-        seedHex: zcash
-            .nativeMnemonicToSeed(
-              'abandon abandon abandon abandon abandon abandon abandon abandon '
-              'abandon abandon abandon about',
-            )
-            .seedHex,
-        network: zcash.ZcashNetwork.regtest,
-      );
-      final controller = await open(
-        transparentTip: () => chain.chainHeight,
-        receivers: [
-          zcash.ZcashTransparentReceiver(
-            address: address.transparentAddress!,
-            scope: zcash.ZcashTransparentReceiverScope.external,
-            childIndex: address.nextValidIndex,
-          ),
-        ],
-      );
-      await controller.refresh();
-      final receivers = (await store.load())!.syncState.transparent.receivers;
-      expect(
-        receivers
-            .singleWhere((r) => r.address == address.transparentAddress)
-            .childIndex,
-        address.nextValidIndex,
-      );
-    });
-
-    test(
-      'a transparent answer for another hash cannot advance discovery',
-      () async {
-        final ranges = <(int, int)>[];
-        var wrong = true;
-        var attempts = 0;
-        final controller = await open(
-          transparentTip: () {
-            attempts++;
-            return chain.chainHeight;
-          },
-          tipHash: (h) => wrong ? 'ff' * 32 : chain.hash(h),
-          activity: (addresses, start, end) async {
-            ranges.add((start, end));
-            return ZcashTransparentActivityResult.empty;
-          },
-        );
-        await controller.refresh();
-        expect(attempts, ZcashWalletStateController.maximumTipRounds);
-        expect((await store.load())!.transparentHistoryFrontiers, isEmpty);
-        wrong = false;
-        await controller.refresh();
-        expect(ranges, [(100, 150), (100, 150)]);
-        expect(
-          (await store.load())!.transparentHistoryFrontiers.values,
-          everyElement(150),
-        );
-      },
-    );
-
-    test(
-      'a new block between passes reads only that block on the next pass',
-      () async {
-        final ranges = <(int, int)>[];
-        final controller = await open(
-          transparentTip: () => chain.chainHeight = 151,
-          activity: (addresses, start, end) async {
-            ranges.add((start, end));
-            return ZcashTransparentActivityResult.empty;
-          },
-        );
-        expect((await controller.refresh()).chainHeight, 151);
-        expect(ranges, [(100, 150), (151, 151)]);
-        expect(chain.ranges, [(100, 150), (151, 151)]);
-      },
-    );
-
-    test(
-      'rejects transparent observations far ahead of a moving tip',
-      () async {
-        var lag = false;
-        final controller = await open(
-          transparentTip: () =>
-              lag ? chain.chainHeight + 4 : ++chain.chainHeight,
-        );
-        expect((await controller.refresh()).chainHeight, 153);
-        lag = true;
-        await expectLater(controller.refresh(), throwsStateError);
-      },
-    );
-
     test('a node slightly behind waits but a large lag fails', () async {
-      var attempts = 0;
-      var lag = 0;
-      final controller = await open(
-        transparentTip: () {
-          attempts++;
-          return chain.chainHeight - lag;
-        },
-      );
-      chain.chainHeight = 98;
-      expect((await controller.refresh()).chainHeight, 99);
-      expect(attempts, 0);
-      chain.chainHeight = 90;
+      final controller = await open();
+      for (final scanned in [99, 150]) {
+        chain.chainHeight = scanned;
+        expect((await controller.refresh()).chainHeight, scanned);
+        chain.chainHeight = scanned - 3;
+        expect((await controller.refresh()).chainHeight, scanned);
+        chain.chainHeight = scanned - 4;
+        await expectLater(
+          controller.refresh(),
+          throwsA(isA<ZcashNodeBehindException>()),
+        );
+        expect((await store.load())!.observedChainHeight, scanned);
+      }
+      // Nor does the wallet end lower because it has to scan again.
+      await store.invoke({'op': 'rewind', 'height': null});
       await expectLater(
         controller.refresh(),
         throwsA(isA<ZcashNodeBehindException>()),
       );
       chain.chainHeight = 150;
-      lag = 1;
       expect((await controller.refresh()).chainHeight, 150);
-      expect(attempts, ZcashWalletStateController.maximumTipRounds);
-      lag = 8;
-      await expectLater(
-        controller.refresh(),
-        throwsA(isA<ZcashNodeBehindException>()),
-      );
     });
   });
+
   test('maps pool balance and only known shielded history fields', () {
     const transaction =
         '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
@@ -1259,6 +803,10 @@ final class _Chain implements ZcashSyncDataSource {
   final trees = <int>[];
   final ranges = <(int, int)>[];
 
+  /// The transactions that a block holds next to its coinbase.
+  final mined = <int, List<zcash.CompactTx>>{};
+  final coinbases = <int, zcash.CompactTx>{};
+
   String hash(int h) => (h + (fork != null && h > fork! ? 1000000 : 0))
       .toRadixString(16)
       .padLeft(64, '0');
@@ -1281,14 +829,15 @@ final class _Chain implements ZcashSyncDataSource {
     }
     return zcash.ZcashLightwalletdScanSource([
       for (var h = start; h <= end; h++)
-        zcash.CompactBlock()
-          ..height = Int64(h)
-          ..time = 1700000000 + h
-          ..hash = hex.decode(hash(h))
-          ..prevHash = hex.decode(
-            (h == start && mismatch) || h == tornAt ? 'fe' * 32 : hash(h - 1),
-          )
-          ..ensureChainMetadata(),
+        compactBlock(
+          h,
+          hash(h),
+          previous: (h == start && mismatch) || h == tornAt
+              ? 'fe' * 32
+              : hash(h - 1),
+          coinbase: coinbases[h],
+          transactions: mined[h] ?? const [],
+        ),
     ]);
   }
 
@@ -1324,8 +873,9 @@ final class _ScannedStore extends ZcashEncryptedWalletStateStore {
   int views = 0;
 
   @override
-  Future<DatabaseDocument?> readWalletView() async {
-    final view = await super.readWalletView();
+  Future<DatabaseDocument?> readOperation(String op) async {
+    final view = await super.readOperation(op);
+    if (op != 'view') return view;
     views++;
     final write = afterView;
     afterView = null;

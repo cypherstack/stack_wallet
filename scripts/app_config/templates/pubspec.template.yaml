@@ -75,7 +75,7 @@ dependencies:
 # library in its hook. Every app depends on it because lib/ uses that API
 # directly; the ZCASH flag decides whether the library is built and bundled
 # (hooks.user_defines below).
-  zcash_flutter: 0.0.6+1
+  zcash_flutter: 0.0.8
 
 # %%ENABLE_TOR%%
 #  tor_ffi_plugin:

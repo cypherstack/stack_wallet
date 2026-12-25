@@ -97,8 +97,7 @@ final class _ObservedSession extends ZcashAccountSession {
   }
 }
 
-final class _ObservedClient
-    implements ZcashLightwalletdSyncClient, ZcashLightwalletdTransparentClient {
+final class _ObservedClient implements ZcashLightwalletdSyncClient {
   _ObservedClient(this.client);
   final ZcashLightwalletdSyncClient client;
 
@@ -124,33 +123,6 @@ final class _ObservedClient
   Future<zcash.LightdInfo> getInfo() => client.getInfo();
   @override
   Future<void> close() => client.close();
-
-  ZcashLightwalletdTransparentClient get transparent =>
-      client as ZcashLightwalletdTransparentClient;
-
-  @override
-  Future<ZcashTransparentActivityResult> getTransparentAddressActivity(
-    List<String> addresses, {
-    required int startHeight,
-    required int chainHeight,
-  }) => transparent.getTransparentAddressActivity(
-    addresses,
-    startHeight: startHeight,
-    chainHeight: chainHeight,
-  );
-
-  @override
-  Future<zcash.ZcashTransparentRefresh> getTransparentRefresh(
-    zcash.ZcashTransparentState state, {
-    int maxRangeSize = 1000,
-    int? maxUtxos,
-    Set<String> knownSpentOutpoints = const {},
-  }) => transparent.getTransparentRefresh(
-    state,
-    maxRangeSize: maxRangeSize,
-    maxUtxos: maxUtxos,
-    knownSpentOutpoints: knownSpentOutpoints,
-  );
 }
 
 Amount zec(int zatoshis) =>
@@ -840,12 +812,6 @@ void main() {
       await sync(bob);
       expect(bob.info.cachedBalance.spendable, bobShielded + transparentMoved);
       expect((await bob.movableFunds())[ZcashMovablePool.transparent], zec(0));
-      // The history of the address holds the move that spends from it,
-      // which is where the wallet's transparent refresh learns of the spend.
-      expect(
-        await chain.transparentHistory(bobTransparent),
-        containsAll([transparentTxid, transparentMoveTxid]),
-      );
       final transparentMove = await row(bob, transparentMoveTxid);
       expect(transparentMove.type, TransactionType.sentToSelf);
       expect(received(transparentMove), transparentMoved);
@@ -866,8 +832,10 @@ void main() {
         await chain.mine(1);
       }
       await sync(bob);
-      Future<List<UTXO>> coins() =>
-          MainDB.instance.getUTXOs(bob.walletId).sortByValueDesc().findAll();
+      Future<List<UTXO>> coins([ZcashWallet? wallet]) => MainDB.instance
+          .getUTXOs((wallet ?? bob).walletId)
+          .sortByValueDesc()
+          .findAll();
       Future<Amount> movableCoins() async =>
           (await bob.movableFunds())[ZcashMovablePool.transparent]!;
       String outpoint(UTXO coin) => '${coin.txid}:${coin.vout}';
@@ -913,6 +881,30 @@ void main() {
         listed.single.copyWith(isBlocked: false),
       ]);
       expect(await movableCoins(), zec(amount ~/ 16));
+
+      // A wallet restored from Bob's recovery phrase finds the same funds,
+      // coins and history in the blocks alone.
+      final restoredBob = await wallet(
+        'bob-restored',
+        mnemonic: await bob.getMnemonic(),
+        restoreHeight: bob.info.restoreHeight,
+      );
+      await sync(restoredBob);
+      expect(
+        restoredBob.info.cachedBalance.total,
+        bob.info.cachedBalance.total,
+      );
+      expect(
+        restoredBob.info.cachedBalance.spendable,
+        bob.info.cachedBalance.spendable,
+      );
+      expect((await coins(restoredBob)).map(outpoint), [
+        outpoint(listed.single),
+      ]);
+      expect(
+        {for (final tx in await rows(restoredBob)) tx.txid: tx.height},
+        {for (final tx in await rows(bob)) tx.txid: tx.height},
+      );
     });
   }, timeout: _timeout);
 

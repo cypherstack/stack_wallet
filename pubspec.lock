@@ -2774,18 +2774,18 @@ packages:
     dependency: transitive
     description:
       name: zcash
-      sha256: ad71f93cf9dc3d871f6143a6a6c72ea3f7132ec1c5444a6dfb7d56f9564589d5
+      sha256: fb7833740e1904e3573944a454c39f2e6f2e04f4c90a094365d7a5d6eabb4d5e
       url: "https://pub.dev"
     source: hosted
-    version: "0.0.12"
+    version: "0.0.13"
   zcash_flutter:
     dependency: "direct main"
     description:
       name: zcash_flutter
-      sha256: ac366ba7f269e3d59dee97d0acf8d057e13478acd412a2a26c6160805a43aedc
+      sha256: "028a5f73123ec3634e9615effa0625904ecb74e2dd7e987d61b3908de6cf3df6"
       url: "https://pub.dev"
     source: hosted
-    version: "0.0.6+1"
+    version: "0.0.8"
   zxcvbn:
     dependency: "direct main"
     description:
