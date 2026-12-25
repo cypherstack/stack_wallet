@@ -74,10 +74,30 @@ class ZcashWalletSnapshot {
     required this.balance,
     required this.history,
     this.blockTimes = const {},
+    this.transparentAddresses = const {},
     this.spendableNotes = const {},
     this.spendableIronwood,
     this.unanchoredNotes = const {},
+    this.transparentCoins = const {},
+    this.saplingNotes = const {},
   });
+
+  /// What [saved] holds of the wallet.
+  factory ZcashWalletSnapshot.of(ZcashPersistedWalletState saved) {
+    final state = saved.syncState;
+    return ZcashWalletSnapshot(
+      chainHeight: saved.observedChainHeight,
+      balance: state.balance(),
+      history: state.history(),
+      blockTimes: saved.blockTimes,
+      transparentAddresses: state.transparent.addresses.toSet(),
+      spendableNotes: spendableNotesOf(state),
+      spendableIronwood: saved.spendableIronwood,
+      unanchoredNotes: unanchoredNotesOf(state, saved.observedChainHeight),
+      transparentCoins: transparentCoinsOf(state),
+      saplingNotes: saplingNotesOf(state),
+    );
+  }
 
   /// The [spendableNotes] of [state].
   static Map<String, int> spendableNotesOf(zcash.ZcashWalletSyncState state) {
@@ -99,6 +119,10 @@ class ZcashWalletSnapshot {
   /// shielded transactions, by height.
   final Map<int, int> blockTimes;
 
+  /// The transparent addresses the wallet watches: those it shows, and
+  /// those its scan of the gap limit found used.
+  final Set<String> transparentAddresses;
+
   /// The value of each note a send can spend, by nullifier: the unspent
   /// Ironwood notes. Funds of the other pools count towards the total only.
   ///
@@ -115,6 +139,32 @@ class ZcashWalletSnapshot {
   /// send prepared now, see [zcashAnchorDepth]. They are pending until the
   /// chain has grown past them.
   final Set<String> unanchoredNotes;
+
+  /// The value of each unspent Sapling note, by nullifier. A send cannot
+  /// spend them. A move to Ironwood can, and while it is not mined its
+  /// record names them.
+  final Map<String, int> saplingNotes;
+
+  /// The [saplingNotes] of [state].
+  static Map<String, int> saplingNotesOf(zcash.ZcashWalletSyncState state) {
+    final spent = {for (final spend in state.sapling.spends) spend.nullifier};
+    return {
+      for (final note in state.sapling.notes)
+        if (note.nullifier != null && !spent.contains(note.nullifier))
+          note.nullifier!: note.value,
+    };
+  }
+
+  /// The wallet's unspent transparent coins, as `txid:index`. A move that
+  /// is not mined spends some of them, and one whose coins are gone from
+  /// here was spent by another transaction.
+  final Set<String> transparentCoins;
+
+  /// The [transparentCoins] of [state].
+  static Set<String> transparentCoinsOf(zcash.ZcashWalletSyncState state) => {
+    for (final coin in state.transparent.unspentOutputs)
+      '${coin.txid}:${coin.outputIndex}',
+  };
 
   /// The [unanchoredNotes] of [state] at [chainHeight].
   static Set<String> unanchoredNotesOf(
@@ -163,10 +213,17 @@ class ZcashStackStateMapper {
   ///
   /// A note above the anchor of a send, see [zcashAnchorDepth], is pending
   /// too.
+  ///
+  /// [unminedMoves] are the recorded moves whose coins the state still
+  /// counts. One that no block of the history holds spends them: its fee
+  /// leaves the total, and what it moves is pending. One that a block holds
+  /// already counts in Ironwood, and its coins were read before that block,
+  /// as while the node's answer for them is behind: they leave the total.
   Balance balance(
     ZcashWalletSnapshot snapshot, {
     List<zcash.ZcashWalletSend> pendingSends = const [],
     Set<String> ownAddresses = const {},
+    List<ZcashUnminedMove> unminedMoves = const [],
   }) {
     Amount amount(int value) =>
         Amount(rawValue: BigInt.from(value), fractionDigits: _fractionDigits);
@@ -188,21 +245,51 @@ class ZcashStackStateMapper {
       snapshot.chainHeight,
     );
     for (final record in unmined) {
+      // A move from Sapling spends notes that were never spendable: what it
+      // moves goes from the rest of the total to pending.
+      final fromSapling = record.source == zcash.ZcashSendSource.sapling;
+      final source = fromSapling
+          ? snapshot.saplingNotes
+          : snapshot.spendableNotes;
       var notes = 0;
       // Those of its notes that are still counted as spendable. A note that
       // a reorganisation moved above the anchor is pending already.
       var held = 0;
       for (final nullifier in record.nullifiers) {
-        final value = snapshot.spendableNotes[nullifier] ?? 0;
+        final value = source[nullifier] ?? 0;
         notes += value;
-        if (!snapshot.unanchoredNotes.contains(nullifier)) held += value;
+        if (!fromSapling && !snapshot.unanchoredNotes.contains(nullifier)) {
+          held += value;
+        }
       }
       // Its notes are spent or unknown to this state: nothing to adjust.
       if (notes < record.amountZatoshis + record.feeZatoshis) continue;
-      final leaving = record.feeZatoshis + _paidToOthers(record, ownAddresses);
+      // What it pays to the wallet's own addresses stays in the total. Only
+      // what it pays to Ironwood will be spendable: a payment to the
+      // wallet's own Sapling or transparent address is not pending.
+      var leaving = record.feeZatoshis;
+      var stays = 0;
+      for (final output in record.payments) {
+        if (!_isOwn(output, ownAddresses)) {
+          leaving += output.amountZatoshis;
+        } else if (output.pool != zcash.ProposalOutputPool.ironwood) {
+          stays += output.amountZatoshis;
+        }
+      }
       total -= leaving;
       spendable -= held;
-      pendingChange += held - leaving;
+      pendingChange += (fromSapling ? notes : held) - leaving - stays;
+    }
+    final mined = {
+      for (final entry in snapshot.history.entries) entry.txid.toLowerCase(),
+    };
+    for (final move in unminedMoves) {
+      if (mined.contains(move.txid.toLowerCase())) {
+        total -= move.movedZatoshis + move.feeZatoshis;
+        continue;
+      }
+      total -= move.feeZatoshis;
+      pendingChange += move.movedZatoshis;
     }
     // The database already excludes submitted inputs. Intersect the
     // resulting limits after accounting for the local holds once.
@@ -268,12 +355,26 @@ class ZcashStackStateMapper {
   ///
   /// [timestamps] is keyed by txid. Shielded history carries no block time,
   /// and a send that is not mined has none: the caller supplies both.
+  ///
+  /// A send that pays [ownAddresses] only, as a move of funds to Ironwood
+  /// does, is a transfer to self. [moveFees] has the fee of each move of
+  /// transparent coins, by txid: the wallet has no other record of them.
+  /// Those of [unminedMoves] that [history] does not hold are listed as not
+  /// confirmed.
+  /// Those of [expiredMoves] that it does not hold are listed as expired.
   List<TransactionV2> transactions(
     zcash.ZcashTransactionHistory history, {
     List<zcash.ZcashWalletSend> pendingSends = const [],
     Map<String, int> timestamps = const {},
     int? chainHeight,
+    Set<String> ownAddresses = const {},
+    List<ZcashUnminedMove> expiredMoves = const [],
+    Map<String, int> moveFees = const {},
+    List<ZcashUnminedMove> unminedMoves = const [],
   }) {
+    final mined = {
+      for (final entry in history.entries) entry.txid.toLowerCase(),
+    };
     final pendingByTxid = {
       for (final record in pendingSends) record.txid.toLowerCase(): record,
     };
@@ -283,15 +384,42 @@ class ZcashStackStateMapper {
           entry,
           pendingByTxid[entry.txid.toLowerCase()],
           timestamps[entry.txid],
+          ownAddresses,
+          moveFees[entry.txid.toLowerCase()],
         ),
       if (chainHeight != null)
         for (final record in expiredSends(history, pendingSends, chainHeight))
-          _expired(_unminedSend(record, timestamps[record.txid])),
+          _expired(_unminedSend(record, timestamps[record.txid], ownAddresses)),
       if (chainHeight != null)
         for (final record in unminedSends(history, pendingSends, chainHeight))
-          _unminedSend(record, timestamps[record.txid]),
+          _unminedSend(record, timestamps[record.txid], ownAddresses),
+      for (final move in unminedMoves)
+        if (!mined.contains(move.txid)) _unminedMove(move, timestamps),
+      for (final move in expiredMoves)
+        if (!mined.contains(move.txid))
+          _expired(_unminedMove(move, timestamps)),
     ];
   }
+
+  /// A move to the wallet's own Ironwood receiver that no block holds yet.
+  TransactionV2 _unminedMove(ZcashUnminedMove move, Map<String, int> times) =>
+      TransactionV2(
+        walletId: walletId,
+        blockHash: null,
+        hash: move.txid,
+        txid: move.txid,
+        timestamp: times[move.txid] ?? unknownTimestampSentinel,
+        height: null,
+        inputs: [_input(move.movedZatoshis + move.feeZatoshis)],
+        outputs: [_output(move.movedZatoshis, walletOwns: true)],
+        version: unknownVersionSentinel,
+        type: TransactionType.sentToSelf,
+        subType: TransactionSubType.none,
+        otherData: _otherData(
+          feeZatoshis: move.feeZatoshis,
+          pools: [move.pool],
+        ),
+      );
 
   /// Whether [payment] is to one of [addresses], the wallet's own, or to its
   /// internal address, which the database does not name.
@@ -302,14 +430,33 @@ class ZcashStackStateMapper {
     zcash.ZcashHistoryEntry entry,
     zcash.ZcashWalletSend? pending,
     int? timestamp,
+    Set<String> ownAddresses,
+    int? moveFee,
   ) {
     // The scan reports a fee only for transparent activity, and the wallet's
-    // own sends record theirs. When neither does, the amount of a send
-    // includes its fee.
-    final feeZatoshis = entry.feeZatoshis ?? pending?.feeZatoshis;
+    // own sends and moves record theirs. When none does, the amount of a
+    // send includes its fee.
+    final feeZatoshis = entry.feeZatoshis ?? pending?.feeZatoshis ?? moveFee;
+    // A move whose coins were read before the block that holds it, as while
+    // the node's answer for them is behind: the history has only what it
+    // brought to Ironwood, and the coins it spent are what it moved and its
+    // fee.
+    final spentZatoshis =
+        moveFee != null &&
+            entry.spentZatoshis == 0 &&
+            entry.receivedZatoshis > 0
+        ? entry.receivedZatoshis + moveFee
+        : entry.spentZatoshis;
     final externalZatoshis = pending == null
-        ? entry.spentZatoshis - entry.receivedZatoshis - (feeZatoshis ?? 0)
-        : pending.amountZatoshis;
+        ? spentZatoshis - entry.receivedZatoshis - (feeZatoshis ?? 0)
+        : _paidToOthers(pending, ownAddresses);
+    // All that was spent came back, less a fee that is known.
+    final toSelf =
+        spentZatoshis > 0 &&
+        entry.unvaluedSpends == 0 &&
+        entry.receivedZatoshis > 0 &&
+        feeZatoshis != null &&
+        externalZatoshis <= 0;
     return TransactionV2(
       walletId: walletId,
       blockHash: entry.blockHash,
@@ -317,7 +464,7 @@ class ZcashStackStateMapper {
       txid: entry.txid,
       timestamp: entry.timestamp ?? timestamp ?? unknownTimestampSentinel,
       height: entry.height,
-      inputs: [if (entry.spentZatoshis > 0) _input(entry.spentZatoshis)],
+      inputs: [if (spentZatoshis > 0) _input(spentZatoshis)],
       // Exact shielded recipients, per-output values, and memos remain only in
       // the encrypted wallet database. MainDB is not
       // encrypted, so its durable history contains one address-free aggregate
@@ -325,11 +472,16 @@ class ZcashStackStateMapper {
       outputs: [
         if (entry.isOutgoing && externalZatoshis > 0)
           _output(externalZatoshis, walletOwns: false),
-        if (entry.receivedZatoshis > 0)
+        // What the wallet sent to itself, not the change with it.
+        if (toSelf && pending != null)
+          _output(pending.amountZatoshis, walletOwns: true)
+        else if (entry.receivedZatoshis > 0)
           _output(entry.receivedZatoshis, walletOwns: true),
       ],
       version: unknownVersionSentinel,
-      type: entry.isOutgoing
+      type: toSelf
+          ? TransactionType.sentToSelf
+          : entry.isOutgoing
           ? TransactionType.outgoing
           : TransactionType.incoming,
       subType: TransactionSubType.none,
@@ -342,8 +494,19 @@ class ZcashStackStateMapper {
 
   /// A submitted send that no block contains yet. Its change is not known
   /// until it is mined, so the row carries the payment and the fee only.
-  TransactionV2 _unminedSend(zcash.ZcashWalletSend record, int? timestamp) {
+  TransactionV2 _unminedSend(
+    zcash.ZcashWalletSend record,
+    int? timestamp,
+    Set<String> ownAddresses,
+  ) {
     final paymentZatoshis = record.amountZatoshis;
+    final toSelf = record.payments.every(
+      (payment) => _isOwn(payment, ownAddresses),
+    );
+    // A send that pays the wallet as well as others: what it pays the wallet
+    // is received, and not sent.
+    final externalZatoshis = _paidToOthers(record, ownAddresses);
+    final ownZatoshis = paymentZatoshis - externalZatoshis;
     return TransactionV2(
       walletId: walletId,
       blockHash: null,
@@ -352,9 +515,12 @@ class ZcashStackStateMapper {
       timestamp: timestamp ?? unknownTimestampSentinel,
       height: null,
       inputs: [_input(paymentZatoshis + record.feeZatoshis)],
-      outputs: [_output(paymentZatoshis, walletOwns: false)],
+      outputs: [
+        if (externalZatoshis > 0) _output(externalZatoshis, walletOwns: false),
+        if (ownZatoshis > 0) _output(ownZatoshis, walletOwns: true),
+      ],
       version: unknownVersionSentinel,
-      type: TransactionType.outgoing,
+      type: toSelf ? TransactionType.sentToSelf : TransactionType.outgoing,
       subType: TransactionSubType.none,
       otherData: _otherData(
         feeZatoshis: record.feeZatoshis,
@@ -406,17 +572,28 @@ class ZcashStackStateMapper {
   });
 }
 
-/// The times to store for the history of [snapshot] and for sends that are
-/// not mined, by txid, for [ZcashStackStateMapper.transactions].
+/// A move to Ironwood that was handed to a node and may still be mined, as
+/// the wallet recorded it.
+typedef ZcashUnminedMove = ({
+  String txid,
+  int movedZatoshis,
+  int feeZatoshis,
+  String pool,
+});
+
+/// The times to store for the history of [snapshot] and for sends and
+/// [unminedMoves] that are not mined, by txid, for
+/// [ZcashStackStateMapper.transactions].
 ///
 /// Shielded history carries no block time: it comes from the block times the
-/// scan kept. A send that is not mined keeps the time [stored] for it, which
-/// is [now] the first time it is listed.
+/// scan kept. A send or a move that is not mined keeps the time [stored] for
+/// it, which is [now] the first time it is listed.
 Map<String, int> zcashHistoryTimestamps({
   required ZcashWalletSnapshot snapshot,
   required List<zcash.ZcashWalletSend> pendingSends,
   required Map<String, TransactionV2> stored,
   required int now,
+  List<ZcashUnminedMove> unminedMoves = const [],
 }) {
   final timestamps = <String, int>{};
   // A send that expired before a block held it keeps its time as well.
@@ -435,11 +612,12 @@ Map<String, int> zcashHistoryTimestamps({
     pendingSends,
     snapshot.chainHeight,
   );
-  for (final record in unmined) {
-    final row = stored[record.txid];
-    timestamps[record.txid] = row != null && row.height == null
-        ? row.timestamp
-        : now;
+  for (final txid in [
+    for (final record in unmined) record.txid,
+    for (final move in unminedMoves) move.txid,
+  ]) {
+    final row = stored[txid];
+    timestamps[txid] = row != null && row.height == null ? row.timestamp : now;
   }
   for (final entry in snapshot.history.entries) {
     final time = entry.timestamp ?? snapshot.blockTimes[entry.height];
@@ -660,15 +838,7 @@ class ZcashWalletStateController {
   }
 
   int get observedChainHeight => _saved.observedChainHeight;
-  ZcashWalletSnapshot get snapshot => ZcashWalletSnapshot(
-    chainHeight: observedChainHeight,
-    balance: _state.balance(),
-    history: _state.history(),
-    blockTimes: _saved.blockTimes,
-    spendableNotes: spendableNotes,
-    spendableIronwood: _saved.spendableIronwood,
-    unanchoredNotes: unanchoredNotes,
-  );
+  ZcashWalletSnapshot get snapshot => ZcashWalletSnapshot.of(_saved);
 
   /// See [ZcashWalletSnapshot.spendableNotes].
   Map<String, int> get spendableNotes =>

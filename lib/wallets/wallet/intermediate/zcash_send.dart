@@ -129,6 +129,10 @@ final class ZcashWalletProposal extends ZcashPreparedWalletSend {
   }
 }
 
+/// A pool whose funds [ZcashSendPreparationRequest.moveFrom] moves to
+/// Ironwood, the one pool the wallet pays from.
+enum ZcashMovablePool { sapling, transparent }
+
 class ZcashSendPayment {
   const ZcashSendPayment({
     required this.recipient,
@@ -155,6 +159,9 @@ class ZcashSendPreparationRequest {
     required this.resolveSaplingProvingParameters,
     this.sendAll = false,
     this.regtestNu63ActivationHeight,
+    this.moveFrom,
+    this.unifiedAddress,
+    this.unavailableOutpoints = const {},
     this.onSyncProgress,
     this.onProving,
     this.cancellation,
@@ -198,6 +205,30 @@ class ZcashSendPreparationRequest {
   /// Once cancelled, the preparation stops waiting for its proof, which
   /// goes on off the UI isolate and is thrown away: nothing of it is kept.
   final ZcashPreparationCancellation? cancellation;
+
+  /// When set, the request has no [payments]: it moves what the wallet
+  /// holds in this pool, less the fee, to its internal Ironwood address, as
+  /// ZIP 318 asks of a migration. The move's records name [unifiedAddress]
+  /// as its recipient.
+  final ZcashMovablePool? moveFrom;
+
+  /// The wallet's Unified Address, which a move needs: its records name it
+  /// as the recipient of the move, which pays the wallet's internal address
+  /// that no view shows.
+  final String? unifiedAddress;
+
+  /// Transparent coins, as `txid:index`, that a move which may still be
+  /// mined already spends.
+  final Set<String> unavailableOutpoints;
+}
+
+class ZcashMoveException implements Exception {
+  const ZcashMoveException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
 /// What [prove] gives, with [request] told that the proof is under way.
@@ -274,6 +305,45 @@ class ZcashAmountShortException implements Exception {
       'leaves nothing for the fee. Add funds to the wallet first.';
 }
 
+/// A send that the wallet's Ironwood funds do not cover and its funds in
+/// other pools would: a send spends Ironwood funds only, and those funds
+/// have to be moved to Ironwood first.
+class ZcashFundsOutsideIronwoodException implements Exception {
+  const ZcashFundsOutsideIronwoodException(this.outsideZatoshis);
+
+  /// What the wallet can move to Ironwood from its other pools.
+  final int outsideZatoshis;
+
+  /// What the user is told, with [amount], which is [outsideZatoshis] as
+  /// the views format an amount of the wallet's coin.
+  String describe(String amount) =>
+      'This wallet holds $amount in other pools, which a send cannot '
+      'spend. Move those funds to Ironwood first, from Migrate in the '
+      "wallet's menu.";
+
+  /// Names no amount: the send views write the error they catch to the log.
+  @override
+  String toString() => describe('funds');
+}
+
+/// A send that the notes the wallet can spend now do not cover.
+class ZcashNotesShortException extends zcash.IronwoodSelectionException {
+  ZcashNotesShortException(String message, this.coveredWith)
+    : super(zcash.IronwoodSelectionRefusal.insufficientFunds, message);
+
+  /// Whether they would cover it together with notes of the given values.
+  final bool Function(List<int> more) coveredWith;
+}
+
+/// A send that the funds the wallet can spend now do not cover, while none
+/// of its funds wait for confirmations: the user is not told to wait.
+class ZcashFundsShortException extends zcash.IronwoodSelectionException {
+  ZcashFundsShortException(String message)
+    : super(zcash.IronwoodSelectionRefusal.insufficientFunds, message);
+}
+
+/// A send that one transaction cannot make, of everything or of an amount
+/// the wallet holds: the funds are in more notes than a transaction spends.
 class ZcashTooManyNotesException implements Exception {
   const ZcashTooManyNotesException({
     required this.notes,
@@ -319,10 +389,16 @@ String zcashErrorText(Object error, String Function(int zatoshis) amount) {
   if (error is ZcashTooManyNotesException) {
     return error.describe(amount(error.sendableZatoshis));
   }
+  if (error is ZcashFundsOutsideIronwoodException) {
+    return error.describe(amount(error.outsideZatoshis));
+  }
   if (error is zcash.IronwoodSelectionException &&
       error.refusal == zcash.IronwoodSelectionRefusal.insufficientFunds) {
-    return 'The funds this wallet can spend now do not cover the amount and '
-        'its fee. Funds received lately, the change of a send among them, '
+    const short =
+        'The funds this wallet can spend now do not cover the amount and its '
+        'fee.';
+    if (error is ZcashFundsShortException) return short;
+    return '$short Funds received lately, the change of a send among them, '
         'can be spent once they have ${zcashAnchorDepth + 1} confirmations.';
   }
   if (error is zcash.ProposalRoutingException &&
@@ -426,6 +502,38 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
   final int maxSpendNotes;
   final int anchorDepth;
 
+  /// The balance worth offering, and the notes that reach Ironwood after
+  /// fees, moving the largest inputs first. Only the last batch can be
+  /// shorter.
+  static ({int available, List<int> moved}) moveAmounts(
+    ZcashMovablePool pool,
+    List<int> values, {
+    required zcash.NativeZcashFees fees,
+    int maxInputs = 50,
+  }) {
+    final quotes = <int, int>{};
+    final moved = <int>[];
+    for (var start = 0; start < values.length; start += maxInputs) {
+      final count = min(maxInputs, values.length - start);
+      final fee = quotes.putIfAbsent(
+        count,
+        () => zcash.NativeZcashFees(
+          network: fees.network,
+          targetHeight: fees.targetHeight,
+          saplingInputs: pool == ZcashMovablePool.sapling ? count : 0,
+          transparentInputs: pool == ZcashMovablePool.transparent ? count : 0,
+          ironwoodOutputs: 1,
+        ).fee,
+      );
+      final held = values
+          .getRange(start, start + count)
+          .reduce((a, b) => a + b);
+      if (start == 0 && held <= fee) return (available: 0, moved: const []);
+      if (held > fee) moved.add(held - fee);
+    }
+    return (available: values.fold(0, (sum, v) => sum + v), moved: moved);
+  }
+
   @override
   Future<void> broadcast({
     required ZcashPreparedWalletSend prepared,
@@ -436,9 +544,15 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
     submit,
   }) async {
     if (chainHeight >= prepared.expiryHeight) {
-      throw const ZcashNotSubmittedException(
+      throw const ZcashMoveException(
         'This transaction can no longer be mined. Prepare it again.',
       );
+    }
+    if (prepared.outpoints.isNotEmpty) {
+      // A move of transparent coins has a record of the wallet's own, which
+      // [submit] keeps.
+      await submit(prepared.transactionHex);
+      return;
     }
     // The wallet's database records the submission before any byte leaves,
     // and then what the node answered: see [submitZcashDelivery].
@@ -455,6 +569,17 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
   Future<ZcashPreparedWalletSend> prepare(
     ZcashSendPreparationRequest request,
   ) async {
+    if (request.moveFrom != null && (request.unifiedAddress ?? '').isEmpty) {
+      throw StateError("A move needs the wallet's Unified Address");
+    }
+    switch (request.moveFrom) {
+      case ZcashMovablePool.sapling:
+        return _prepareSaplingMove(request);
+      case ZcashMovablePool.transparent:
+        return _prepareTransparentMove(request);
+      case null:
+        break;
+    }
     if (request.sendAll && request.payments.length != 1) {
       throw ArgumentError('Sending everything takes a single recipient');
     }
@@ -606,10 +731,30 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
     if (candidates.length > maxSpendNotes) {
       candidates.removeRange(maxSpendNotes, candidates.length);
     }
+    final asked = outputs.fold(
+      0,
+      (total, output) => total + output.amountZatoshis,
+    );
+    final pools = [for (final output in outputs) output.actualOutputPool];
+    // The largest notes hold the most for their number, and each note
+    // spent can only raise the fee. A payment that no run of them covers
+    // with the fee of spending that many is one no choice of notes covers.
+    bool coveredWith(List<int> more) {
+      final values = [for (final note in candidates) note.value, ...more]
+        ..sort((left, right) => right.compareTo(left));
+      final fee = paymentFee(fees, pools, change: false);
+      var held = 0;
+      for (final (index, value) in values.take(maxSpendNotes).indexed) {
+        held += value;
+        if (held >= asked + fee(index + 1)) return true;
+      }
+      return false;
+    }
+
     if (candidates.isEmpty) {
-      throw zcash.IronwoodSelectionException(
-        zcash.IronwoodSelectionRefusal.insufficientFunds,
+      throw ZcashNotesShortException(
         'this wallet has no Ironwood notes that are free to spend',
+        coveredWith,
       );
     }
     final sendAll =
@@ -619,14 +764,12 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
         candidates.removeRange(worthSpending, candidates.length);
       }
       final held = candidates.fold(0, (total, note) => total + note.value);
-      final fee = paymentFee(fees, [
-        outputs.single.actualOutputPool,
-      ], change: false)(candidates.length);
+      final fee = paymentFee(fees, pools, change: false)(candidates.length);
       if (held <= fee) {
-        throw zcash.IronwoodSelectionException(
-          zcash.IronwoodSelectionRefusal.insufficientFunds,
+        throw ZcashNotesShortException(
           'the notes that are free to spend do not cover the fee of '
           'spending them',
+          coveredWith,
         );
       }
       if (worthSpending > maxSpendNotes) {
@@ -660,11 +803,6 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
         // spends. The user is told what can be sent, and not that the funds
         // are short.
         final largest = candidates.fold(0, (total, note) => total + note.value);
-        final asked = outputs.fold(
-          0,
-          (total, output) => total + output.amountZatoshis,
-        );
-        final pools = [for (final output in outputs) output.actualOutputPool];
         // The largest notes pay for every one of them spent, change or not.
         final fee = paymentFee(fees, pools, change: outputs.length != 1);
         if (largest - fee(candidates.length) < asked &&
@@ -677,27 +815,11 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
           );
         }
       }
-      final payment = outputs.fold(
-        0,
-        (total, output) => total + output.amountZatoshis,
-      );
-      // The largest notes hold the most for their number, and each note
-      // spent can only raise the fee. A payment that no run of them covers
-      // with the fee of spending that many is one no choice of notes covers.
-      final fee = paymentFee(fees, [
-        for (final output in outputs) output.actualOutputPool,
-      ], change: false);
-      var held = 0;
-      var covered = false;
-      for (final (index, note) in candidates.indexed) {
-        held += note.value;
-        covered = covered || held >= payment + fee(index + 1);
-      }
-      if (!covered) {
-        throw zcash.IronwoodSelectionException(
-          zcash.IronwoodSelectionRefusal.insufficientFunds,
+      if (!coveredWith(const [])) {
+        throw ZcashNotesShortException(
           'the notes that are free to spend do not cover the payment and '
           'its fee',
+          coveredWith,
         );
       }
     }
@@ -710,6 +832,145 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
     );
   }
 
+  /// The Sapling notes of [state] that are worth moving, not spent, and not
+  /// held by a transaction of [pendingSends] that may still be mined at
+  /// [chainHeight], largest first.
+  ///
+  /// A move spends from the tree [anchorDepth] blocks below the tip, as a
+  /// send does, so a note above that is left out.
+  static List<zcash.ZcashScannedNote> movableSaplingNotes(
+    zcash.ZcashWalletSyncState state,
+    List<zcash.ZcashWalletSend> pendingSends,
+    int chainHeight, {
+    int anchorDepth = zcashAnchorDepth,
+  }) {
+    final spent = {for (final spend in state.sapling.spends) spend.nullifier};
+    final reserved = {
+      for (final send in pendingSends)
+        if (send.source == zcash.ZcashSendSource.sapling &&
+            !send.isExpiredAt(chainHeight))
+          ...send.nullifiers,
+    };
+    final marginal = zcash.NativeZcashFees(
+      network: state.network.name,
+      targetHeight: chainHeight + 1,
+    ).marginal;
+    return [
+      for (final note in state.sapling.notes)
+        if (note.nullifier != null &&
+            note.commitmentPosition != null &&
+            note.value > marginal &&
+            note.height <= chainHeight - anchorDepth &&
+            !spent.contains(note.nullifier) &&
+            !reserved.contains(note.nullifier))
+          note,
+    ]..sort((left, right) => right.value.compareTo(left.value));
+  }
+
+  /// The transparent coins of [state] that are worth moving, can be spent
+  /// at [chainHeight] and are not among [unavailable], largest first.
+  static List<zcash.ZcashTransparentOutput> movableTransparentCoins(
+    zcash.ZcashWalletSyncState state,
+    Set<String> unavailable,
+    int chainHeight,
+  ) {
+    final outputs = {
+      for (final output in state.transparent.unspentOutputs)
+        '${output.txid}:${output.outputIndex}': output,
+    };
+    final coins = zcash.TransparentCoinSet.fromUtxos(
+      utxos: outputs.values.map((output) => output.utxo),
+      chainHeight: chainHeight,
+      coinbaseOutpoints: {
+        for (final entry in outputs.entries)
+          if (entry.value.isCoinbase) entry.key,
+      },
+    );
+    final marginal = zcash.NativeZcashFees(
+      network: state.network.name,
+      targetHeight: chainHeight + 1,
+    ).marginal;
+    return [
+      for (final coin in coins.spendable)
+        if (!unavailable.contains(coin.outpoint) &&
+            outputs[coin.outpoint]!.valueZatoshis > marginal)
+          outputs[coin.outpoint]!,
+    ]..sort((left, right) => right.valueZatoshis.compareTo(left.valueZatoshis));
+  }
+
+  /// Moves the wallet's Sapling notes, the largest [maxSpendNotes] of them,
+  /// to its Ironwood receiver.
+  Future<ZcashPreparedWalletSend> _prepareSaplingMove(
+    ZcashSendPreparationRequest request,
+  ) async {
+    final chainHeight = request.targetHeight - 1;
+    final notes = movableSaplingNotes(
+      request.state,
+      request.pendingSends,
+      chainHeight,
+      anchorDepth: anchorDepth,
+    );
+    if (notes.length > maxSpendNotes) {
+      notes.removeRange(maxSpendNotes, notes.length);
+    }
+    if (notes.isEmpty) {
+      throw const ZcashMoveException(
+        'This wallet has no Sapling funds that are free to move.',
+      );
+    }
+    final fee = zcash.NativeZcashFees(
+      network: request.network.ffiLabel,
+      targetHeight: request.targetHeight,
+      regtestNu63ActivationHeight: request.regtestNu63ActivationHeight,
+      saplingInputs: notes.length,
+      ironwoodOutputs: 1,
+    ).fee;
+    final total = notes.fold(0, (sum, note) => sum + note.value);
+    if (total <= fee) {
+      throw ZcashMoveException(
+        'The Sapling funds of this wallet do not cover the $fee zatoshi fee '
+        'of moving them.',
+      );
+    }
+    return _propose(request, notes: notes);
+  }
+
+  /// Moves the wallet's transparent coins, the largest [maxSpendNotes] of
+  /// them, to its Ironwood receiver.
+  Future<ZcashPreparedWalletSend> _prepareTransparentMove(
+    ZcashSendPreparationRequest request,
+  ) async {
+    final chainHeight = request.targetHeight - 1;
+    final outputs = movableTransparentCoins(
+      request.state,
+      request.unavailableOutpoints,
+      chainHeight,
+    );
+    if (outputs.length > maxSpendNotes) {
+      outputs.removeRange(maxSpendNotes, outputs.length);
+    }
+    if (outputs.isEmpty) {
+      throw const ZcashMoveException(
+        'This wallet has no transparent funds that are free to move.',
+      );
+    }
+    final total = outputs.fold(0, (sum, coin) => sum + coin.valueZatoshis);
+    final fee = zcash.NativeZcashFees(
+      network: request.network.ffiLabel,
+      targetHeight: request.targetHeight,
+      regtestNu63ActivationHeight: request.regtestNu63ActivationHeight,
+      transparentInputs: outputs.length,
+      ironwoodOutputs: 1,
+    ).fee;
+    if (total <= fee) {
+      throw const ZcashMoveException(
+        'The transparent funds of this wallet do not cover the fee of '
+        'moving them.',
+      );
+    }
+    return _propose(request, coins: outputs);
+  }
+
   Future<ZcashWalletProposal> _propose(
     ZcashSendPreparationRequest request, {
     List<zcash.ZcashScannedNote> notes = const [],
@@ -717,6 +978,7 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
     List<zcash.ProposalOutput> payments = const [],
     bool sendAll = false,
   }) async {
+    final move = request.moveFrom;
     final candidates = {for (final n in notes) n.nullifier!: n.value};
     final chosen = {
       for (final c in coins) '${c.txid}:${c.outputIndex}': c.valueZatoshis,
@@ -734,9 +996,10 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
         ),
     ];
     final params =
-        payments.any(
-          (p) => p.actualOutputPool == zcash.ProposalOutputPool.sapling,
-        )
+        move == ZcashMovablePool.sapling ||
+            payments.any(
+              (p) => p.actualOutputPool == zcash.ProposalOutputPool.sapling,
+            )
         ? await request.resolveSaplingProvingParameters()
         : null;
     final tip = request.targetHeight - 1;
@@ -747,7 +1010,7 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
       'action': 'prepare',
       'tip': tip,
       'expiry': request.expiryHeight,
-      'source': 'ironwood',
+      'source': move?.name ?? 'ironwood',
       'send_all': sendAll,
       'payments': [
         for (final p in outputs)
@@ -791,15 +1054,26 @@ final class ZcashProductionWalletSendService implements ZcashWalletSendService {
       if (reply['expiry'] != request.expiryHeight ||
           nfs.toSet().length != nfs.length ||
           !candidates.keys.toSet().containsAll(nfs) ||
-          (sendAll && nfs.length != candidates.length) ||
+          ((move != null || sendAll) && nfs.length != candidates.length) ||
           outpoints.length != chosen.length ||
           !outpoints.toSet().containsAll(chosen.keys) ||
-          sendAll && change != 0 ||
+          (move != null || sendAll) && change != 0 ||
           amount <= 0 ||
           fee < 0 ||
           change < 0 ||
-          amount != outputs.fold<int>(0, (sum, p) => sum + p.amountZatoshis)) {
+          (move == null &&
+              amount !=
+                  outputs.fold<int>(0, (sum, p) => sum + p.amountZatoshis))) {
         throw StateError('Zcash proposal differs from the reviewed request');
+      }
+      if (move != null) {
+        outputs.add(
+          zcash.ZcashWalletPayment(
+            address: request.unifiedAddress,
+            pool: zcash.ProposalOutputPool.ironwood,
+            amountZatoshis: amount,
+          ),
+        );
       }
       final proposal = ZcashWalletProposal(
         token: reply['token']! as String,
