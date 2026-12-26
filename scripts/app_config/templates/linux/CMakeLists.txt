@@ -106,7 +106,11 @@ apply_standard_settings(${BINARY_NAME})
 # Add dependency libraries. Add any application-specific dependencies here.
 # --exclude-libs: do not export the static C++ runtime. A library loaded at run time would bind to
 # parts of this copy while the system's unwinder runs, and the process can abort on an exception.
-target_link_libraries(${BINARY_NAME} PRIVATE -static-libgcc -static-libstdc++ -Wl,--exclude-libs,ALL)
+target_link_libraries(${BINARY_NAME} PRIVATE -static-libstdc++ -Wl,--exclude-libs,ALL)
+# Flutter 3.50 exports a partial unwinder (flutter/flutter#196402). Keep libgcc_s
+# ahead of Flutter even with --as-needed so native plugins can catch exceptions.
+# Remove once all Linux builders ship the fix from flutter/flutter#196451.
+target_link_libraries(${BINARY_NAME} PRIVATE -Wl,--push-state,--no-as-needed,-lgcc_s,--pop-state)
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 if(USE_SYSTEM_SECURE_STORAGE_DEPS)
