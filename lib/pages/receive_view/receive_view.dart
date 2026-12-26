@@ -177,10 +177,13 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
           await isar.addresses.put(address!);
         });
         final info = ref.read(pWalletInfo(walletId));
-        await info.updateReceivingAddress(
-          newAddress: address.value,
-          isar: isar,
-        );
+        // Only the main type's address is the wallet's receiving address.
+        if (wallet.isViewOnly || address.type == info.mainAddressType) {
+          await info.updateReceivingAddress(
+            newAddress: address.value,
+            isar: isar,
+          );
+        }
       } else {
         await wallet.generateNewReceivingAddress();
         address = null;
@@ -277,6 +280,13 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
         .sortByDerivationIndexDesc()
         .findFirst()
         .asStream()
+        .asyncMap((address) async {
+          final wallet = ref.read(pWallets).getWallet(walletId);
+          return address ??
+              (wallet is Bip39HDWallet
+                  ? await wallet.receivingAddressOfType(type)
+                  : null);
+        })
         .listen((event) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
@@ -430,7 +440,8 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
 
     final String address;
     if (_showMultiType) {
-      address = _addressMap[_walletAddressTypes[_currentIndex]]!;
+      address =
+          _addressMap[_walletAddressTypes[_currentIndex]] ?? "[No address yet]";
     } else {
       address = ref.watch(pWalletReceivingAddress(walletId));
     }

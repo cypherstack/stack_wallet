@@ -124,6 +124,18 @@ abstract class Bip39HDWallet<T extends Bip39HDCurrency> extends Bip39Wallet<T>
     });
   }
 
+  /// The current receiving address of [type], created if there is none. A new
+  /// wallet only has one for its main address type. Null if this wallet does
+  /// not derive addresses of [type] from its seed.
+  Future<Address?> receivingAddressOfType(AddressType type) async {
+    if (isViewOnly || !supportedAddressTypes.contains(type)) return null;
+    return getOrCreateCurrentReceivingAddress(
+      derivePathType: cryptoCurrency.supportedDerivationPathTypes.firstWhere(
+        (e) => e.getAddressType() == type,
+      ),
+    );
+  }
+
   @override
   List<FilterOperation> get standardReceivingAddressFilters => [
     // view only only have a single derivation path currently

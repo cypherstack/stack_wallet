@@ -255,4 +255,19 @@ void main() {
       expect(storedPrimary?.type, AddressType.p2tr);
     },
   );
+
+  test('every type offered to receive on has an address', () async {
+    for (final (type, start) in [
+      (AddressType.p2tr, 'bc1p'),
+      (AddressType.p2wpkh, 'bc1q'),
+      (AddressType.p2pkh, '1'),
+    ]) {
+      final address = await wallet.receivingAddressOfType(type);
+      expect(address!.type, type);
+      expect(address.value, startsWith(start));
+      expect((await wallet.receivingAddressOfType(type))!.value, address.value);
+    }
+    expect(await isar.addresses.count(), 3);
+    expect(await wallet.receivingAddressOfType(AddressType.mweb), isNull);
+  });
 }
