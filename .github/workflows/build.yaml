@@ -635,13 +635,13 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.local/share/flatpak
-          key: flatpak-freedesktop-24.08-v1
+          key: flatpak-freedesktop-25.08-v1
 
       - name: Install Flatpak SDK
         run: |
           flatpak install --user --noninteractive flathub \
-            org.freedesktop.Platform//24.08 \
-            org.freedesktop.Sdk//24.08
+            org.freedesktop.Platform//25.08 \
+            org.freedesktop.Sdk//25.08
 
       - name: Build Flatpak
         run: |
@@ -1082,13 +1082,13 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.local/share/flatpak
-          key: flatpak-freedesktop-24.08-v1
+          key: flatpak-freedesktop-25.08-v1
 
       - name: Install Flatpak SDK
         run: |
           flatpak install --user --noninteractive flathub \
-            org.freedesktop.Platform//24.08 \
-            org.freedesktop.Sdk//24.08
+            org.freedesktop.Platform//25.08 \
+            org.freedesktop.Sdk//25.08
 
       - name: Build Flatpak
         run: |
@@ -1529,13 +1529,13 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.local/share/flatpak
-          key: flatpak-freedesktop-24.08-v1
+          key: flatpak-freedesktop-25.08-v1
 
       - name: Install Flatpak SDK
         run: |
           flatpak install --user --noninteractive flathub \
-            org.freedesktop.Platform//24.08 \
-            org.freedesktop.Sdk//24.08
+            org.freedesktop.Platform//25.08 \
+            org.freedesktop.Sdk//25.08
 
       - name: Build Flatpak
         run: |
