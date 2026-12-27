@@ -847,12 +847,11 @@ packages:
   dnix:
     dependency: transitive
     description:
-      path: "."
-      ref: "2fd2ed73b9037fe11436f2cde832d7e28d672fa9"
-      resolved-ref: "2fd2ed73b9037fe11436f2cde832d7e28d672fa9"
-      url: "https://github.com/cypherstack/dnix.git"
-    source: git
-    version: "0.1.0"
+      name: dnix
+      sha256: "1cb8369e03bcf3153463529d098a12973fd9a3fc864c9e36acb215d28aef4822"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.1"
   dnssec_resolver:
     dependency: transitive
     description:
@@ -1045,8 +1044,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "63e93b01c3c4c68a52b26a43e4442a4738d5e7e8"
-      resolved-ref: "63e93b01c3c4c68a52b26a43e4442a4738d5e7e8"
+      ref: "224e5abe65913da3cdaf453605807a088227f1f9"
+      resolved-ref: "224e5abe65913da3cdaf453605807a088227f1f9"
       url: "https://github.com/cypherstack/flutter_libepiccash.git"
     source: git
     version: "0.0.1"
@@ -1054,8 +1053,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: d4852f3ebaaef20d71a8954098634af8e25c3b50
-      resolved-ref: d4852f3ebaaef20d71a8954098634af8e25c3b50
+      ref: "733e46e6a01717aab7f7d816b6c9387f14484216"
+      resolved-ref: "733e46e6a01717aab7f7d816b6c9387f14484216"
       url: "https://github.com/cypherstack/flutter_libmwc.git"
     source: git
     version: "0.1.0"
@@ -1258,8 +1257,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: f7fea2a926ea88e2eb6a353579372188d6915314
-      resolved-ref: f7fea2a926ea88e2eb6a353579372188d6915314
+      ref: "437278b3d12b6a3c9141d1ec785f9247cb099ce7"
+      resolved-ref: "437278b3d12b6a3c9141d1ec785f9247cb099ce7"
       url: "https://github.com/cypherstack/frostdart.git"
     source: git
     version: "0.3.0"
@@ -1320,11 +1319,12 @@ packages:
   grin_native:
     dependency: "direct main"
     description:
-      name: grin_native
-      sha256: "1d4cdaead41773a47d49ee86389d6ca807fa22e09240322df1ecdfd873db357c"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.0.1"
+      path: "packages/grin_native"
+      ref: "76f455f4f06106fe763e4c67d0050a4b4269a385"
+      resolved-ref: "76f455f4f06106fe763e4c67d0050a4b4269a385"
+      url: "https://github.com/cypherstack/grin_native.git"
+    source: git
+    version: "0.0.2"
   grpc:
     dependency: transitive
     description:
@@ -2434,8 +2434,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "6e954a9d5a0aaaafb861049b79041d7ae98c2a08"
-      resolved-ref: "6e954a9d5a0aaaafb861049b79041d7ae98c2a08"
+      ref: f364e3077edb806c29c41f73cf11bd41c7cf1907
+      resolved-ref: f364e3077edb806c29c41f73cf11bd41c7cf1907
       url: "https://github.com/cypherstack/tor.git"
     source: git
     version: "0.2.0"

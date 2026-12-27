@@ -61,7 +61,7 @@ ifneq ($(PLATFORM),Darwin)
     endif
   endif
 endif
-# Every build needs Nix: the flake is the toolchain, whether the four dnix packages are
+# Every build needs Nix: the flake is the toolchain, whether the dnix packages are
 # built from source (PREBUILTS=0) or taken as verified prebuilts (PREBUILTS=1). The one
 # exception is Windows (Git Bash), which has no Nix and always uses the prebuilts.
 # STACK_DEV_SHELL is exported by this flake only: another project's Nix shell does not count.
@@ -363,7 +363,7 @@ clean: ## Remove artifacts and fix permissions
 
 # --- PLATFORM BUILDS ---
 
-# dnix mode: PREBUILTS=0 compiles the four dnix packages from source and verifies their
+# dnix mode: PREBUILTS=0 compiles the dnix packages from source and verifies their
 # hashes; PREBUILTS=1 passes -d and takes the verified prebuilts. Source is the default in the
 # flake's shell on macOS and Linux; without it (Windows) the default is the prebuilts.
 ifeq ($(strip $(NIX_ACTIVE)),)

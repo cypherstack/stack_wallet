@@ -9,7 +9,7 @@ the build fits together, see the [overview](../building.md).
 |---|---|
 | [Flutter](https://docs.flutter.dev/install/manual) 3.50.1 | Every build |
 | Your usual Xcode | Building the app, in both modes |
-| Xcode **27.0**, release build **27A266a**, installed next to your usual Xcode | Source mode, the default: dnix builds its four packages with it, including during `flutter test`. It doesn't need to be selected; see [Install Xcode 27.0](#install-xcode-270) |
+| Xcode **27.0**, release build **27A266a**, installed next to your usual Xcode | Source mode, the default: dnix builds its packages with it, including during `flutter test`. It doesn't need to be selected; see [Install Xcode 27.0](#install-xcode-270) |
 | [Homebrew](https://brew.sh/) packages below | Every build |
 | [Rustup](https://rustup.rs/) | Every app, in both modes |
 | [Go](https://go.dev/doc/install) 1.24.1 or newer | Stack Wallet |
@@ -26,7 +26,7 @@ macOS 12.0 and iOS 15.0.
 
 ## Install Xcode 27.0
 
-dnix's source builds of its four packages need exactly Xcode 27.0, release
+dnix source builds need exactly Xcode 27.0, release
 build 27A266a; a different version can produce different hashes. The rest of
 the app builds with whichever Xcode you normally use. Install 27.0 under `/Applications` with a
 name matching `Xcode*.app`, next to your existing Xcode. dnix finds it there,

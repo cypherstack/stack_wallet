@@ -29,7 +29,7 @@ dependencies:
 #  frostdart:
 #    git:
 #      url: https://github.com/cypherstack/frostdart.git
-#      ref: f7fea2a926ea88e2eb6a353579372188d6915314
+#      ref: 437278b3d12b6a3c9141d1ec785f9247cb099ce7
 # %%END_ENABLE_FROST%%
 
 # %%ENABLE_XEL%%
@@ -54,27 +54,28 @@ dependencies:
 #  flutter_libepiccash:
 #    git:
 #      url: https://github.com/cypherstack/flutter_libepiccash.git
-#      ref: 63e93b01c3c4c68a52b26a43e4442a4738d5e7e8
+#      ref: 224e5abe65913da3cdaf453605807a088227f1f9
 # %%END_ENABLE_EPIC%%
 
 # %%ENABLE_MWC%%
 #  flutter_libmwc:
 #    git:
 #      url: https://github.com/cypherstack/flutter_libmwc.git
-#      ref: d4852f3ebaaef20d71a8954098634af8e25c3b50
+#      ref: 733e46e6a01717aab7f7d816b6c9387f14484216
 # %%END_ENABLE_MWC%%
 
-# grin_native carries the Grin wallet API and builds the grin-ffi Rust
-# library in its hook. Every app depends on it because lib/ uses that API
-# directly; the GRIN flag decides whether the library is built and bundled
-# (hooks.user_defines below) and selects the native backend.
-  grin_native: ^0.0.1
+# Every app imports the Grin API. Only apps with GRIN enable the native hook.
+  grin_native:
+    git:
+      url: https://github.com/cypherstack/grin_native.git
+      path: packages/grin_native
+      ref: 76f455f4f06106fe763e4c67d0050a4b4269a385
 
 # %%ENABLE_TOR%%
 #  tor_ffi_plugin:
 #    git:
 #      url: https://github.com/cypherstack/tor.git
-#      ref: 6e954a9d5a0aaaafb861049b79041d7ae98c2a08
+#      ref: f364e3077edb806c29c41f73cf11bd41c7cf1907
 # %%END_ENABLE_TOR%%
 
 # %%ENABLE_XMR%%
@@ -390,10 +391,10 @@ hooks:
     flutter_libmwc:
       build: PLACEHOLDER_DNIX_BUILD_MODE
       wsl_distribution: PLACEHOLDER_DNIX_WSL_DISTRIBUTION
-    # Not a dnix package. process_pubspec_deps.dart sets this to true only for
-    # apps configured with GRIN; the others neither build nor bundle grin-ffi.
     grin_native:
       enabled: PLACEHOLDER_IF_GRIN
+      build: PLACEHOLDER_DNIX_BUILD_MODE
+      wsl_distribution: PLACEHOLDER_DNIX_WSL_DISTRIBUTION
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

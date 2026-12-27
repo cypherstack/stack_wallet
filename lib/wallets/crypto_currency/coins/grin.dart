@@ -144,7 +144,7 @@ class Grin extends Bip39Currency {
     switch (network) {
       case CryptoCurrencyNetwork.main:
         return NodeModel(
-          host: "https://grinnode.live",
+          host: "https://grin.stackwallet.com",
           port: 3413,
           name: DefaultNodes.defaultName,
           id: DefaultNodes.buildId(this),

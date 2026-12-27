@@ -2,7 +2,7 @@
 
 The `Makefile` wraps `scripts/build_app.sh` and `flutter build`: it checks the requirements,
 runs the build steps and picks the dnix mode. **Every `make` build needs Nix.** The flake
-(`flake.nix`) is the toolchain, and the four [dnix](native-libraries.md) packages (native
+(`flake.nix`) is the toolchain, and the [dnix](native-libraries.md) packages (native
 wallet libraries) are compiled from source (`PREBUILTS=0`) or taken as verified prebuilts (`PREBUILTS=1`). Windows (Git Bash) is the one
 exception: it has no Nix and uses the prebuilts. [Android](#android) also needs a JDK and the
 Android SDK.
@@ -67,7 +67,7 @@ The CI image pins its Flutter version in the `Dockerfile`.
 ## Reproducibility
 
 The flake pins nixpkgs (Flutter, Go, CMake and the other tools) and names the Rust versions;
-Xcode, the JDK and the Android SDK come from the host. dnix checks its four packages against
+Xcode, the JDK and the Android SDK come from the host. dnix checks its packages against
 recorded hashes in both modes. Compiled files contain absolute paths and the commit hash. **To compare two
 builds, use the same commit, `VERSION`, `BUILD_NUM`, checkout path, home directory and, on
 Linux, `PUB_CACHE`** (it defaults to `<checkout>/.pub-cache` on NixOS and to `~/.pub-cache`
@@ -226,7 +226,7 @@ Two things differ from a normal Flutter setup:
 |---|---|---|
 | `VERSION`, `BUILD_NUM` | required | app version and build number |
 | `APP_NAME` | `stack_wallet` | `stack_wallet`, `stack_duo` or `campfire` |
-| `PREBUILTS` | `0` on Apple Silicon and Linux in a Nix shell, else `1` | `0` builds the four dnix packages from source; `1` uses the verified prebuilts (`-d`) |
+| `PREBUILTS` | `0` on Apple Silicon and Linux in a Nix shell, else `1` | `0` builds the dnix packages from source; `1` uses the verified prebuilts (`-d`) |
 | `ANDROID_PREBUILTS` | `PREBUILTS` on x86_64 Linux in a Nix shell, else `1` | dnix mode for Android |
 | `ANDROID_FHS` | `1` on NixOS, else `0` | `1` builds the APKs inside the flake's FHS environment |
 | `CONFIRM` | `0` | `1` answers the wallet-data warning of `build_app.sh` |

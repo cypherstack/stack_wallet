@@ -163,9 +163,8 @@ fi
 # Inspect the checkouts that the configured dependencies resolve to.
 dart "${APP_PROJECT_ROOT_DIR}/tool/check_native_overrides.dart" "$APP_NAMED_ID"
 
-# Build platform native deps that are not provided by pub packages. The crypto
-# plugins (flutter_libepiccash, flutter_libmwc, frostdart, tor_ffi_plugin) are native-assets
-# packages now; their build hooks compile (or fetch) them during flutter build.
+# Build platform native deps that are not provided by pub packages.
+# The dnix hooks build or fetch their libraries during flutter build.
 if [ "$SKIP_NATIVE_DEPS_BUILD" -eq 0 ]; then
     case "$APP_BUILD_PLATFORM" in
         linux)

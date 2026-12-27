@@ -17,6 +17,7 @@ void main() {
     'tor_ffi_plugin',
     'flutter_libepiccash',
     'flutter_libmwc',
+    'grin_native',
   };
   late Directory root;
   late Directory bin;
@@ -220,22 +221,27 @@ void main(List<String> args) {
         File(p.join(root.path, 'pubspec.yaml')).readAsStringSync(),
       ) as YamlMap;
       final dependencies = (pubspec['dependencies'] as YamlMap).keys.toSet();
-      expect(dependencies.intersection(allPackages), enabledDnixPackages(app));
-      final defines = (pubspec['hooks'] as YamlMap)['user_defines'] as YamlMap;
-      expect(dependencies, contains('grin_native'));
-      expect(defines['grin_native'], {
-        'enabled': app == 'stack_wallet',
-      }, reason: 'only an app configured with GRIN builds grin-ffi');
+      // All apps import the Grin API, even when the native hook is disabled.
+      expect(dependencies.intersection(allPackages), {
+        ...enabledDnixPackages(app),
+        'grin_native',
+      });
     }
   }
 
-  void expectMode(String mode, {String? distribution, bool linux = false}) {
+  void expectMode(
+    String mode, {
+    String app = 'stack_wallet',
+    String? distribution,
+    bool linux = false,
+  }) {
     final text = File(p.join(root.path, 'pubspec.yaml')).readAsStringSync();
     final pubspec = loadYaml(text) as YamlMap;
     final defines = (pubspec['hooks'] as YamlMap)['user_defines'] as YamlMap;
-    expect(defines.keys.toSet(), {...allPackages, 'grin_native'});
+    expect(defines.keys.toSet(), allPackages);
     for (final package in allPackages) {
       expect(defines[package], {
+        if (package == 'grin_native') 'enabled': app == 'stack_wallet',
         'build': mode,
         if (distribution != null) 'wsl_distribution': distribution,
       });
@@ -262,7 +268,7 @@ void main(List<String> args) {
         () async {
           for (final prebuilt in [false, true, false]) {
             await configure(app, prebuilt: prebuilt);
-            expectMode(prebuilt ? 'prebuilt' : 'source');
+            expectMode(prebuilt ? 'prebuilt' : 'source', app: app);
           }
         },
       );

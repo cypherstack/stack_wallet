@@ -29,11 +29,11 @@ Each guide gives the exact commands.
 
 ## Source builds and prebuilts
 
-Four native packages are built with [dnix](https://github.com/cypherstack/dnix):
+Stack Wallet uses [dnix](https://github.com/cypherstack/dnix) for five native packages.
 
 | App | dnix packages |
 |---|---|
-| Stack Wallet | `frostdart`, `tor_ffi_plugin`, `flutter_libepiccash`, `flutter_libmwc` |
+| Stack Wallet | `frostdart`, `tor_ffi_plugin`, `flutter_libepiccash`, `flutter_libmwc`, `grin_native` |
 | Stack Duo | `frostdart`, `tor_ffi_plugin` |
 | Campfire | `tor_ffi_plugin` |
 
@@ -41,7 +41,7 @@ By default, configuration selects **source** builds: each package is built
 from its pinned Nix recipe and checked against the release hashes in its
 `dnix.lock`. Add **`-d`** to use the verified prebuilt libraries instead; they
 are checked against the same hashes, and you don't need Nix. `-d` applies only
-to these four packages; the app's other native libraries build the same way in
+to the packages listed above. Other native libraries build the same way in
 either mode.
 
 To switch modes, rerun `build_app.sh`. It regenerates `pubspec.yaml`, so keep
