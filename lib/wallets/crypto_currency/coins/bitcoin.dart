@@ -305,7 +305,8 @@ class Bitcoin extends Bip39HDCurrency
   int get targetBlockTimeSeconds => 600;
 
   @override
-  DerivePathType get defaultDerivePathType => DerivePathType.bip86;
+  // Most wallets pay to SegWit addresses, so Taproot change would stand out.
+  DerivePathType get defaultDerivePathType => DerivePathType.bip84;
 
   @override
   Uri defaultBlockExplorer(String txid) {

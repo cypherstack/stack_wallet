@@ -90,10 +90,11 @@ void main() {
           coin: wallet.cryptoCurrency,
           name: 'address-rotation-test',
           walletIdOverride: wallet.walletId,
+          overrideAddressType: AddressType.p2tr,
         ),
       ),
     );
-    // The Taproot address every Bitcoin wallet starts with.
+    // The Taproot address of a wallet from before SegWit was the default.
     await wallet.checkSaveInitialReceivingAddress();
   });
 
@@ -200,4 +201,28 @@ void main() {
     expect(addresses.map((e) => e.derivationIndex), [0, 1]);
     expect(await isar.addresses.count(), 2);
   });
+
+  test(
+    'a new wallet starts on SegWit and also has a Taproot address',
+    () async {
+      await isar.writeTxn(() async {
+        await isar.addresses.clear();
+        await isar.walletInfo.clear();
+        await isar.walletInfo.put(
+          WalletInfo.createNew(
+            coin: wallet.cryptoCurrency,
+            name: 'address-rotation-test',
+            walletIdOverride: wallet.walletId,
+          ),
+        );
+      });
+      await wallet.checkSaveInitialReceivingAddress();
+      final main = await wallet.getCurrentReceivingAddress();
+      expect(main!.value, startsWith('bc1q'));
+
+      final taproot = await wallet.receivingAddressOfType(AddressType.p2tr);
+      expect(taproot!.value, startsWith('bc1p'));
+      expect((await wallet.getCurrentReceivingAddress())!.value, main.value);
+    },
+  );
 }
