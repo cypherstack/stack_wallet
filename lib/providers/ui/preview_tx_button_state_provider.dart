@@ -10,88 +10,29 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../utilities/amount/amount.dart';
-import '../../utilities/enums/epic_transaction_method.dart';
-import '../../utilities/enums/mwc_transaction_method.dart';
-import '../../wallets/crypto_currency/crypto_currency.dart';
-import '../../wallets/isar/providers/wallet_info_provider.dart';
-import '../wallet/public_private_balance_state_provider.dart';
+import '../../utilities/enums/slatepack_method.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
+import '../global/wallets_provider.dart';
 
-final pSendAmount = StateProvider.autoDispose<Amount?>((_) => null);
-final pValidSendToAddress = StateProvider.autoDispose<bool>((_) => false);
-final pValidSparkSendToAddress = StateProvider.autoDispose<bool>((_) => false);
-
-final pIsExchangeAddress = StateProvider<bool>((_) => false);
-
-final pOpReturnData = StateProvider.autoDispose<String?>((_) => null);
-
-// MWC Transaction Method Provider.
-final pSelectedMwcTransactionMethod = StateProvider<MwcTransactionMethod>(
-  (_) => MwcTransactionMethod.slatepack,
-);
-
-// Epic Cash Transaction Method Provider.
-final pSelectedEpicTransactionMethod = StateProvider<EpicTransactionMethod>(
-  (_) => EpicTransactionMethod.epicbox,
-);
-
-final pIsSlatepack = Provider.family<bool, String>((ref, walletId) {
-  final coin = ref.watch(pWalletCoin(walletId));
-  if (coin is Mimblewimblecoin) {
-    return ref.watch(pSelectedMwcTransactionMethod) ==
-        MwcTransactionMethod.slatepack;
-  }
-  if (coin is Epiccash) {
-    return ref.watch(pSelectedEpicTransactionMethod) ==
-        EpicTransactionMethod.slatepack;
-  }
-
-  return false;
-});
-
-final pPreviewTxButtonEnabled = Provider.autoDispose.family<bool, CryptoCurrency>(
-  (ref, coin) {
-    final amount = ref.watch(pSendAmount) ?? Amount.zero;
-    final opReturnData = ref.watch(pOpReturnData);
-
-    if (coin is! Firo && opReturnData != null) {
-      return false;
-    }
-
-    // For MWC slatepack transactions, address validation is not required.
-    if (coin is Mimblewimblecoin) {
-      final selectedMethod = ref.watch(pSelectedMwcTransactionMethod);
-      if (selectedMethod == MwcTransactionMethod.slatepack) {
-        return amount > Amount.zero;
-      }
-    }
-
-    // For Epic Cash slatepack transactions, address validation is not required.
-    if (coin is Epiccash) {
-      final selectedMethod = ref.watch(pSelectedEpicTransactionMethod);
-      if (selectedMethod == EpicTransactionMethod.slatepack) {
-        return amount > Amount.zero;
-      }
-    }
-
-    if (coin is Firo) {
-      final firoType = ref.watch(publicPrivateBalanceStateProvider);
-      switch (firoType) {
-        case BalanceType.private:
-          return (ref.watch(pValidSendToAddress) ||
-                  ref.watch(pValidSparkSendToAddress)) &&
-              !ref.watch(pIsExchangeAddress) &&
-              opReturnData == null &&
-              amount > Amount.zero;
-
-        case BalanceType.public:
-          return ref.watch(pValidSendToAddress) && amount > Amount.zero;
-      }
-    } else {
-      return ref.watch(pValidSendToAddress) && amount > Amount.zero;
+// Selected exchange method per slatepack wallet, null for other wallets.
+// Starts at the wallet's default (Epic Cash: epicbox, MWC: slatepack).
+final pSelectedSlatepackMethod = StateProvider.family<SlatepackMethod?, String>(
+  (ref, walletId) {
+    try {
+      final wallet = ref.read(pWallets).getWallet(walletId);
+      return wallet is SlatepackInterface
+          ? wallet.supportedMethods.firstOrNull
+          : null;
+    } catch (_) {
+      return null;
     }
   },
 );
+
+final pIsSlatepack = Provider.family<bool, String>((ref, walletId) {
+  return ref.watch(pSelectedSlatepackMethod(walletId)) ==
+      SlatepackMethod.slatepack;
+});
 
 final previewTokenTxButtonStateProvider = StateProvider.autoDispose<bool>((_) {
   return false;

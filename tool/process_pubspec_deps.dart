@@ -53,7 +53,15 @@ void _process(String filePath, List<String> enableCoinMarkers) {
     }
   }
 
-  File(filePath).writeAsStringSync(updatedLines.join('\n'));
+  // PLACEHOLDER_IF_<marker> becomes true for an enabled marker and false for
+  // any other, for a setting that follows a marker outside its block.
+  final output = updatedLines
+      .join('\n')
+      .replaceAllMapped(
+        RegExp(r'PLACEHOLDER_IF_([A-Z0-9_]+)'),
+        (match) => '${enableCoinMarkers.contains(match[1])}',
+      );
+  File(filePath).writeAsStringSync(output);
   print(
     'Updated pubspec.yaml with enabled blocks: ${enableCoinMarkers.join(", ")}',
   );

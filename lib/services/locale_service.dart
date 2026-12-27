@@ -8,22 +8,113 @@
  *
  */
 
-import 'dart:io';
+import 'dart:async';
 
-import 'package:devicelocale/devicelocale.dart';
+import 'package:cs_locale/cs_locale.dart';
 import 'package:flutter/material.dart';
 
+import '../utilities/logger.dart';
+import '../utilities/util.dart';
+
 class LocaleService extends ChangeNotifier {
+  LocaleService({this._csLocale = const CsLocale()});
+
+  final CsLocale _csLocale;
+  StreamSubscription<LocaleSettings>? _subscription;
+
+  bool _disposed = false;
+
   String _locale = "en_US"; // use default
 
+  /// The device's own number format, before [useDecimalSeparator].
+  String _deviceLocale = "en_US";
+
+  LocaleSettings _settings = const LocaleSettings();
+
+  /// The decimal separator chosen in the app's settings, if any.
+  String? _decimalSeparator;
+
+  /// The number format the app uses, as the key [Util.getSymbolsFor] takes:
+  /// the device's, with the decimal separator chosen in the app's settings.
+  /// See [Util.deviceNumberFormat].
   String get locale => _locale;
 
+  /// The decimal separator of the device's own number format.
+  String get deviceDecimalSeparator =>
+      Util.getSymbolsFor(locale: _deviceLocale)?.DECIMAL_SEP ?? ".";
+
+  /// Writes numbers with [decimalSeparator] in place of the device's, or with
+  /// the device's again for null. See [Prefs.decimalSeparator].
+  ///
+  /// Where it is the device's grouping separator, numbers are written
+  /// ungrouped.
+  void useDecimalSeparator(String? decimalSeparator, {bool notify = true}) {
+    if (_decimalSeparator != decimalSeparator) {
+      _decimalSeparator = decimalSeparator;
+      _update(notify: notify);
+    }
+  }
+
   Future<void> loadLocale({bool notify = true}) async {
-    _locale = Platform.isWindows
-        ? "en_US"
-        : (await Devicelocale.currentAsLocale)?.toString() ?? "en_US";
+    final LocaleSettings settings;
+    try {
+      settings = await _csLocale.current();
+    } catch (e, s) {
+      Logging.instance.w(
+        "Could not read the device's locale settings",
+        error: e,
+        stackTrace: s,
+      );
+      return;
+    }
+    // Once following, only the stream may publish device settings.
+    if (!_disposed && _subscription == null) {
+      _apply(settings, notify: notify);
+    }
+  }
+
+  /// Follows the device's locale settings from now on, including a number
+  /// format changed apart from the languages, which Flutter doesn't report.
+  void follow() {
+    _subscription ??= _csLocale.settings.listen(
+      (settings) => _apply(settings, notify: true),
+      onError: (Object e, StackTrace s) => Logging.instance.w(
+        "Could not follow the device's locale settings",
+        error: e,
+        stackTrace: s,
+      ),
+    );
+  }
+
+  void _apply(LocaleSettings settings, {required bool notify}) {
+    _settings = settings;
+    _update(notify: notify);
+  }
+
+  void _update({required bool notify}) {
+    String numberFormat(String? decimalSeparator) => Util.deviceNumberFormat(
+      locale: _settings.locale?.toString(),
+      decimalSeparator: decimalSeparator,
+      groupingSeparator: _settings.groupingSeparator,
+    );
+    final deviceLocale = numberFormat(_settings.decimalSeparator);
+    final locale = _decimalSeparator == null
+        ? deviceLocale
+        : numberFormat(_decimalSeparator);
+    if (locale == _locale && deviceLocale == _deviceLocale) {
+      return;
+    }
+    _locale = locale;
+    _deviceLocale = deviceLocale;
     if (notify) {
       notifyListeners();
     }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _subscription?.cancel();
+    super.dispose();
   }
 }

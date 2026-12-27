@@ -104,7 +104,9 @@ add_executable(${BINARY_NAME}
 apply_standard_settings(${BINARY_NAME})
 
 # Add dependency libraries. Add any application-specific dependencies here.
-target_link_libraries(${BINARY_NAME} PRIVATE -static-libgcc -static-libstdc++)
+# --exclude-libs: do not export the static C++ runtime. A library loaded at run time would bind to
+# parts of this copy while the system's unwinder runs, and the process can abort on an exception.
+target_link_libraries(${BINARY_NAME} PRIVATE -static-libgcc -static-libstdc++ -Wl,--exclude-libs,ALL)
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
 if(USE_SYSTEM_SECURE_STORAGE_DEPS)

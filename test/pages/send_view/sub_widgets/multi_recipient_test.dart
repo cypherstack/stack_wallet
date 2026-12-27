@@ -50,10 +50,8 @@ void main() {
     expect(recipients!.total, xmr("1.500000000001"));
   });
 
-  test("truncates amounts more precise than the coin", () {
-    final recipients = parseUriRecipients(uri(["0.1234567890129", "1"]), coin);
-
-    expect(recipients!.first.amount, xmr("0.123456789012"));
+  test("rejects amounts more precise than the coin", () {
+    expect(parseUriRecipients(uri(["0.1234567890129", "1"]), coin), isNull);
   });
 
   test("rejects missing and zero amounts", () {

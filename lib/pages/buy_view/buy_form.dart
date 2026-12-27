@@ -34,7 +34,6 @@ import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_field_relocalization.dart';
 import '../../utilities/amount/amount_input_formatter.dart';
 import '../../utilities/assets.dart';
-import '../../utilities/barcode_scanner_interface.dart';
 import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/derive_path_type_enum.dart';
@@ -43,6 +42,7 @@ import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
 import '../../wallets/wallet/intermediate/bip39_hd_wallet.dart';
+import '../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/blue_text_button.dart';
 import '../../widgets/custom_loading_overlay.dart';
@@ -53,6 +53,7 @@ import '../../widgets/icon_widgets/addressbook_icon.dart';
 import '../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../widgets/icon_widgets/x_icon.dart';
+import '../../widgets/invalid_address_text.dart';
 import '../../widgets/rounded_container.dart';
 import '../../widgets/rounded_white_container.dart';
 import '../../widgets/stack_dialog.dart';
@@ -98,6 +99,9 @@ class _BuyFormState extends ConsumerState<BuyForm> {
   List<Crypto>? coins;
   List<Fiat>? fiats;
   String? _address;
+
+  /// What a scan last read into the address field.
+  AddressRead? _addressRead;
 
   static Fiat? selectedFiat;
   static Crypto? selectedCrypto;
@@ -210,6 +214,7 @@ class _BuyFormState extends ConsumerState<BuyForm> {
           //       Decimal.parse((10000.00000000).toString());
           // }
           selectedCrypto = crypto;
+          _addressRead = null;
         });
       },
     );
@@ -702,64 +707,29 @@ class _BuyFormState extends ConsumerState<BuyForm> {
   }
 
   void _onQrTapped() async {
-    try {
-      if (FocusScope.of(context).hasFocus) {
-        FocusScope.of(context).unfocus();
-        await Future<void>.delayed(const Duration(milliseconds: 75));
-      }
-
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-      if (qrResult.rawContent == null) return;
-
-      Logging.instance.d("qrResult content: ${qrResult.rawContent}");
-
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult.rawContent!,
-        logging: Logging.instance,
-      );
-
-      Logging.instance.d("qrResult parsed: $paymentData");
-
-      if (paymentData != null) {
-        // auto fill address
-        _address = paymentData.address;
-        _receiveAddressController.text = _address!;
-
-        setState(() {
-          _addressToggleFlag = _receiveAddressController.text.isNotEmpty;
-        });
-
-        // now check for non standard encoded basic address
-      } else {
-        _address = qrResult.rawContent;
-        _receiveAddressController.text = _address ?? "";
-
-        setState(() {
-          _addressToggleFlag = _receiveAddressController.text.isNotEmpty;
-        });
-      }
-    } on PlatformException catch (e, s) {
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.e(
-          "Failed to get camera permissions while trying to scan qr code in $runtimeType: ",
-          error: e,
-          stackTrace: s,
-        );
-      }
+    if (FocusScope.of(context).hasFocus) {
+      FocusScope.of(context).unfocus();
+      await Future<void>.delayed(const Duration(milliseconds: 75));
     }
+
+    if (!mounted) return;
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    if (!mounted || qrResult.rawContent == null) return;
+
+    final ticker = selectedCrypto?.ticker;
+    final read = AddressUtils.addressIn(
+      qrResult.rawContent!,
+      coin: ticker == null
+          ? null
+          : AppConfig.getCryptoCurrencyForTicker(ticker),
+    );
+    _addressRead = read;
+    _address = read.address;
+    _receiveAddressController.text = _address!;
+
+    setState(() {
+      _addressToggleFlag = _receiveAddressController.text.isNotEmpty;
+    });
   }
 
   @override
@@ -1045,12 +1015,7 @@ class _BuyFormState extends ConsumerState<BuyForm> {
               //     ? _BuyFormState.minFiat.toStringAsFixed(2) ?? '50.00'
               //     : _BuyFormState.minCrypto.toStringAsFixed(8),
               focusNode: _buyAmountFocusNode,
-              keyboardType: Util.isDesktop
-                  ? null
-                  : const TextInputType.numberWithOptions(
-                      signed: false,
-                      decimal: true,
-                    ),
+              keyboardType: AmountKeypadHost.keyboardType,
               textAlign: TextAlign.left,
               inputFormatters: [
                 AmountInputFormatter(
@@ -1488,6 +1453,10 @@ class _BuyFormState extends ConsumerState<BuyForm> {
                       ),
                     ),
               ),
+            ),
+            RefusedRequestText(
+              controller: _receiveAddressController,
+              read: _addressRead,
             ),
             SizedBox(height: isDesktop ? 10 : 4),
             if (_receivingAddressValidationErrorString.isNotEmpty)
