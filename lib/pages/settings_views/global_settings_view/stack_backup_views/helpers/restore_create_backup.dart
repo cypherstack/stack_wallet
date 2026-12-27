@@ -26,6 +26,7 @@ import '../../../../../db/hive/db.dart';
 import '../../../../../db/isar/main_db.dart';
 import '../../../../../models/exchange/change_now/exchange_transaction.dart';
 import '../../../../../models/exchange/response_objects/trade.dart';
+import '../../../../../models/isar/models/blockchain_data/address.dart';
 import '../../../../../models/isar/models/contact_entry.dart';
 import '../../../../../models/isar/models/transaction_note.dart';
 import '../../../../../models/keys/view_only_wallet_data.dart';
@@ -51,6 +52,7 @@ import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/prefs.dart';
 import '../../../../../utilities/util.dart';
 import '../../../../../wallets/crypto_currency/coins/grin.dart';
+import '../../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../../wallets/crypto_currency/intermediate/frost_currency.dart';
 import '../../../../../wallets/isar/models/frost_wallet_info.dart';
 import '../../../../../wallets/isar/models/wallet_info.dart';
@@ -337,6 +339,7 @@ abstract class SWB {
         // (await manager.transactionData).getAllTransactions().keys.toList();
 
         backupWallet['restoreHeight'] = wallet.info.restoreHeight;
+        backupWallet['mainAddressType'] = wallet.info.mainAddressType.name;
 
         final isarNotes = await MainDB.instance.isar.transactionNotes
             .where()
@@ -388,6 +391,12 @@ abstract class SWB {
     Logging.instance.d("...createStackWalletJSON complete");
     return backupJson;
   }
+
+  /// The address type a wallet used when it was backed up, saved as [name].
+  /// Older backups do not have it.
+  @visibleForTesting
+  static AddressType restoredAddressType(Object? name, CryptoCurrency coin) =>
+      AddressType.values.asNameMap()[name] ?? coin.defaultAddressType;
 
   static Future<bool> _asyncRestore(
     Tuple2<dynamic, WalletInfo> tuple,
@@ -866,7 +875,10 @@ abstract class SWB {
         coinName: coin.identifier,
         walletId: walletId,
         name: walletName,
-        mainAddressType: coin.defaultAddressType,
+        mainAddressType: restoredAddressType(
+          walletbackup['mainAddressType'],
+          coin,
+        ),
         restoreHeight: walletbackup['restoreHeight'] as int? ?? 0,
         otherDataJsonString: otherData == null ? null : jsonEncode(otherData),
         cachedChainHeight: walletbackup['storedChainHeight'] as int? ?? 0,
