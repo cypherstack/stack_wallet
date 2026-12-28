@@ -43,6 +43,7 @@ import '../../crypto_currency/crypto_currency.dart';
 import '../../models/tx_data.dart';
 import '../intermediate/bip39_wallet.dart';
 import '../supporting/epiccash_wallet_info_extension.dart';
+import '../supporting/mimblewimble_on_chain_note.dart';
 import '../supporting/restore_progress.dart';
 import '../wallet_mixin_interfaces/slatepack_interface.dart';
 
@@ -1351,7 +1352,9 @@ class EpiccashWallet extends Bip39Wallet with SlatepackInterface {
         final slateId = tx.txSlateId;
         final commitId = slatesToCommits[slateId]?['commitId'] as String?;
         final numberOfMessages = tx.messages?.length;
-        final onChainNote = tx.messages?.first.message;
+        final onChainNote = mimblewimbleOnChainNote(
+          tx.messages?.map((m) => m.message),
+        );
         final addressFrom = slatesToCommits[slateId]?["from"] as String?;
         final addressTo = slatesToCommits[slateId]?["to"] as String?;
 
