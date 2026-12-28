@@ -185,8 +185,7 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
     WrappedWallet owner,
     AccountSource source,
     CsPendingTransaction tx,
-    List<TxRecipient> recipients,
-    bool stake,
+    TxData review,
   })?
   _draft;
 
@@ -311,20 +310,18 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
       rawValue: tx.fee,
       fractionDigits: cryptoCurrency.fractionDigits,
     );
-    _draft = (
-      owner: native,
-      source: source!,
-      tx: tx,
+    // Keep exactly the input set reviewed by wallet2. Input equality only
+    // compares outpoints, so a replacement list cannot authorize the draft.
+    final review = txData.copyWith(
       recipients: recipients,
-      stake: txData.salviumStakeTx,
-    );
-    accountSession.addListener(_onSourceChange);
-    return txData.copyWith(
-      recipients: recipients,
+      utxos: inputs == null ? null : Set<BaseInput>.unmodifiable(inputs),
       fee: fee,
       pendingTransaction: tx,
       txids: tx.txids,
     );
+    _draft = (owner: native, source: source!, tx: tx, review: review);
+    accountSession.addListener(_onSourceChange);
+    return review;
   });
 
   @override
@@ -335,12 +332,17 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
             !identical(draft.tx, txData.pendingTransaction) ||
             !identical(draft.owner, wallet) ||
             draft.source != txData.accountSource ||
-            draft.stake != txData.salviumStakeTx ||
+            draft.review.salviumStakeTx != txData.salviumStakeTx ||
+            draft.review.feeRateType != txData.feeRateType ||
+            draft.review.openAlias != txData.openAlias ||
+            draft.review.memo != txData.memo ||
+            !identical(draft.review.utxos, txData.utxos) ||
+            !listEquals(draft.tx.txids, txData.txids) ||
             draft.tx.accountIndex !=
                 requireSpendAccount(txData.accountSource) ||
             txData.fee?.raw != draft.tx.fee ||
             txData.fee?.fractionDigits != cryptoCurrency.fractionDigits ||
-            !listEquals(draft.recipients, txData.recipients)) {
+            !listEquals(draft.review.recipients, txData.recipients)) {
           throw StateError('Draft expired. Review the payment again.');
         }
         if (!await accountApi.isSynced(draft.owner) ||
