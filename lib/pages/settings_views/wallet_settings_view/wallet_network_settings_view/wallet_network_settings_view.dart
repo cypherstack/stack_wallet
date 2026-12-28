@@ -153,7 +153,27 @@ class _WalletNetworkSettingsViewState
     }
   }
 
-  Future<void> _attemptRescan() async {
+  /// Persists [height] where the coin's own rescan reads it back from, and
+  /// pushes it into an open Cryptonote wallet, which keeps the height in the
+  /// native wallet rather than in the wallet info.
+  Future<void> _applyStartHeight(Wallet wallet, int height) async {
+    await ref
+        .read(pWalletInfo(widget.walletId))
+        .updateRestoreHeight(
+          newRestoreHeight: height,
+          isar: ref.read(mainDBProvider).isar,
+        );
+
+    if (wallet is EpiccashWallet) {
+      await wallet.updateRestoreHeight(height);
+    } else if (wallet is MimblewimblecoinWallet) {
+      await wallet.updateRestoreHeight(height);
+    } else if (wallet is CryptonoteWallet) {
+      await wallet.setRefreshFromBlockHeight(height);
+    }
+  }
+
+  Future<void> _attemptRescan(int? startHeight) async {
     if (!Platform.isLinux) await WakelockPlus.enable();
 
     try {
@@ -170,6 +190,10 @@ class _WalletNetworkSettingsViewState
         try {
           final wallet = ref.read(pWallets).getWallet(widget.walletId);
 
+          if (startHeight != null) {
+            await _applyStartHeight(wallet, startHeight);
+          }
+
           await wallet.recover(isRescan: true);
 
           if (mounted) {
@@ -179,6 +203,7 @@ class _WalletNetworkSettingsViewState
             final String message;
             if (wallet is CryptonoteWallet ||
                 wallet is EpiccashWallet ||
+                wallet is MimblewimblecoinWallet ||
                 wallet is GrinWallet) {
               message = "Rescan started";
             } else {
@@ -490,6 +515,7 @@ class _WalletNetworkSettingsViewState
                                                 barrierDismissible: true,
                                                 builder: (context) {
                                                   return ConfirmFullRescanDialog(
+                                                    coin: coin,
                                                     onConfirm: _attemptRescan,
                                                   );
                                                 },
@@ -1110,6 +1136,7 @@ class _WalletNetworkSettingsViewState
                           await Navigator.of(context).push(
                             FadePageRoute<void>(
                               ConfirmFullRescanDialog(
+                                coin: coin,
                                 onConfirm: _attemptRescan,
                               ),
                               const RouteSettings(),

@@ -303,7 +303,7 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
 
     final mnemonic = words.join(" ");
 
-    int height = widget.restoreBlockHeight;
+    final height = widget.restoreBlockHeight;
     String? otherDataJsonString;
 
     // TODO: make more robust estimate of date maybe using https://explorer.epic.tech/api-index
@@ -322,19 +322,6 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
         ),
       });
     } else if (widget.coin is Mimblewimblecoin) {
-      // final int secondsSinceEpoch =
-      //     widget.restoreFromDate!.millisecondsSinceEpoch ~/ 1000;
-      final int secondsSinceEpoch =
-          DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      const int mimblewimblecoinFirstBlock = 1573462801;
-      const double overestimateSecondsPerBlock = 61;
-      final int chosenSeconds = secondsSinceEpoch - mimblewimblecoinFirstBlock;
-      final int approximateHeight =
-          chosenSeconds ~/ overestimateSecondsPerBlock;
-      height = approximateHeight;
-      if (height < 0) {
-        height = 0;
-      }
       otherDataJsonString = jsonEncode({
         WalletInfoKeys.mimblewimblecoinData: jsonEncode(
           ExtraMimblewimblecoinWalletInfo(
