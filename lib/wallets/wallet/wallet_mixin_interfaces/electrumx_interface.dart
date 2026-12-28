@@ -149,6 +149,17 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     return results;
   }
 
+  Future<List<UTXO>> automaticInputCandidates({
+    bool checkUnverified = true,
+    void Function(UTXO)? onUnverified,
+    void Function(UTXO)? onInscribed,
+  }) => mainDB
+      .getUTXOs(walletId)
+      .filter()
+      .isBlockedEqualTo(false)
+      .group((q) => q.usedIsNull().or().usedEqualTo(false))
+      .findAll();
+
   Future<TxData> coinSelection({
     required TxData txData,
     required bool coinControl,
@@ -156,6 +167,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     required bool isSendAllCoinControlUtxos,
     List<BaseInput>? utxos,
     BigInt? minimumFeeAmount,
+    bool checkUnverified = false,
   }) async {
     Logging.instance.d("Starting coinSelection ----------");
 
@@ -185,6 +197,8 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     final selectedTxFeeRate = txData.feeRateAmount!;
 
     final List<BaseInput> availableOutputs;
+    final unverified = <UTXO>[];
+    final inscribed = <UTXO>[];
 
     if (txData.type == TxType.mweb || txData.type == TxType.mwebPegOut) {
       if (utxos == null) {
@@ -200,9 +214,11 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     } else {
       availableOutputs =
           utxos ??
-          (await mainDB.getUTXOs(walletId).findAll())
-              .map((e) => StandardInput(e))
-              .toList();
+          (await automaticInputCandidates(
+            checkUnverified: checkUnverified,
+            onUnverified: unverified.add,
+            onInscribed: inscribed.add,
+          )).map((e) => StandardInput(e)).toList();
     }
 
     final currentChainHeight = await chainHeight;
@@ -230,13 +246,64 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
       (p, e) => p + e.value,
     );
 
+    Future<TxData> selectionFailed(
+      String message, {
+      BigInt? fee,
+      bool tooLarge = false,
+    }) async {
+      BigInt confirmedValue(List<UTXO> outputs) => outputs
+          .where(
+            (u) => u.isConfirmed(
+              currentChainHeight,
+              cryptoCurrency.minConfirms,
+              cryptoCurrency.minCoinbaseConfirms,
+            ),
+          )
+          .fold(BigInt.zero, (sum, u) => sum + BigInt.from(u.value));
+      final needed = satoshiAmountToSend + (fee ?? BigInt.zero);
+      final pending = confirmedValue(unverified);
+      // Try the already verified inputs with the real fee first. Additional
+      // inputs can change both the selection and its fee.
+      if (!checkUnverified &&
+          pending > BigInt.zero &&
+          spendableSatoshiValue + pending >= satoshiAmountToSend) {
+        return coinSelection(
+          txData: txData,
+          coinControl: coinControl,
+          isSendAll: isSendAll,
+          isSendAllCoinControlUtxos: isSendAllCoinControlUtxos,
+          utxos: utxos,
+          minimumFeeAmount: minimumFeeAmount,
+          checkUnverified: true,
+        );
+      }
+      if (tooLarge) throw Exception(message);
+      if (pending > BigInt.zero && spendableSatoshiValue + pending >= needed) {
+        throw Exception(
+          "Some funds are waiting for an inscription check. "
+          "Try again later, or use coin control to select outputs you know "
+          "are free of inscriptions.",
+        );
+      }
+      final protected = confirmedValue(inscribed);
+      if (protected > BigInt.zero &&
+          spendableSatoshiValue + pending + protected >= needed) {
+        throw Exception(
+          "Automatic sends skip outputs marked as containing inscriptions, "
+          "even after you unfreeze them. To spend one, select it with "
+          "coin control.",
+        );
+      }
+      throw Exception(message);
+    }
+
     if (spendableSatoshiValue < satoshiAmountToSend) {
-      throw Exception("Insufficient balance");
+      return selectionFailed("Insufficient balance");
     } else if (spendableSatoshiValue == satoshiAmountToSend &&
         !isSendAll &&
         !isSendAllCoinControlUtxos &&
         !txData.subtractFeeFromAmount) {
-      throw Exception("Insufficient balance to pay transaction fee");
+      return selectionFailed("Insufficient balance to pay transaction fee");
     }
 
     if (coinControl) {
@@ -286,6 +353,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
           satsPerVByte: satsPerVByte,
           feeRatePerKB: selectedTxFeeRate,
           changeAddress: await changeAddress(),
+          selectionFailed: selectionFailed,
         );
       } on ElectrumFeeInsufficientFunds catch (e) {
         Logging.instance.w(
@@ -385,7 +453,10 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
         );
       } on ElectrumFeeInsufficientFunds catch (e) {
         if (coinControl || inputsBeingConsumed >= spendableOutputs.length) {
-          throw Exception("Insufficient balance to pay transaction fee");
+          return selectionFailed(
+            "Insufficient balance to pay transaction fee",
+            fee: e.requiredFee,
+          );
         }
         Logging.instance.w(
           "Cannot pay tx fee (${e.requiredFee} sats) -"
@@ -509,6 +580,12 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     required int? satsPerVByte,
     required BigInt feeRatePerKB,
     required Address changeAddress,
+    required Future<TxData> Function(
+      String message, {
+      BigInt? fee,
+      bool tooLarge,
+    })
+    selectionFailed,
   }) async {
     final List<BaseInput> candidateInputs = await addSigningKeys(
       spendableOutputs,
@@ -572,10 +649,16 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     );
 
     if (selection.tooLarge) {
-      throw Exception("Selected transaction would be too large");
+      return selectionFailed(
+        "Selected transaction would be too large",
+        tooLarge: true,
+      );
     }
     if (!selection.ready) {
-      throw Exception("Selection of coins was not successful");
+      return selectionFailed(
+        "Selection of coins was not successful",
+        fee: selection.fee,
+      );
     }
 
     // Going back from InputCandidates to BaseInput

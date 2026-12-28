@@ -6,9 +6,9 @@ import 'package:isar_community/isar.dart';
 
 import '../../../app_config.dart';
 import '../../../providers/db/main_db_provider.dart';
-import '../../../providers/global/duress_provider.dart';
 import '../../crypto_currency/crypto_currency.dart';
 import '../models/wallet_info.dart';
+import 'all_wallets_info_provider.dart';
 
 class _Watcher extends ChangeNotifier {
   final bool isFavourite;
@@ -68,13 +68,6 @@ final pFavouriteWalletInfos = Provider.family<List<WalletInfo>, bool>((
   ref,
   isFavourite,
 ) {
-  final isDuress = ref.watch(pDuress);
-
   final infos = ref.watch(_wiProvider(isFavourite)).value;
-
-  if (isDuress) {
-    return infos.where((e) => e.isDuressVisible).toList();
-  }
-
-  return infos;
+  return visibleWallets(ref, infos);
 });

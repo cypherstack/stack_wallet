@@ -26,13 +26,13 @@ import '../../../utilities/address_utils.dart';
 import '../../../utilities/assets.dart';
 import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/constants.dart';
-import '../../../utilities/logger.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../../widgets/icon_widgets/x_icon.dart';
+import '../../../widgets/invalid_address_text.dart';
 import '../../../widgets/stack_text_field.dart';
 import '../../../widgets/textfield_icon_button.dart';
 import 'coin_select_sheet.dart';
@@ -63,17 +63,19 @@ class _NewContactAddressEntryFormState
 
   List<CryptoCurrency> coins = [];
 
+  /// What a scan last read into the address field.
+  AddressRead? _addressRead;
+
   void _onQrTapped() async {
     final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
     if (!mounted || qrResult.rawContent == null) return;
 
-    final paymentData = AddressUtils.parsePaymentUri(
-      qrResult.rawContent!,
-      logging: Logging.instance,
-    );
+    final coin = ref.read(addressEntryDataProvider(widget.id)).coin;
+    final read = AddressUtils.addressIn(qrResult.rawContent!, coin: coin);
+    final paymentData = read.request;
 
     if (paymentData != null) {
-      addressController.text = paymentData.address;
+      addressController.text = read.address;
       ref.read(addressEntryDataProvider(widget.id)).address =
           addressController.text.isEmpty ? null : addressController.text;
 
@@ -86,16 +88,13 @@ class _NewContactAddressEntryFormState
           : addressLabelController.text;
 
       // now check for non standard encoded basic address
-    } else if (ref.read(addressEntryDataProvider(widget.id)).coin != null) {
-      if (ref
-          .read(addressEntryDataProvider(widget.id))
-          .coin!
-          .validateAddress(qrResult.rawContent!)) {
-        addressController.text = qrResult.rawContent!;
-        ref.read(addressEntryDataProvider(widget.id)).address =
-            qrResult.rawContent;
-      }
+    } else if (read.refusal != null ||
+        (coin != null && coin.validateAddress(read.address))) {
+      // A payment request refused shows with the reason, as in a send form.
+      addressController.text = read.address;
+      ref.read(addressEntryDataProvider(widget.id)).address = read.address;
     }
+    setState(() => _addressRead = read);
   }
 
   @override
@@ -178,6 +177,8 @@ class _NewContactAddressEntryFormState
               onChanged: (value) {
                 if (value is CryptoCurrency) {
                   ref.read(addressEntryDataProvider(widget.id)).coin = value;
+                  // The reason a request is refused is about the coin.
+                  setState(() => _addressRead = null);
                 }
               },
               iconStyleData: IconStyleData(
@@ -461,31 +462,18 @@ class _NewContactAddressEntryFormState
             },
           ),
         ),
-        if (!ref.watch(
-              addressEntryDataProvider(widget.id)
-                  .select((value) => value.isValidAddress),
-            ) &&
-            addressController.text.isNotEmpty)
-          Row(
-            children: [
-              const SizedBox(width: 12),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const SizedBox(height: 4),
-                  Text(
-                    "Invalid address",
-                    textAlign: TextAlign.left,
-                    style: STextStyles.label(context).copyWith(
-                      color: Theme.of(context)
-                          .extension<StackColors>()!
-                          .textError,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
+        RefusedRequestText(
+          controller: addressController,
+          read: _addressRead,
+          otherwise:
+              !ref.watch(
+                    addressEntryDataProvider(widget.id)
+                        .select((value) => value.isValidAddress),
+                  ) &&
+                  addressController.text.isNotEmpty
+              ? "Invalid address"
+              : null,
+        ),
       ],
     );
   }

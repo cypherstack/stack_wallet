@@ -329,13 +329,15 @@ class NotificationsService extends ChangeNotifier {
     NotificationModel notification,
     bool shouldNotifyListeners,
   ) async {
+    // Wallet deletion finds notifications through the main box on retry.
+    // Keep that entry until both watch lists have been updated.
+    await _deleteWatchedTradeNotification(notification);
+    await _deleteWatchedTxNotification(notification);
+
     await DB.instance.delete<NotificationModel>(
       boxName: DB.boxNameNotifications,
       key: notification.id,
     );
-
-    await _deleteWatchedTradeNotification(notification);
-    await _deleteWatchedTxNotification(notification);
 
     if (shouldNotifyListeners) {
       notifyListeners();

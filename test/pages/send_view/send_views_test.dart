@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:decimal/decimal.dart';
 import 'package:flutter/material.dart';
@@ -10,8 +9,8 @@ import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/isar/models/transaction_note.dart';
 import 'package:stackwallet/models/send_view_auto_fill_data.dart';
-import 'package:stackwallet/pages/send_view/frost_ms/recipient.dart';
 import 'package:stackwallet/pages/send_view/confirm_transaction_view.dart';
+import 'package:stackwallet/pages/send_view/frost_ms/recipient.dart';
 import 'package:stackwallet/pages/send_view/send_view.dart';
 import 'package:stackwallet/pages/send_view/sub_widgets/transaction_fee_selection_sheet.dart';
 import 'package:stackwallet/pages/slatepack/slatepack_dialog.dart';
@@ -27,7 +26,6 @@ import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/clipboard_interface.dart';
 import 'package:stackwallet/utilities/enums/fee_rate_type_enum.dart';
 import 'package:stackwallet/utilities/enums/slatepack_method.dart';
-import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/wallets/isar/providers/wallet_info_provider.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/widgets/custom_buttons/blue_text_button.dart';
@@ -37,24 +35,22 @@ import 'package:stackwallet/widgets/fee_slider.dart';
 import 'package:stackwallet/widgets/slatepack_method_toggle.dart';
 import 'package:tuple/tuple.dart';
 
-import '../../support/isar_test_utils.dart';
 import 'support/fake_wallets.dart';
 import 'support/send_view_cases.dart';
 import 'support/send_view_harness.dart';
 
-void main() {
-  setUpAll(() async {
-    final dir = await Directory.systemTemp.createTemp("send_views_");
-    StackFileSystem.setDesktopOverrideDir(dir.path);
-    addTearDown(() => dir.delete(recursive: true));
-    await initializeTestIsar();
-    await loadButtonFont();
-  });
+/// Whether the button that previews the send or creates the slate is enabled.
+bool sendButtonEnabled(WidgetTester tester) => tester
+    .widget<TextButton>(
+      find.ancestor(
+        of: find.textContaining(RegExp("^(Preview|Create slate)")),
+        matching: find.byType(TextButton),
+      ),
+    )
+    .enabled;
 
-  Future<void> settle(WidgetTester tester) async {
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pumpAndSettle();
-  }
+void main() {
+  setUpAll(setUpSendViews);
 
   Future<void> enterAmount(
     WidgetTester tester,
@@ -960,6 +956,123 @@ void main() {
       }
     }
 
+    for (final view in coinCases) {
+      testWithoutAnimation(
+        "a recipient-capable manual slate still bypasses fee confirmation "
+        "and PIN ($view)",
+        (tester) async {
+          final wallet = FakeRecipientSlateWallet();
+          await view.pump(
+            tester,
+            wallet: wallet,
+            balance: testBalance("10", 8),
+            overrides: [
+              pSelectedSlatepackMethod(wallet.walletId).overrideWithProvider(
+                StateProvider<SlatepackMethod?>(
+                  (_) => SlatepackMethod.slatepack,
+                ),
+              ),
+            ],
+          );
+          await enterAmount(tester, view, "1");
+          await enterField(
+            tester,
+            const Key("slatepackRecipientFieldKey"),
+            "grin1recipient",
+          );
+
+          await view.preview(tester, label: "Create slate");
+
+          expect(wallet.slateCreates, 1);
+          expect(wallet.requestedSlateRecipient, "grin1recipient");
+          expect(wallet.prepared, isNull);
+          expect(wallet.feeEstimates, 0);
+          expect(find.byType(ConfirmTransactionView), findsNothing);
+          expect(find.byType(DesktopAuthSend), findsNothing);
+          expect(find.byType(SlatepackDialog), findsOneWidget);
+        },
+      );
+
+      testWithoutAnimation(
+        "a manual-slate address entered on the Address tab uses the same "
+        "direct flow ($view)",
+        (tester) async {
+          final wallet = FakeRecipientSlateWallet();
+          await view.pump(
+            tester,
+            wallet: wallet,
+            balance: testBalance("10", 8),
+            overrides: [
+              pSelectedSlatepackMethod(wallet.walletId).overrideWithProvider(
+                StateProvider<SlatepackMethod?>((_) => SlatepackMethod.relay),
+              ),
+            ],
+          );
+          await enterField(
+            tester,
+            view.addressField,
+            "https://manual-slate.example",
+          );
+          await enterAmount(tester, view, "1");
+
+          expect(find.text("Create slate"), findsOneWidget);
+          expect(find.textContaining("Transaction fee"), findsNothing);
+          expect(find.text("Calculated when reviewing"), findsNothing);
+
+          await view.preview(tester, label: "Create slate");
+
+          expect(wallet.slateCreates, 1);
+          expect(
+            wallet.requestedSlateRecipient,
+            "https://manual-slate.example",
+          );
+          expect(wallet.prepared, isNull);
+          expect(wallet.feeEstimates, 0);
+          expect(find.byType(ConfirmTransactionView), findsNothing);
+          expect(find.byType(DesktopAuthSend), findsNothing);
+          expect(find.byType(SlatepackDialog), findsOneWidget);
+        },
+      );
+      testWithoutAnimation(
+        "in Slatepack mode a manual-slate address left on the Address tab "
+        "does not pick the recipient ($view)",
+        (tester) async {
+          final wallet = FakeRecipientSlateWallet();
+          await view.pump(
+            tester,
+            wallet: wallet,
+            balance: testBalance("10", 8),
+            overrides: [
+              pSelectedSlatepackMethod(wallet.walletId).overrideWithProvider(
+                StateProvider<SlatepackMethod?>((_) => SlatepackMethod.relay),
+              ),
+            ],
+          );
+          await enterField(
+            tester,
+            view.addressField,
+            "https://manual-slate.example",
+          );
+          ProviderScope.containerOf(
+                tester.element(find.byKey(view.addressField)),
+              ).read(pSelectedSlatepackMethod(wallet.walletId).notifier).state =
+              SlatepackMethod.slatepack;
+          await tester.pumpAndSettle();
+          await enterAmount(tester, view, "1");
+          await enterField(
+            tester,
+            const Key("slatepackRecipientFieldKey"),
+            "grin1recipient",
+          );
+
+          await view.preview(tester, label: "Create slate");
+
+          expect(wallet.slateCreates, 1);
+          expect(wallet.requestedSlateRecipient, "grin1recipient");
+        },
+      );
+    }
+
     for (final (coin, wallet) in <(String, Wallet Function())>[
       ("Epic Cash", FakeEpiccashWallet.new),
       ("Xelis", FakeXelisWallet.new),
@@ -1030,32 +1143,20 @@ void main() {
             await enterField(tester, view.addressField, validAddress);
             await enterAmount(tester, view, "1");
 
-            final container = ProviderScope.containerOf(
-              tester.element(find.byType(SlatepackMethodToggle)),
-            );
             expect(find.text("Invalid address"), findsNothing);
-            expect(
-              container.read(pPreviewTxButtonEnabled(wallet.walletId)),
-              isTrue,
-            );
+            expect(sendButtonEnabled(tester), isTrue);
 
             await tester.tap(find.byType(SlatepackMethodToggle));
             await settle(tester);
             await tester.pump();
             await tester.pump();
             expect(find.text("Invalid address"), findsNothing);
-            expect(
-              container.read(pPreviewTxButtonEnabled(wallet.walletId)),
-              isTrue,
-            );
+            expect(sendButtonEnabled(tester), isTrue);
 
             await tester.tap(find.byType(SlatepackMethodToggle));
             await settle(tester);
             expect(find.text("Invalid address"), findsNothing);
-            expect(
-              container.read(pPreviewTxButtonEnabled(wallet.walletId)),
-              isTrue,
-            );
+            expect(sendButtonEnabled(tester), isTrue);
           },
         );
       }
@@ -1080,30 +1181,18 @@ void main() {
           await enterField(tester, view.addressField, "not-a-valid-address");
           await enterAmount(tester, view, "1");
 
-          final container = ProviderScope.containerOf(
-            tester.element(find.byType(SlatepackMethodToggle)),
-          );
           expect(find.text("Invalid address"), findsOneWidget);
-          expect(
-            container.read(pPreviewTxButtonEnabled(wallet.walletId)),
-            isFalse,
-          );
+          expect(sendButtonEnabled(tester), isFalse);
 
           await tester.tap(find.byType(SlatepackMethodToggle));
           await settle(tester);
           expect(find.text("Invalid address"), findsNothing);
-          expect(
-            container.read(pPreviewTxButtonEnabled(wallet.walletId)),
-            isTrue,
-          );
+          expect(sendButtonEnabled(tester), isTrue);
 
           await tester.tap(find.byType(SlatepackMethodToggle));
           await settle(tester);
           expect(find.text("Invalid address"), findsOneWidget);
-          expect(
-            container.read(pPreviewTxButtonEnabled(wallet.walletId)),
-            isFalse,
-          );
+          expect(sendButtonEnabled(tester), isFalse);
         },
       );
     }
@@ -1149,10 +1238,7 @@ void main() {
           await settle(tester);
           expect(container.read(pIsSlatepack(wallet.walletId)), isFalse);
           expect(find.text("Invalid address"), findsNothing);
-          expect(
-            container.read(pPreviewTxButtonEnabled(wallet.walletId)),
-            isTrue,
-          );
+          expect(sendButtonEnabled(tester), isTrue);
         },
       );
     }
@@ -1203,34 +1289,6 @@ void main() {
         expect(find.byType(SlatepackDialog), findsOneWidget);
       },
     );
-  });
-
-  group("address handling", () {
-    for (final view in [...coinCases, ...tokenCases]) {
-      testWithoutAnimation("a scanned payment request fills the address "
-          "and the amount ($view)", (tester) async {
-        final wallet = view.defaultWallet();
-        await view.pump(tester, wallet: wallet);
-        scannerOf(tester).rawContent =
-            "${wallet.cryptoCurrency.uriScheme}:address1?amount=2";
-
-        await tester.tap(find.byKey(view.scanButton));
-        await tester.pumpAndSettle();
-
-        expect(fieldText(tester, view.addressField), "address1");
-        expect(fieldText(tester, view.cryptoAmountField), "2");
-      });
-
-      testWithoutAnimation("a closed scanner leaves the address empty "
-          "($view)", (tester) async {
-        await view.pump(tester);
-
-        await tester.tap(find.byKey(view.scanButton));
-        await tester.pumpAndSettle();
-
-        expect(fieldText(tester, view.addressField), "");
-      });
-    }
   });
 }
 

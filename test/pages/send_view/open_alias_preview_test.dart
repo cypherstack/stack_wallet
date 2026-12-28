@@ -15,7 +15,6 @@ import 'package:stackwallet/pages/send_view/frost_ms/recipient.dart';
 import 'package:stackwallet/pages/send_view/send_view.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_send.dart';
 import 'package:stackwallet/providers/providers.dart';
-import 'package:stackwallet/providers/ui/preview_tx_button_state_provider.dart';
 import 'package:stackwallet/services/openalias/open_alias_service.dart';
 import 'package:stackwallet/services/price_service.dart';
 import 'package:stackwallet/services/wallets.dart';
@@ -313,7 +312,10 @@ class _Harness {
     WidgetTester tester, [
     int value = 1000000000000,
   ]) async {
-    container.read(pSendAmount.notifier).state = amount(value);
+    await tester.enterText(
+      find.byKey(const Key('amountInputFieldCryptoTextFieldKey')),
+      amount(value).decimal.toString(),
+    );
     await tester.pumpAndSettle();
   }
 

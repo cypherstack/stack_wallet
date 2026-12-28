@@ -1643,9 +1643,12 @@ Future<String> deleteEpicWallet({
   } else {
     try {
       if (wallet._wallet != null) await libEpic.close(wallet: wallet._wallet!);
-      return libEpic.deleteWallet(config: config);
+      return await libEpic.deleteWallet(config: config);
     } catch (e, s) {
-      Logging.instance.e("$e\n$s", error: e, stackTrace: s);
+      Logging.instance.w(
+        "Epic deletion failed (${e.runtimeType})",
+        stackTrace: s,
+      );
       return "deleteEpicWallet(${wallet.walletId}) failed...";
     }
   }

@@ -9,7 +9,7 @@ with Windows Flutter. For how the build fits together, see the
 
 | What | Needed for |
 |---|---|
-| [Flutter](https://docs.flutter.dev/install/manual) 3.47.2, and Git for Windows, which includes Git Bash | Every build |
+| [Flutter](https://docs.flutter.dev/install/manual) 3.50.1, and Git for Windows, which includes Git Bash | Every build |
 | [Visual Studio 2022](https://docs.flutter.dev/platform-integration/windows/setup) with **Desktop development with C++**, CMake tools and a Windows SDK | Every build |
 | Windows Developer Mode, for the symlinks Flutter and the asset scripts create | Every build |
 | [Rustup](https://rustup.rs/) on Windows | Every app's DNSSEC hook and Stack Wallet's Xelis hook, in both modes |
@@ -31,7 +31,7 @@ Adjust the Nix path if you use a different installation. dnix finds Nix on the
 WSL distribution's PATH or in its standard profile paths. It invokes `wsl.exe`,
 translates paths, builds each Windows DLL in Nix, copies it back to Windows, and
 verifies it before Flutter bundles it. You don't need Flutter or Dart inside
-WSL, or to copy these four libraries by hand.
+WSL, or to copy these libraries by hand.
 
 Keep native checkouts in LF form and preserve symlinks and executable
 permissions; filesystem differences can cause a hash mismatch. See
@@ -103,8 +103,7 @@ dart scripts/windows/build_secp256k1.dart
 
 The helper builds secp256k1 **v0.5.0**
 (`e3a885d42a7800c1ccebad94ad1e2b82c4df5c65`) with MSVC and recompiles the DLL
-on every build. dnix's hash verification covers its four packages, not
-secp256k1.
+on every build. dnix verifies only the libraries it builds or downloads.
 
 ## Troubleshooting
 

@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import 'complete_reshare_config_view.dart';
-import '../../../../../pages_desktop_specific/my_stack_view/exit_to_my_stack_button.dart';
+import '../../../../../pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/logout_to_my_stack_button.dart';
 import '../../../../../providers/db/main_db_provider.dart';
 import '../../../../../providers/frost_wallet/frost_wallet_providers.dart';
 import '../../../../../themes/stack_colors.dart';
@@ -17,10 +18,7 @@ import '../../../../../widgets/desktop/primary_button.dart';
 import '../../../../../widgets/rounded_white_container.dart';
 
 final class InitiateResharingView extends ConsumerStatefulWidget {
-  const InitiateResharingView({
-    super.key,
-    required this.walletId,
-  });
+  const InitiateResharingView({super.key, required this.walletId});
 
   static const String routeName = "/beginReshareConfigView";
 
@@ -70,22 +68,20 @@ class _BeginReshareConfigViewState
       condition: Util.isDesktop,
       builder: (child) => DesktopScaffold(
         background: Theme.of(context).extension<StackColors>()!.background,
-        appBar: const DesktopAppBar(
+        appBar: DesktopAppBar(
           isCompactHeight: false,
-          leading: AppBarBackButton(),
-          trailing: ExitToMyStackButton(),
+          leading: const AppBarBackButton(),
+          trailing: LogoutToMyStackButton(walletId: widget.walletId),
         ),
-        body: SizedBox(
-          width: 480,
-          child: child,
-        ),
+        body: SizedBox(width: 480, child: child),
       ),
       child: ConditionalParent(
         condition: !Util.isDesktop,
         builder: (child) => Background(
           child: Scaffold(
-            backgroundColor:
-                Theme.of(context).extension<StackColors>()!.background,
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .background,
             appBar: AppBar(
               leading: AppBarBackButton(
                 onPressed: () {
@@ -130,9 +126,7 @@ class _BeginReshareConfigViewState
                     "Select group members who will participate in resharing.",
                     style: STextStyles.w600_12(context),
                   ),
-                  const SizedBox(
-                    height: 10,
-                  ),
+                  const SizedBox(height: 10),
                   Text(
                     "You must have the threshold number of members (including you) to initiate resharing.",
                     style: STextStyles.w600_12(context).copyWith(
@@ -144,26 +138,25 @@ class _BeginReshareConfigViewState
                 ],
               ),
             ),
-            const SizedBox(
-              height: 16,
-            ),
+            const SizedBox(height: 16),
             Column(
               children: [
                 for (int i = 0; i < currentParticipantsWithoutMe.length; i++)
                   Padding(
-                    padding: const EdgeInsets.only(
-                      top: 10,
-                    ),
+                    padding: const EdgeInsets.only(top: 10),
                     child: RoundedWhiteContainer(
                       padding: EdgeInsets.zero,
                       onPressed: () {
-                        if (selectedParticipants
-                            .contains(currentParticipantsWithoutMe[i])) {
-                          selectedParticipants
-                              .remove(currentParticipantsWithoutMe[i]);
+                        if (selectedParticipants.contains(
+                          currentParticipantsWithoutMe[i],
+                        )) {
+                          selectedParticipants.remove(
+                            currentParticipantsWithoutMe[i],
+                          );
                         } else {
-                          selectedParticipants
-                              .add(currentParticipantsWithoutMe[i]);
+                          selectedParticipants.add(
+                            currentParticipantsWithoutMe[i],
+                          );
                         }
 
                         setState(() {});
@@ -174,13 +167,12 @@ class _BeginReshareConfigViewState
                           child: Row(
                             children: [
                               Checkbox(
-                                value: selectedParticipants
-                                    .contains(currentParticipantsWithoutMe[i]),
+                                value: selectedParticipants.contains(
+                                  currentParticipantsWithoutMe[i],
+                                ),
                                 onChanged: (_) {},
                               ),
-                              const SizedBox(
-                                width: 10,
-                              ),
+                              const SizedBox(width: 10),
                               Text(
                                 currentParticipantsWithoutMe[i],
                                 style: STextStyles.itemSubtitle12(context),
@@ -194,9 +186,7 @@ class _BeginReshareConfigViewState
               ],
             ),
             if (!Util.isDesktop) const Spacer(),
-            const SizedBox(
-              height: 16,
-            ),
+            const SizedBox(height: 16),
             RoundedWhiteContainer(
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -204,8 +194,9 @@ class _BeginReshareConfigViewState
                   Text(
                     "Required members",
                     style: STextStyles.w500_14(context).copyWith(
-                      color:
-                          Theme.of(context).extension<StackColors>()!.textDark3,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .textDark3,
                     ),
                   ),
                   Text(
@@ -214,19 +205,17 @@ class _BeginReshareConfigViewState
                     style: STextStyles.w500_14(context).copyWith(
                       color: selectedParticipants.length + 1 >= currentThreshold
                           ? Theme.of(context)
-                              .extension<StackColors>()!
-                              .accentColorGreen
+                                .extension<StackColors>()!
+                                .accentColorGreen
                           : Theme.of(context)
-                              .extension<StackColors>()!
-                              .accentColorRed,
+                                .extension<StackColors>()!
+                                .accentColorRed,
                     ),
                   ),
                 ],
               ),
             ),
-            const SizedBox(
-              height: 16,
-            ),
+            const SizedBox(height: 16),
             PrimaryButton(
               label: "Continue",
               // +1 is included as the initiator who will also take part
@@ -243,10 +232,7 @@ class _BeginReshareConfigViewState
 
                 await Navigator.of(context).pushNamed(
                   CompleteReshareConfigView.routeName,
-                  arguments: (
-                    walletId: widget.walletId,
-                    resharers: resharers,
-                  ),
+                  arguments: (walletId: widget.walletId, resharers: resharers),
                 );
               },
             ),

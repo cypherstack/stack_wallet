@@ -21,7 +21,7 @@ import '../../themes/stack_colors.dart';
 import '../../utilities/amount/amount_input_formatter.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/text_styles.dart';
-import '../../utilities/util.dart';
+import '../amount_keypad/amount_keypad_host.dart';
 import '../loading_indicator.dart';
 
 class ExchangeTextField extends ConsumerStatefulWidget {
@@ -78,8 +78,6 @@ class _ExchangeTextFieldState extends ConsumerState<ExchangeTextField> {
   late final void Function(String)? onChanged;
   late final void Function(String)? onSubmitted;
 
-  final isDesktop = Util.isDesktop;
-
   @override
   void initState() {
     borderRadius = widget.borderRadius;
@@ -118,12 +116,7 @@ class _ExchangeTextFieldState extends ConsumerState<ExchangeTextField> {
                 enableSuggestions: false,
                 autocorrect: false,
                 readOnly: widget.readOnly,
-                keyboardType: isDesktop
-                    ? null
-                    : const TextInputType.numberWithOptions(
-                        signed: false,
-                        decimal: true,
-                      ),
+                keyboardType: AmountKeypadHost.keyboardType,
                 decoration: InputDecoration(
                   contentPadding: const EdgeInsets.only(top: 12, left: 12),
                   hintText: widget.currency == null ? "select currency" : "0",

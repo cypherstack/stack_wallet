@@ -7,6 +7,7 @@ import 'package:stackwallet/models/balance.dart';
 import 'package:stackwallet/models/paymint/fee_object_model.dart';
 import 'package:stackwallet/providers/global/wallets_provider.dart';
 import 'package:stackwallet/providers/ui/fee_rate_type_state_provider.dart';
+import 'package:stackwallet/providers/wallet/public_private_balance_state_provider.dart';
 import 'package:stackwallet/providers/wallet/send_fee_providers.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/enums/fee_rate_type_enum.dart';
@@ -140,6 +141,39 @@ void main() {
   }
 
   group("the fee shown", () {
+    test("includes the OP_RETURN data of its send form from the public "
+        "balance (Firo)", () async {
+      final wallet = FakeFiroWallet();
+      final (_, container) = feesOf(wallet);
+      container.read(publicPrivateBalanceStateProvider.notifier).state =
+          BalanceType.public;
+      String? opReturnData;
+      final fees = SendFeeRates(
+        container.read,
+        walletId: wallet.walletId,
+        isToken: false,
+        opReturnData: () => opReturnData,
+      );
+      Future<Amount> fee() => fees.estimate(
+        container.read,
+        FeeRateType.average,
+        amount: _btc(100000),
+      );
+      final withoutData = await fee();
+
+      opReturnData = "68656c6c6f";
+
+      expect((await fee()).raw, greaterThan(withoutData.raw));
+      expect(
+        (await fees.refreshed().estimate(
+          container.read,
+          FeeRateType.average,
+          amount: _btc(100000),
+        )).raw,
+        greaterThan(withoutData.raw),
+      );
+    });
+
     test("follows the private balance (Spark)", () async {
       final wallet = FakeFiroWallet();
       final (fees, container) = feesOf(wallet);

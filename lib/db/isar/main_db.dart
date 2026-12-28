@@ -356,7 +356,8 @@ class MainDB {
               blockTime: utxo.blockTime,
               blockHeight: utxo.blockHeight,
               blockHash: utxo.blockHash,
-              otherData: utxo.otherData,
+              replaceBlock: storedUtxo.hasStoredInscriptionCheck,
+              otherData: storedUtxo.otherDataAfterRefresh(utxo),
               // passing null keeps the stored value
               isBlocked: applyAutoBlock ? true : null,
               blockedReason: applyAutoBlock ? utxo.blockedReason : null,
