@@ -67,8 +67,6 @@ abstract class CsSalviumInterface implements CsAccountApi {
 
   String getTxKey(WrappedWallet wallet, String txid);
 
-  Future<void> save(WrappedWallet wallet);
-
   String getPublicViewKey(WrappedWallet wallet);
   String getPrivateViewKey(WrappedWallet wallet);
   String getPublicSpendKey(WrappedWallet wallet);
@@ -168,9 +166,6 @@ abstract class CsSalviumInterface implements CsAccountApi {
     bool refresh = false,
     bool includeSpent = false,
   });
-
-  Future<void> freezeOutput(WrappedWallet wallet, String keyImage);
-  Future<void> thawOutput(WrappedWallet wallet, String keyImage);
 
   List<String> getSalviumWordList(String language);
 
