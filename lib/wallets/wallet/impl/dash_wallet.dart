@@ -13,9 +13,14 @@ import '../intermediate/bip39_hd_wallet.dart';
 import '../wallet_mixin_interfaces/coin_control_interface.dart';
 import '../wallet_mixin_interfaces/electrumx_interface.dart';
 import '../wallet_mixin_interfaces/extended_keys_interface.dart';
+import '../wallet_mixin_interfaces/hd_accounts.dart';
 
 class DashWallet<T extends ElectrumXCurrencyInterface> extends Bip39HDWallet<T>
-    with ElectrumXInterface<T>, ExtendedKeysInterface<T>, CoinControlInterface {
+    with
+        ElectrumXInterface<T>,
+        ExtendedKeysInterface<T>,
+        CoinControlInterface<T>,
+        HDAccounts<T> {
   DashWallet(CryptoCurrencyNetwork network) : super(Dash(network) as T);
 
   @override
