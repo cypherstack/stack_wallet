@@ -15,6 +15,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:tuple/tuple.dart';
 
+import '../../../providers/wallet/wallet_accounts.dart';
+import '../../wallet_view/sub_widgets/wallet_accounts.dart';
 import '../../../app_config.dart';
 import '../../../models/exchange/incomplete_exchange.dart';
 import '../../../providers/providers.dart';
@@ -236,6 +238,8 @@ class _Step4ViewState extends ConsumerState<Step4View> {
   }
 
   Future<void> _confirmSend(Tuple2<String, CryptoCurrency> tuple) async {
+    final accounts = ref.read(pWalletAccounts(tuple.item1));
+    if (accounts != null && !accounts.canSpend) return;
     final bool firoPublicSend;
     if (tuple.item2 is Firo) {
       final result = await _showSendFromFiroBalanceSelectSheet(tuple.item1);
@@ -322,6 +326,7 @@ class _Step4ViewState extends ConsumerState<Step4View> {
             : null;
         txDataFuture = wallet.prepareSend(
           txData: TxData(
+            accountSource: accounts?.source,
             recipients: [recipient],
             memo: memo,
             feeRateType: FeeRateType.average,
@@ -620,7 +625,13 @@ class _SendFromButton extends ConsumerWidget {
     if (tuple != null &&
         model.sendTicker.toLowerCase() == tuple.item2.ticker.toLowerCase()) {
       final walletName = ref.read(pWallets).getWallet(tuple.item1).info.name;
-      buttonTitle = "Send from $walletName";
+      final accounts = ref.watch(pWalletAccounts(tuple.item1));
+      if (accounts != null && !accounts.canSpend) {
+        return WalletAccountSelector(tuple.item1);
+      }
+      buttonTitle = accounts == null
+          ? "Send from $walletName"
+          : "Send from ${accountName(accounts.selected!)}";
     }
 
     return SecondaryButton(

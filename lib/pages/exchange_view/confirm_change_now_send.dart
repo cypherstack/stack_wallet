@@ -14,6 +14,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../providers/wallet/wallet_accounts.dart';
+import '../wallet_view/sub_widgets/wallet_accounts.dart';
 import '../../models/exchange/response_objects/trade.dart';
 import '../../models/isar/models/isar_models.dart';
 import '../../models/trade_wallet_lookup.dart';
@@ -80,6 +82,11 @@ class _ConfirmChangeNowSendViewState
   final isDesktop = Util.isDesktop;
 
   Future<void> _attemptSend(BuildContext context) async {
+    final accounts = ref.read(pWalletAccounts(walletId));
+    if (accounts != null &&
+        (!accounts.canSpend ||
+            !identical(accounts.source, widget.txData.accountSource)))
+      return;
     final wallet = ref.read(pWallets).getWallet(walletId);
     final coin = wallet.info.coin;
 
@@ -278,6 +285,12 @@ class _ConfirmChangeNowSendViewState
 
   @override
   Widget build(BuildContext context) {
+    final accounts = ref.watch(pWalletAccounts(walletId));
+    if (accounts != null &&
+        (!accounts.canSpend ||
+            !identical(accounts.source, widget.txData.accountSource))) {
+      return AccountRequired(walletId, desktop: isDesktop, stale: true);
+    }
     return ConditionalParent(
       condition: !isDesktop,
       builder: (child) {
@@ -510,7 +523,9 @@ class _ConfirmChangeNowSendViewState
                   Text("Send from", style: STextStyles.smallMed12(context)),
                   const SizedBox(height: 4),
                   Text(
-                    ref.watch(pWalletName(walletId)),
+                    accounts == null
+                        ? ref.watch(pWalletName(walletId))
+                        : '${ref.watch(pWalletName(walletId))} • ${accountName(accounts.selected!)}',
                     style: STextStyles.itemSubtitle12(context),
                   ),
                 ],

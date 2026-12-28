@@ -11,6 +11,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../providers/wallet/wallet_accounts.dart';
 import '../../../models/balance.dart';
 import '../../../providers/global/wallets_provider.dart';
 import '../../../providers/wallet/public_private_balance_state_provider.dart';
@@ -37,12 +38,10 @@ class WalletBalanceToggleSheet extends ConsumerWidget {
     final maxHeight = MediaQuery.of(context).size.height * 0.90;
 
     final coin = ref.watch(pWalletCoin(walletId));
-    final isMweb = ref.watch(
-      pWalletInfo(walletId).select((s) => s.isMwebEnabled),
-    );
+    final isMweb = ref.watch(pAccountMweb(walletId));
     final hasPrivate = isMweb || coin is Firo;
 
-    final balance = ref.watch(pWalletBalance(walletId));
+    final balance = ref.watch(pAccountDisplayBalance(walletId));
 
     // Funds held by unfinished slatepack sends, not in either balance.
     final wallet = ref.watch(pWallets).getWallet(walletId);

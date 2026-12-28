@@ -15,6 +15,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 
+import '../../providers/wallet/wallet_accounts.dart';
+import '../wallet_view/sub_widgets/wallet_accounts.dart';
 import '../../app_config.dart';
 import '../../models/exchange/response_objects/trade.dart';
 import '../../pages_desktop_specific/desktop_exchange/desktop_exchange_view.dart';
@@ -225,6 +227,8 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
   Future<void> _send({bool? shouldSendPublicFiroFunds}) async {
     final coin = ref.read(pWalletCoin(walletId));
 
+    final accounts = ref.read(pWalletAccounts(walletId));
+    if (accounts != null && !accounts.canSpend) return;
     bool wasCancelled = false;
     try {
       final wallet = ref.read(pWallets).getWallet(walletId);
@@ -286,6 +290,7 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
             : null;
         txDataFuture = wallet.prepareSend(
           txData: TxData(
+            accountSource: accounts?.source,
             recipients: [recipient],
             memo: memo,
             feeRateType: FeeRateType.average,
@@ -409,6 +414,9 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
   Widget build(BuildContext context) {
     final coin = ref.watch(pWalletCoin(walletId));
 
+    final accounts = ref.watch(pWalletAccounts(walletId));
+    if (accounts != null && !accounts.canSpend)
+      return WalletAccountSelector(walletId);
     final isFiro = coin is Firo;
 
     return RoundedWhiteContainer(
@@ -531,7 +539,7 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
                                   .watch(pAmountFormatter(coin))
                                   .format(
                                     ref
-                                        .watch(pWalletBalance(walletId))
+                                        .watch(pAccountSendBalance(walletId))
                                         .spendable,
                                   ),
                               style: STextStyles.itemSubtitle(context),
@@ -599,7 +607,9 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      ref.watch(pWalletName(walletId)),
+                      accounts == null
+                          ? ref.watch(pWalletName(walletId))
+                          : "${ref.watch(pWalletName(walletId))} • ${accountName(accounts.selected!)}",
                       style: STextStyles.titleBold12(context),
                     ),
                     if (!isFiro) const SizedBox(height: 2),
@@ -608,7 +618,9 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
                         ref
                             .watch(pAmountFormatter(coin))
                             .format(
-                              ref.watch(pWalletBalance(walletId)).spendable,
+                              ref
+                                  .watch(pAccountSendBalance(walletId))
+                                  .spendable,
                             ),
                         style: STextStyles.itemSubtitle(context),
                       ),

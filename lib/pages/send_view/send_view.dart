@@ -19,6 +19,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:tuple/tuple.dart';
 
+import '../../providers/wallet/wallet_accounts.dart';
+import '../wallet_view/sub_widgets/wallet_accounts.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import '../../models/input.dart';
 import '../../models/isar/models/isar_models.dart';
 import '../../models/paynym/paynym_account_lite.dart';
@@ -114,6 +117,7 @@ class _SendViewState extends ConsumerState<SendView>
     with SendFeeForm, CoinSendAddress {
   @override
   late final String walletId;
+  AccountSource? _draftSource;
   @override
   late final CryptoCurrency coin;
   @override
@@ -373,7 +377,7 @@ class _SendViewState extends ConsumerState<SendView>
           db: ref.read(mainDBProvider),
           format: ref.read(pAmountFormatter(wallet.cryptoCurrency)).format,
           // As Send all fills it in.
-          sendAll: amount == ref.read(pWalletBalance(walletId)).spendable,
+          sendAll: amount == ref.read(pAccountSendBalance(walletId)).spendable,
         );
         if (created && mounted) clearSendForm();
         return;
@@ -400,10 +404,10 @@ class _SendViewState extends ConsumerState<SendView>
 
     final Amount amount = sendAmount!;
     final Amount availableBalance;
-    if (isFiro || ref.read(pWalletInfo(walletId)).isMwebEnabled) {
+    if (isFiro || ref.read(pAccountMweb(walletId))) {
       switch (ref.read(publicPrivateBalanceStateProvider.state).state) {
         case BalanceType.public:
-          availableBalance = wallet.info.cachedBalance.spendable;
+          availableBalance = ref.read(pAccountSendBalance(walletId)).spendable;
           break;
         case BalanceType.private:
           availableBalance = isFiro
@@ -412,7 +416,7 @@ class _SendViewState extends ConsumerState<SendView>
           break;
       }
     } else {
-      availableBalance = ref.read(pWalletBalance(walletId)).spendable;
+      availableBalance = ref.read(pAccountSendBalance(walletId)).spendable;
     }
 
     final coinControlEnabled = ref
@@ -511,6 +515,7 @@ class _SendViewState extends ConsumerState<SendView>
       if (isPaynymSend) {
         txDataFuture = (wallet as PaynymInterface).preparePaymentCodeSend(
           txData: TxData(
+            accountSource: _draftSource,
             paynymAccountLite: widget.accountLite!,
             recipients: [
               TxRecipient(
@@ -610,10 +615,11 @@ class _SendViewState extends ConsumerState<SendView>
             break;
         }
       } else if (wallet is MwebInterface &&
-          ref.read(pWalletInfo(walletId)).isMwebEnabled &&
+          ref.read(pAccountMweb(walletId)) &&
           ref.read(publicPrivateBalanceStateProvider) == BalanceType.private) {
         txDataFuture = wallet.prepareSendMweb(
           txData: TxData(
+            accountSource: _draftSource,
             recipients: [
               TxRecipient(
                 address: recipientAddress,
@@ -641,6 +647,7 @@ class _SendViewState extends ConsumerState<SendView>
         final memo = optionalMemo;
         txDataFuture = wallet.prepareSend(
           txData: TxData(
+            accountSource: _draftSource,
             xelisSendAll: coin is Xelis && _xelisSendAll,
             recipients:
                 multiRecipients?.toTxRecipients(wallet.cryptoCurrency) ??
@@ -792,10 +799,10 @@ class _SendViewState extends ConsumerState<SendView>
 
     if (showCoinControl && selectedUTXOs.isNotEmpty) {
       amount = _selectedUtxosAmount(selectedUTXOs);
-    } else if (isFiro || ref.read(pWalletInfo(walletId)).isMwebEnabled) {
+    } else if (isFiro || ref.read(pAccountMweb(walletId))) {
       switch (ref.read(publicPrivateBalanceStateProvider.state).state) {
         case BalanceType.public:
-          amount = ref.read(pWalletBalance(walletId)).spendable;
+          amount = ref.read(pAccountSendBalance(walletId)).spendable;
           break;
 
         case BalanceType.private:
@@ -805,7 +812,7 @@ class _SendViewState extends ConsumerState<SendView>
           break;
       }
     } else {
-      amount = ref.read(pWalletBalance(walletId)).spendable;
+      amount = ref.read(pAccountSendBalance(walletId)).spendable;
     }
 
     cryptoAmountController.text = ref
@@ -921,6 +928,16 @@ class _SendViewState extends ConsumerState<SendView>
 
   @override
   Widget build(BuildContext context) {
+    final accounts = ref.watch(pWalletAccounts(walletId));
+    if (accounts != null) {
+      _draftSource ??= accounts.source;
+      final stale =
+          !identical(accounts.source, _draftSource) ||
+          (isPaynymSend && !accounts.supportsWalletFeatures);
+      if (stale || !accounts.canSpend) {
+        return AccountRequired(walletId, desktop: false, stale: stale);
+      }
+    }
     debugPrint("BUILD: $runtimeType");
     final isCustomFee = ref.watch(pFeeRateType).isCustom;
     listenForCustomFeeLevel(ref, coin, () {
@@ -957,9 +974,7 @@ class _SendViewState extends ConsumerState<SendView>
     final previewEnabled = watchIsPreviewEnabled();
     final needsEthFee = isEth && isCustomFee;
 
-    final isMwebEnabled = ref.watch(
-      pWalletInfo(walletId).select((s) => s.isMwebEnabled),
-    );
+    final isMwebEnabled = ref.watch(pAccountMweb(walletId));
     final showPrivateBalance = coin is Firo || isMwebEnabled;
 
     final showCoinControl =
@@ -1030,6 +1045,17 @@ class _SendViewState extends ConsumerState<SendView>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            if (accounts != null)
+                              AccountSendHeader(
+                                accounts,
+                                transfer: recipientIndexes != null
+                                    ? null
+                                    : (address) {
+                                        sendToController.text = address;
+                                        unawaited(applyTypedAddress(address));
+                                      },
+                              ),
+
                             Container(
                               decoration: BoxDecoration(
                                 color: Theme.of(context)
@@ -1087,7 +1113,9 @@ class _SendViewState extends ConsumerState<SendView>
                                             case BalanceType.public:
                                               amount = ref
                                                   .read(
-                                                    pWalletBalance(walletId),
+                                                    pAccountSendBalance(
+                                                      walletId,
+                                                    ),
                                                   )
                                                   .spendable;
                                               break;
@@ -1108,7 +1136,9 @@ class _SendViewState extends ConsumerState<SendView>
                                           }
                                         } else {
                                           amount = ref
-                                              .read(pWalletBalance(walletId))
+                                              .read(
+                                                pAccountSendBalance(walletId),
+                                              )
                                               .spendable;
                                         }
 
@@ -1781,7 +1811,9 @@ class _SendViewState extends ConsumerState<SendView>
 
                                         if (context.mounted) {
                                           final spendable = ref
-                                              .read(pWalletBalance(walletId))
+                                              .read(
+                                                pAccountSendBalance(walletId),
+                                              )
                                               .spendable;
 
                                           var amount = sendAmount;

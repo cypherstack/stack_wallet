@@ -16,6 +16,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:isar_community/isar.dart';
 import 'package:tuple/tuple.dart';
 
+import '../../providers/wallet/wallet_accounts.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
+import '../../wallets/models/account_activity.dart';
 import '../../db/isar/main_db.dart';
 import '../../models/isar/models/isar_models.dart';
 import '../../providers/global/locale_provider.dart';
@@ -103,7 +106,14 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
   @override
   void initState() {
     if (widget.selectedUTXOs != null) {
-      _selectedAvailable.addAll(widget.selectedUTXOs!);
+      final accounts = ref.read(pWalletAccounts(widget.walletId));
+      _selectedAvailable.addAll(
+        widget.selectedUTXOs!.where(
+          (u) =>
+              accounts == null ||
+              (accounts.canSpend && u.accountRef == accounts.source!.ref),
+        ),
+      );
     }
     searchController.addListener(() {
       WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
@@ -120,8 +130,21 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
     super.dispose();
   }
 
+  AccountSource? _source;
   @override
   Widget build(BuildContext context) {
+    final accounts = ref.watch(pWalletAccounts(widget.walletId));
+    if (accounts != null) {
+      _source ??= accounts.source;
+      if (!accounts.canSpend || !identical(_source, accounts.source)) {
+        return Scaffold(
+          appBar: AppBar(),
+          body: const Center(
+            child: Text("Choose a spending account and reopen coin control."),
+          ),
+        );
+      }
+    }
     debugPrint("BUILD: $runtimeType");
 
     final minConfirms = ref
@@ -160,6 +183,15 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
         locale: locale,
         cryptoCurrency: coin,
       );
+    }
+
+    if (accounts != null) {
+      final source = accounts.source!.ref;
+      bool owned(int id) =>
+          MainDB.instance.isar.utxos.getSync(id)?.accountRef == source;
+      _list = _list?.where(owned).toList();
+      _map = _map?.map((key, ids) => MapEntry(key, ids.where(owned).toList()))
+        ?..removeWhere((_, ids) => ids.isEmpty);
     }
 
     return WillPopScope(

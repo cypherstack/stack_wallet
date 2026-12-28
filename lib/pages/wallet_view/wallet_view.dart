@@ -18,6 +18,7 @@ import 'package:flutter_svg/svg.dart';
 import 'package:isar_community/isar.dart';
 import 'package:tuple/tuple.dart';
 
+import 'sub_widgets/wallet_accounts.dart';
 import '../../app_config.dart';
 import '../../frost_route_generator.dart';
 import '../../models/isar/exchange_cache/currency.dart';
@@ -28,6 +29,7 @@ import '../../providers/global/paynym_api_provider.dart';
 import '../../providers/providers.dart';
 import '../../providers/ui/unread_notifications_provider.dart';
 import '../../providers/wallet/my_paynym_account_state_provider.dart';
+import '../../providers/wallet/wallet_accounts.dart';
 import '../../services/event_bus/events/global/node_connection_status_changed_event.dart';
 import '../../services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import '../../services/event_bus/global_event_bus.dart';
@@ -424,7 +426,7 @@ class _WalletViewState extends ConsumerState<WalletView> {
     }
 
     try {
-      if (wallet is MwebInterface && wallet.info.isMwebEnabled) {
+      if (wallet is MwebInterface && ref.read(pAccountMweb(walletId))) {
         await wallet.anonymizeAllMweb();
       } else {
         await (wallet as FiroWallet).anonymizeAllSpark();
@@ -781,16 +783,16 @@ class _WalletViewState extends ConsumerState<WalletView> {
                             ),
                           ),
                         ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: WalletAccountSelector(walletId),
+                        ),
                         if ((isSparkWallet ||
-                                ref
-                                    .watch(pWalletInfo(walletId))
-                                    .isMwebEnabled) &&
+                                ref.watch(pAccountMweb(walletId))) &&
                             !viewOnly)
                           const SizedBox(height: 10),
                         if ((isSparkWallet ||
-                                ref
-                                    .watch(pWalletInfo(walletId))
-                                    .isMwebEnabled) &&
+                                ref.watch(pAccountMweb(walletId))) &&
                             !viewOnly)
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1185,7 +1187,9 @@ class _WalletViewState extends ConsumerState<WalletView> {
                           );
                         },
                       ),
-                    if (!viewOnly && wallet is PaynymInterface)
+                    if (!viewOnly &&
+                        wallet is PaynymInterface &&
+                        ref.watch(pAccountAllowsWalletFeatures(walletId)))
                       WalletNavigationBarItemData(
                         label: "PayNym",
                         icon: const PaynymNavIcon(),

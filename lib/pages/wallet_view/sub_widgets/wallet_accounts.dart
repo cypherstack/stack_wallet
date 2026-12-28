@@ -1,0 +1,331 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../providers/wallet/wallet_accounts.dart';
+import '../../../utilities/amount/amount_formatter.dart';
+import '../../../wallets/isar/providers/wallet_info_provider.dart';
+import '../../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
+
+/// One selector for the phone wallet header and the desktop send/receive panel.
+class WalletAccountSelector extends ConsumerWidget {
+  const WalletAccountSelector(this.walletId, {super.key});
+
+  final String walletId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(pWalletAccounts(walletId));
+    if (state == null) return const SizedBox.shrink();
+    final account = state.selected;
+    final label = account == null
+        ? state.accounts.isEmpty
+              ? 'Loading accounts…'
+              : 'All accounts'
+        : accountName(account);
+    return TextButton(
+      onPressed: () => showDialog<void>(
+        context: context,
+        builder: (_) => _AccountDialog(walletId),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.account_balance_wallet_outlined, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          const SizedBox(width: 8),
+          const Text('Accounts'),
+          const Icon(Icons.expand_more),
+        ],
+      ),
+    );
+  }
+}
+
+class _AccountDialog extends ConsumerStatefulWidget {
+  const _AccountDialog(this.walletId);
+  final String walletId;
+  @override
+  ConsumerState<_AccountDialog> createState() => _AccountDialogState();
+}
+
+class _AccountDialogState extends ConsumerState<_AccountDialog> {
+  bool _busy = false;
+  bool _showHidden = false;
+  String? _error;
+
+  Future<void> _change(Future<void> Function() update) async {
+    if (_busy) return;
+    setState(() {
+      _error = null;
+      _busy = true;
+    });
+    try {
+      await update();
+    } catch (_) {
+      if (mounted)
+        setState(() => _error = 'Unable to update accounts. Try again.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _edit(AccountsInterface wallet, [WalletAccount? account]) async {
+    final title = account == null ? 'Create account' : 'Rename account';
+    var name = account?.label ?? '';
+    final label = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) {
+          return AlertDialog(
+            title: Text(title),
+            content: TextFormField(
+              initialValue: name,
+              autofocus: true,
+              maxLength: 64,
+              decoration: const InputDecoration(labelText: 'Account name'),
+              onChanged: (value) => update(() => name = value),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: name.trim().isEmpty
+                    ? null
+                    : () => Navigator.pop(context, name.trim()),
+                child: Text(account == null ? 'Create' : 'Save'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (label == null || !mounted) return;
+    await _change(() async {
+      if (account == null) {
+        final created = await wallet.createAccount(label);
+        if (mounted) wallet.accountSession.select(created);
+      } else {
+        await wallet.renameAccount(account.ref, label);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final id = widget.walletId;
+    final state = ref.watch(pWalletAccounts(id));
+    if (state == null) return const SizedBox.shrink();
+    final wallet = state.wallet;
+    final operations = wallet.accountOperations;
+    final formatter = ref.watch(pAmountFormatter(ref.watch(pWalletCoin(id))));
+    final viewOnly = ref.watch(pWalletInfo(id)).isViewOnly;
+    final visible = state.accounts
+        .where((a) => !a.hidden || _showHidden)
+        .toList();
+
+    void select(WalletAccountRef? ref) {
+      wallet.accountSession.select(ref);
+      Navigator.pop(context);
+    }
+
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520, maxHeight: 610),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(
+                'Accounts',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              trailing: CloseButton(onPressed: () => Navigator.pop(context)),
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Text(
+                      viewOnly
+                          ? 'View only. Outgoing transfers and available funds can be incomplete without key images.'
+                          : 'All accounts in this wallet share one recovery phrase. Back up account names separately.',
+                    ),
+                  ),
+                  if (operations.contains(AccountOperation.create))
+                    TextButton.icon(
+                      onPressed: _busy ? null : () => _edit(wallet),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Create account'),
+                    ),
+                  if (state.accounts.length > 1)
+                    ListTile(
+                      selected: state.selected == null,
+                      title: const Text('All accounts'),
+                      subtitle: Text(
+                        formatter.format(ref.watch(pWalletBalance(id)).total),
+                      ),
+                      onTap: _busy ? null : () => select(null),
+                    ),
+                  for (final account in visible)
+                    ListTile(
+                      key: ValueKey(account.ref),
+                      selected: state.selected?.ref == account.ref,
+                      title: Text(
+                        accountName(account),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        [
+                          if (account.hidden) 'Hidden',
+                          'Total ${formatter.format(account.balance.total)}',
+                          if (!viewOnly)
+                            'Unlocked ${formatter.format(account.balance.spendable)}',
+                        ].join('\n'),
+                      ),
+                      onTap: _busy || account.hidden
+                          ? null
+                          : () => select(account.ref),
+                      trailing: PopupMenuButton<String>(
+                        enabled: !_busy,
+                        tooltip: 'Manage ${accountName(account)}',
+                        onSelected: (action) {
+                          if (action == 'rename') {
+                            _edit(wallet, account);
+                          } else {
+                            _change(
+                              () => wallet.hideAccount(
+                                account.ref,
+                                !account.hidden,
+                              ),
+                            );
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          if (operations.contains(AccountOperation.rename))
+                            const PopupMenuItem(
+                              value: 'rename',
+                              child: Text('Rename'),
+                            ),
+                          if (operations.contains(AccountOperation.hide) &&
+                              (account.hidden ||
+                                  (account.balance.total.raw == BigInt.zero &&
+                                      state.accounts
+                                              .where((a) => !a.hidden)
+                                              .length >
+                                          1)))
+                            PopupMenuItem(
+                              value: 'hide',
+                              child: Text(account.hidden ? 'Show' : 'Hide'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  if (state.accounts.any((a) => a.hidden))
+                    SwitchListTile(
+                      title: const Text('Show hidden accounts'),
+                      value: _showHidden,
+                      onChanged: (value) => setState(() => _showHidden = value),
+                    ),
+                  if (_error != null) ListTile(title: Text(_error!)),
+                  if (_busy) const LinearProgressIndicator(),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// No QR, max amount or send controls are built without an explicit source.
+class AccountRequired extends StatelessWidget {
+  const AccountRequired(
+    this.walletId, {
+    required this.desktop,
+    this.stale = false,
+    this.receive = false,
+    super.key,
+  });
+  final String walletId;
+  final bool desktop;
+  final bool stale;
+  final bool receive;
+  @override
+  Widget build(BuildContext context) {
+    final body = Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            stale
+                ? 'The account changed. Return to the wallet to start again.'
+                : receive
+                ? 'Choose an account with a receiving address.'
+                : 'Choose an account that can spend.',
+          ),
+          if (!stale) WalletAccountSelector(walletId),
+          if (stale && desktop)
+            TextButton(
+              onPressed: () => Navigator.of(context).maybePop(),
+              child: const Text('Close'),
+            ),
+        ],
+      ),
+    );
+    if (desktop) return body;
+    return Scaffold(
+      appBar: AppBar(title: Text(receive ? 'Receive' : 'Send')),
+      body: body,
+    );
+  }
+}
+
+class AccountSendHeader extends StatelessWidget {
+  const AccountSendHeader(this.accounts, {required this.transfer, super.key});
+
+  final AccountSnapshot accounts;
+  final ValueChanged<String>? transfer;
+
+  @override
+  Widget build(BuildContext context) {
+    final destinations = accounts.accounts.where(
+      (a) =>
+          a.ref != accounts.source?.ref &&
+          !a.hidden &&
+          a.receivingAddress.isNotEmpty,
+    );
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      children: [
+        Text('From ${accountName(accounts.selected!)}'),
+        if (transfer != null && destinations.isNotEmpty)
+          PopupMenuButton<WalletAccount>(
+            tooltip: 'Transfer to another account',
+            onSelected: (account) => transfer!(account.receivingAddress),
+            itemBuilder: (_) => [
+              for (final destination in destinations)
+                PopupMenuItem(
+                  value: destination,
+                  child: Text(accountName(destination)),
+                ),
+            ],
+            child: const Padding(
+              padding: EdgeInsets.symmetric(vertical: 12),
+              child: Text('Transfer between accounts ▾'),
+            ),
+          ),
+      ],
+    );
+  }
+}

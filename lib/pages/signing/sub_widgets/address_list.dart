@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:isar_community/isar.dart';
 
+import '../../../providers/wallet/wallet_accounts.dart';
 import '../../../models/isar/models/address_label.dart';
 import '../../../models/isar/models/blockchain_data/address.dart';
 import '../../../providers/db/main_db_provider.dart';
@@ -146,7 +147,22 @@ class _AddressListState extends ConsumerState<AddressList> {
   Widget build(BuildContext context) {
     final coin = ref.watch(pWalletCoin(widget.walletId));
 
-    final ids = _search(_searchString);
+    final accounts = ref.watch(pWalletAccounts(widget.walletId));
+    final List<Id> ids;
+    if (accounts == null) {
+      ids = _search(_searchString);
+    } else {
+      final source = accounts.source;
+      if (source == null) return const Text('Choose a signing account.');
+      final result = ref.watch(pAccountAddresses(source));
+      final rows = result.asData?.value;
+      if (rows == null) {
+        return result is AsyncError<List<Address>>
+            ? const Text('Could not load account addresses.')
+            : const Center(child: CircularProgressIndicator());
+      }
+      ids = [for (final row in rows) row.id];
+    }
 
     return ListView.separated(
       shrinkWrap: true,
@@ -156,9 +172,9 @@ class _AddressListState extends ConsumerState<AddressList> {
         child: Util.isDesktop
             ? Container(
                 height: 1,
-                color: Theme.of(
-                  context,
-                ).extension<StackColors>()!.textFieldDefaultBG,
+                color: Theme.of(context)
+                    .extension<StackColors>()!
+                    .textFieldDefaultBG,
               )
             : const SizedBox(height: 2),
       ),

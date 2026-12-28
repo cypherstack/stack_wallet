@@ -17,6 +17,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:isar_community/isar.dart';
 
+import '../../wallets/wallet/wallet_mixin_interfaces/hd_accounts_interface.dart';
+import '../../providers/wallet/wallet_accounts.dart';
+import '../wallet_view/sub_widgets/wallet_accounts.dart';
 import '../../models/isar/models/isar_models.dart';
 import '../../models/keys/view_only_wallet_data.dart';
 import '../../notifications/show_flush_bar.dart';
@@ -121,80 +124,89 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
     final wallet = ref.read(pWallets).getWallet(walletId);
 
     if (wallet is MultiAddressInterface) {
-      bool shouldPop = false;
-      unawaited(
-        showDialog(
-          context: context,
-          builder: (_) {
-            return WillPopScope(
-              onWillPop: () async => shouldPop,
-              child: Container(
-                color: Theme.of(context)
-                    .extension<StackColors>()!
-                    .overlay
-                    .withOpacity(0.5),
-                child: const CustomLoadingOverlay(
-                  message: "Generating address",
-                  eventBus: null,
-                ),
-              ),
-            );
-          },
-        ),
-      );
+      final accounts = ref.read(pWalletAccounts(walletId));
+      if (accounts != null && !accounts.canReceive) return;
+      final captured = accounts?.source;
+      final selected = _walletAddressTypes[_currentIndex];
+      final hd = accounts?.wallet;
 
-      final Address? address;
-      if (wallet is Bip39HDWallet && wallet is! BCashInterface) {
-        DerivePathType? type;
-        if (wallet.isViewOnly &&
-            wallet is ExtendedKeysInterface &&
-            wallet.viewOnlyType != .spark) {
-          final voData =
-              await wallet.getViewOnlyWalletData()
-                  as ExtendedKeysViewOnlyWalletData;
-          for (final t in wallet.cryptoCurrency.supportedDerivationPathTypes) {
-            final testPath = wallet.cryptoCurrency.constructDerivePath(
-              derivePathType: t,
-              chain: 0,
-              index: 0,
-            );
-            if (testPath.startsWith(voData.xPubs.first.path)) {
-              type = t;
-              break;
+      Future<Address?> generate() async {
+        final Address? address;
+        if (wallet is Bip39HDWallet && wallet is! BCashInterface) {
+          DerivePathType? type;
+          if (wallet.isViewOnly &&
+              wallet is ExtendedKeysInterface &&
+              wallet.viewOnlyType != .spark) {
+            final voData =
+                await wallet.getViewOnlyWalletData()
+                    as ExtendedKeysViewOnlyWalletData;
+            for (final t
+                in wallet.cryptoCurrency.supportedDerivationPathTypes) {
+              final testPath = wallet.cryptoCurrency.constructDerivePath(
+                derivePathType: t,
+                chain: 0,
+                index: 0,
+              );
+              if (testPath.startsWith(voData.xPubs.first.path)) {
+                type = t;
+                break;
+              }
             }
+          } else {
+            type = DerivePathType.values.firstWhere(
+              (e) => e.getAddressType() == selected,
+            );
           }
-        } else {
-          type = DerivePathType.values.firstWhere(
-            (e) => e.getAddressType() == _walletAddressTypes[_currentIndex],
+
+          if (!mounted) return null;
+          hd?.accountSession.requireSource(captured);
+          final isar = ref.read(mainDBProvider).isar;
+          final info = ref.read(pWalletInfo(walletId));
+          address = await wallet.generateNextReceivingAddress(
+            derivePathType: type!,
           );
+          hd?.accountSession.requireSource(captured);
+          await isar.writeTxn(() async {
+            await isar.addresses.put(address!);
+          });
+          hd?.accountSession.requireSource(captured);
+          if (hd is! HDAccountsInterface || hd.isPrimarySource) {
+            await info.updateReceivingAddress(
+              newAddress: address.value,
+              isar: isar,
+            );
+          }
+          if (hd is HDAccountsInterface) await hd.refreshAccounts();
+        } else {
+          await wallet.generateNewReceivingAddress();
+          address = null;
         }
 
-        address = await wallet.generateNextReceivingAddress(
-          derivePathType: type!,
-        );
-        final isar = ref.read(mainDBProvider).isar;
-        await isar.writeTxn(() async {
-          await isar.addresses.put(address!);
-        });
-        final info = ref.read(pWalletInfo(walletId));
-        await info.updateReceivingAddress(
-          newAddress: address.value,
-          isar: isar,
-        );
-      } else {
-        await wallet.generateNewReceivingAddress();
-        address = null;
+        return address;
       }
 
-      shouldPop = true;
-
-      if (mounted) {
-        Navigator.of(context)
-            .popUntil(ModalRoute.withName(ReceiveView.routeName));
-
+      final generated = await showLoading<Address?>(
+        whileFutureAlt: generate,
+        context: context,
+        rootNavigator: true,
+        message: 'Generating address',
+        onException: (_) {
+          if (mounted && identical(hd?.accountSession.source, captured)) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Could not generate a receiving address.'),
+              ),
+            );
+          }
+        },
+      );
+      if (!mounted || !identical(hd?.accountSession.source, captured)) return;
+      if (hd is HDAccountsInterface && captured != null) {
+        ref.refresh(pTypedAccountAddress((source: captured, type: selected)));
+      } else if (accounts == null) {
         setState(() {
-          _addressMap[_walletAddressTypes[_currentIndex]] =
-              address?.value ?? ref.read(pWalletReceivingAddress(walletId));
+          _addressMap[selected] =
+              generated?.value ?? ref.read(pAccountReceivingAddress(walletId));
         });
       }
     }
@@ -300,7 +312,10 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
       _slatepackTerms = wallet.slatepackTerms;
       _slatepackWallet = wallet;
     }
+    final accountWallet = ref.read(pWalletAccounts(walletId))?.wallet;
     supportsMweb =
+        (accountWallet is! HDAccountsInterface ||
+            accountWallet.isPrimarySource) &&
         wallet is MwebInterface &&
         !wallet.info.isViewOnly &&
         wallet.info.isMwebEnabled;
@@ -345,13 +360,19 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
       _walletAddressTypes.removeWhere((e) => e == AddressType.p2pkh);
     }
 
-    _addressMap[_walletAddressTypes[_currentIndex]] = ref.read(
-      pWalletReceivingAddress(walletId),
+    _addressMap[accountWallet is HDAccountsInterface
+        ? wallet.info.mainAddressType
+        : _walletAddressTypes[_currentIndex]] = ref.read(
+      pAccountReceivingAddress(walletId),
     );
 
     if (_showMultiType) {
       for (final type in _walletAddressTypes) {
-        _addressSubMap[type] = _sub(type);
+        if (ref.read(pWalletAccounts(walletId))?.wallet
+                is! HDAccountsInterface ||
+            type == AddressType.mweb) {
+          _addressSubMap[type] = _sub(type);
+        }
       }
     }
 
@@ -379,32 +400,30 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
 
     final ticker = widget.tokenContract?.symbol ?? coin.ticker;
 
-    ref.listen(pWalletInfo(walletId), (prev, next) {
-      if (prev?.isMwebEnabled != next.isMwebEnabled) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) {
-            const type = AddressType.mweb;
-            setState(() {
-              supportsMweb = next.isMwebEnabled;
-
-              if (supportsMweb && !_walletAddressTypes.contains(type)) {
-                _walletAddressTypes.insert(0, type);
-
-                _addressSubMap[type] = _sub(type);
-              } else {
-                _walletAddressTypes.remove(type);
-                _addressSubMap[type]?.cancel();
-                _addressSubMap.remove(type);
-              }
-
-              if (_currentIndex >= _walletAddressTypes.length) {
-                _currentIndex = _walletAddressTypes.length - 1;
-              }
-            });
-          }
-        });
+    final walletState = ref.watch(pWallets).getWallet(walletId);
+    final mweb =
+        walletState is MwebInterface &&
+        !walletState.info.isViewOnly &&
+        ref.watch(pAccountMweb(walletId));
+    if (supportsMweb != mweb) {
+      // Keep the selected transparent address type across account changes.
+      const type = AddressType.mweb;
+      final previous = _walletAddressTypes[_currentIndex];
+      supportsMweb = mweb;
+      if (mweb) {
+        _walletAddressTypes.insert(0, type);
+        _addressSubMap[type] = _sub(type);
+      } else {
+        _walletAddressTypes.remove(type);
+        _addressSubMap.remove(type)?.cancel();
+        _addressMap.remove(type);
       }
+      _currentIndex = _walletAddressTypes.contains(previous)
+          ? _walletAddressTypes.indexOf(previous)
+          : 0;
+    }
 
+    ref.listen(pWalletInfo(walletId), (prev, next) {
       if (prev?.isLegacyAddressesEnabled != next.isLegacyAddressesEnabled) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
@@ -412,7 +431,10 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
             setState(() {
               if (!_walletAddressTypes.contains(type)) {
                 _walletAddressTypes.insert(0, type);
-                _addressSubMap[type] = _sub(type);
+                if (ref.read(pWalletAccounts(walletId))?.wallet
+                    is! HDAccountsInterface) {
+                  _addressSubMap[type] = _sub(type);
+                }
               } else {
                 _walletAddressTypes.remove(type);
                 _addressSubMap[type]?.cancel();
@@ -428,11 +450,39 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
       }
     });
 
+    final account = ref.watch(pWalletAccounts(walletId));
+    if (account != null && !account.canReceive) {
+      return AccountRequired(walletId, desktop: false, receive: true);
+    }
     final String address;
-    if (_showMultiType) {
-      address = _addressMap[_walletAddressTypes[_currentIndex]]!;
+    final selectedType = _walletAddressTypes[_currentIndex];
+    if (account?.wallet is HDAccountsInterface &&
+        selectedType != AddressType.mweb) {
+      final request = (source: account!.source!, type: selectedType);
+      final typed = ref.watch(pTypedAccountAddress(request));
+      final value = typed.asData?.value;
+      if (value == null) {
+        final body = Center(
+          child: typed is AsyncError<String>
+              ? TextButton(
+                  onPressed: () => ref.refresh(pTypedAccountAddress(request)),
+                  child: const Text('Retry loading address'),
+                )
+              : const CircularProgressIndicator(),
+        );
+        return Scaffold(appBar: AppBar(), body: body);
+      }
+      address = value;
+    } else if (account != null && selectedType != AddressType.mweb) {
+      address = account.selected!.receivingAddress;
+    } else if (_showMultiType) {
+      final cached = _addressMap[selectedType];
+      if (cached == null || cached == '[No address yet]') {
+        return const Center(child: CircularProgressIndicator());
+      }
+      address = cached;
     } else {
-      address = ref.watch(pWalletReceivingAddress(walletId));
+      address = ref.watch(pAccountReceivingAddress(walletId));
     }
 
     final wallet = ref.watch(
@@ -664,7 +714,9 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
                               Row(
                                 children: [
                                   Text(
-                                    "Your $ticker address",
+                                    account == null
+                                        ? "Your $ticker address"
+                                        : accountName(account.selected!),
                                     style: STextStyles.itemSubtitle(context),
                                   ),
                                   const Spacer(),

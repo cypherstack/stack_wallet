@@ -17,6 +17,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:isar_community/isar.dart';
 
+import '../../../providers/wallet/wallet_accounts.dart';
+import '../../../pages/wallet_view/sub_widgets/wallet_accounts.dart';
 import '../../../db/sqlite/firo_cache.dart';
 import '../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../../models/isar/models/isar_models.dart';
@@ -286,14 +288,17 @@ class _DesktopWalletViewState extends ConsumerState<DesktopWalletView> {
               children: [
                 SizedBox(
                   width: sendReceiveColumnWidth,
-                  child: Text(
-                    "My wallet",
-                    style: STextStyles.desktopTextExtraSmall(context).copyWith(
-                      color: Theme.of(context)
-                          .extension<StackColors>()!
-                          .textFieldActiveSearchIconLeft,
-                    ),
-                  ),
+                  child: ref.watch(pWalletAccounts(widget.walletId)) != null
+                      ? WalletAccountSelector(widget.walletId)
+                      : Text(
+                          "My wallet",
+                          style: STextStyles.desktopTextExtraSmall(context)
+                              .copyWith(
+                                color: Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .textFieldActiveSearchIconLeft,
+                              ),
+                        ),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -351,7 +356,15 @@ class _DesktopWalletViewState extends ConsumerState<DesktopWalletView> {
                 children: [
                   SizedBox(
                     width: sendReceiveColumnWidth,
-                    child: MyWallet(walletId: widget.walletId),
+                    child: MyWallet(
+                      key: ValueKey(
+                        ref.watch(
+                          pWalletAccounts(widget.walletId)
+                              .select((state) => state?.source),
+                        ),
+                      ),
+                      walletId: widget.walletId,
+                    ),
                   ),
                   const SizedBox(width: 16),
                   Expanded(
@@ -405,11 +418,7 @@ class DesktopWalletHeaderRow extends ConsumerWidget {
             ),
 
           if (wallet is! FiroWallet)
-            wallet is MwebInterface &&
-                    ref.watch(
-                      pWalletInfo(wallet.walletId)
-                          .select((s) => s.isMwebEnabled),
-                    )
+            wallet is MwebInterface && ref.watch(pAccountMweb(wallet.walletId))
                 ? MwebDesktopWalletSummary(
                     walletId: wallet.walletId,
                     initialSyncStatus: wallet.refreshMutex.isLocked

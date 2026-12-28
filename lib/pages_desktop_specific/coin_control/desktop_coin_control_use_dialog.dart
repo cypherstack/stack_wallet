@@ -15,6 +15,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:isar_community/isar.dart';
 
+import '../../providers/wallet/wallet_accounts.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
+import '../../wallets/models/account_activity.dart';
 import '../../db/isar/main_db.dart';
 import '../../models/input.dart';
 import '../../models/isar/models/blockchain_data/utxo.dart';
@@ -45,6 +48,27 @@ import 'utxo_row.dart';
 final desktopUseUTXOs = StateProvider((ref) => <UTXO>{});
 final pDesktopUseUTXOs = Provider(
   (ref) => ref.watch(desktopUseUTXOs).map((e) => StandardInput(e)).toSet(),
+);
+
+final _selectionSource = StateProvider<AccountSource?>((_) => null);
+final pDesktopAccountOutputs = Provider.autoDispose.family<Set<UTXO>, String>((
+  ref,
+  id,
+) {
+  final accounts = ref.watch(pWalletAccounts(id));
+  final outputs = ref.watch(desktopUseUTXOs);
+  if (accounts == null) return outputs.where((o) => o.walletId == id).toSet();
+  if (!accounts.canSpend ||
+      !identical(accounts.source, ref.watch(_selectionSource)))
+    return {};
+  return outputs.where((o) => o.accountRef == accounts.source!.ref).toSet();
+});
+
+final pDesktopAccountInputs = Provider.autoDispose.family(
+  (ref, String id) => ref
+      .watch(pDesktopAccountOutputs(id))
+      .map((e) => StandardInput(e))
+      .toSet(),
 );
 
 class DesktopCoinControlUseDialog extends ConsumerStatefulWidget {
@@ -80,8 +104,12 @@ class _DesktopCoinControlUseDialogState
   CCSortDescriptor _sort = CCSortDescriptor.age;
 
   bool selectedChanged(Set<UTXO> newSelected) {
-    if (ref.read(desktopUseUTXOs).length != newSelected.length) return true;
-    return !ref.read(desktopUseUTXOs).containsAll(newSelected);
+    if (ref.read(pDesktopAccountOutputs(widget.walletId)).length !=
+        newSelected.length)
+      return true;
+    return !ref
+        .read(pDesktopAccountOutputs(widget.walletId))
+        .containsAll(newSelected);
   }
 
   @override
@@ -89,7 +117,11 @@ class _DesktopCoinControlUseDialogState
     _searchController = TextEditingController();
     coin = ref.read(pWalletCoin(widget.walletId));
 
-    for (final utxo in ref.read(desktopUseUTXOs)) {
+    final accounts = ref.read(pWalletAccounts(widget.walletId));
+    for (final utxo in ref.read(pDesktopAccountOutputs(widget.walletId))) {
+      if (accounts != null &&
+          (accounts.source == null || utxo.accountRef != accounts.source!.ref))
+        continue;
       final data = UtxoRowData(utxo.id, true);
       _selectedUTXOs.add(utxo);
       _selectedUTXOsData.add(data);
@@ -105,8 +137,21 @@ class _DesktopCoinControlUseDialogState
     super.dispose();
   }
 
+  AccountSource? _source;
   @override
   Widget build(BuildContext context) {
+    final accounts = ref.watch(pWalletAccounts(widget.walletId));
+    if (accounts != null) {
+      _source ??= accounts.source;
+      if (!accounts.canSpend || !identical(_source, accounts.source)) {
+        return Scaffold(
+          appBar: AppBar(),
+          body: const Center(
+            child: Text("Choose a spending account and reopen coin control."),
+          ),
+        );
+      }
+    }
     debugPrint("BUILD: $runtimeType");
 
     final locale = ref.watch(
@@ -133,6 +178,15 @@ class _DesktopCoinControlUseDialogState
         locale: locale,
         cryptoCurrency: coin,
       );
+    }
+
+    if (accounts != null) {
+      final source = accounts.source!.ref;
+      bool owned(int id) =>
+          MainDB.instance.isar.utxos.getSync(id)?.accountRef == source;
+      _list = _list?.where(owned).toList();
+      _map = _map?.map((key, ids) => MapEntry(key, ids.where(owned).toList()))
+        ?..removeWhere((_, ids) => ids.isEmpty);
     }
 
     final Amount selectedSum = _selectedUTXOs
@@ -563,6 +617,7 @@ class _DesktopCoinControlUseDialogState
                           buttonHeight: ButtonHeight.l,
                           label: "Apply",
                           onPressed: () {
+                            ref.read(_selectionSource.state).state = _source;
                             ref.read(desktopUseUTXOs.state).state =
                                 _selectedUTXOs;
 

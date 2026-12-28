@@ -17,6 +17,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:isar_community/isar.dart';
 
+import '../../providers/wallet/wallet_accounts.dart';
+import '../wallet_view/sub_widgets/wallet_accounts.dart';
 import '../../models/input.dart';
 import '../../models/isar/models/isar_models.dart';
 import '../../models/isar/models/transaction_note.dart';
@@ -168,6 +170,11 @@ class _ConfirmTransactionViewState
   }
 
   Future<void> _attemptSend(BuildContext context) async {
+    final accounts = ref.read(pWalletAccounts(walletId));
+    if (accounts != null &&
+        (!accounts.canSpend ||
+            !identical(accounts.source, widget.txData.accountSource)))
+      return;
     final wallet = ref.read(pWallets).getWallet(walletId);
     final coin = wallet.info.coin;
 
@@ -499,6 +506,12 @@ class _ConfirmTransactionViewState
 
   @override
   Widget build(BuildContext context) {
+    final accounts = ref.watch(pWalletAccounts(walletId));
+    if (accounts != null &&
+        (!accounts.canSpend ||
+            !identical(accounts.source, widget.txData.accountSource))) {
+      return AccountRequired(walletId, desktop: isDesktop, stale: true);
+    }
     final coin = ref.watch(pWalletCoin(walletId));
     final sentRecipients = [
       for (final e in widget.txData.recipients ?? <TxRecipient>[])
@@ -654,6 +667,15 @@ class _ConfirmTransactionViewState
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: isDesktop ? MainAxisSize.min : MainAxisSize.max,
           children: [
+            if (accounts != null) ...[
+              Text('From ${accountName(accounts.selected!)}'),
+              for (final account in accounts.accounts)
+                if (sentRecipients.any(
+                  (r) => r.address == account.receivingAddress,
+                ))
+                  Text('To ${accountName(account)}'),
+              const SizedBox(height: 12),
+            ],
             if (!isDesktop)
               Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

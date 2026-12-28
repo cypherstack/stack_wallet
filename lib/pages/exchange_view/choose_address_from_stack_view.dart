@@ -12,6 +12,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../providers/wallet/wallet_accounts.dart';
+import '../wallet_view/sub_widgets/wallet_accounts.dart';
 import '../../providers/providers.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
@@ -143,6 +145,12 @@ class _WalletAddressSelectCardState
   Widget build(BuildContext context) {
     final coin = ref.watch(pWalletCoin(widget.walletId));
 
+    final accounts = ref.watch(pWalletAccounts(widget.walletId));
+    if (accounts != null && !accounts.canReceive)
+      return WalletAccountSelector(widget.walletId);
+    final label = accounts == null
+        ? ref.watch(pWalletName(widget.walletId))
+        : "${ref.watch(pWalletName(widget.walletId))} • ${accountName(accounts.selected!)}";
     if (coin is! Firo) {
       return RawMaterialButton(
         splashColor: Theme.of(context).extension<StackColors>()!.highlight,
@@ -160,9 +168,10 @@ class _WalletAddressSelectCardState
           final data = (
             walletId: widget.walletId,
             address:
+                accounts?.selected?.receivingAddress ??
                 (await wallet.getCurrentReceivingAddress())?.value ??
                 wallet.info.cachedReceivingAddress,
-            walletName: wallet.info.name,
+            walletName: label,
           );
 
           if (context.mounted) {
@@ -180,7 +189,7 @@ class _WalletAddressSelectCardState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      ref.watch(pWalletName(widget.walletId)),
+                      label,
                       style: STextStyles.titleBold12(context),
                       overflow: TextOverflow.ellipsis,
                     ),

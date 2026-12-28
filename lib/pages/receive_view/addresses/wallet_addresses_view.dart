@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:isar_community/isar.dart';
 import 'package:tuple/tuple.dart';
 
+import '../../../providers/wallet/wallet_accounts.dart';
 import '../../../db/isar/main_db.dart';
 import '../../../models/isar/models/isar_models.dart';
 import '../../../themes/stack_colors.dart';
@@ -82,24 +83,23 @@ class _WalletAddressesViewState extends ConsumerState<WalletAddressesView> {
           .findAll();
     }
 
-    final labels =
-        await MainDB.instance
-            .getAddressLabels(widget.walletId)
-            .filter()
-            .group(
-              (q) => q
-                  .valueContains(term, caseSensitive: false)
-                  .or()
-                  .addressStringContains(term, caseSensitive: false)
-                  .or()
-                  .group(
-                    (q) => q.tagsIsNotNull().and().tagsElementContains(
-                      term,
-                      caseSensitive: false,
-                    ),
-                  ),
-            )
-            .findAll();
+    final labels = await MainDB.instance
+        .getAddressLabels(widget.walletId)
+        .filter()
+        .group(
+          (q) => q
+              .valueContains(term, caseSensitive: false)
+              .or()
+              .addressStringContains(term, caseSensitive: false)
+              .or()
+              .group(
+                (q) => q.tagsIsNotNull().and().tagsElementContains(
+                  term,
+                  caseSensitive: false,
+                ),
+              ),
+        )
+        .findAll();
 
     if (labels.isEmpty) {
       return [];
@@ -160,33 +160,43 @@ class _WalletAddressesViewState extends ConsumerState<WalletAddressesView> {
   @override
   Widget build(BuildContext context) {
     final coin = ref.watch(pWalletCoin(widget.walletId));
+    final accounts = ref.watch(pWalletAccounts(widget.walletId));
+    final source = accounts?.source;
+    final ids = accounts == null
+        ? _search(_searchString)
+        : source == null
+        ? Future.value(<int>[])
+        : ref
+              .watch(pAccountAddresses(source).future)
+              .then(
+                (addresses) => [for (final address in addresses) address.id],
+              );
 
     return ConditionalParent(
       condition: !isDesktop,
-      builder:
-          (child) => Background(
-            child: Scaffold(
-              backgroundColor:
-                  Theme.of(context).extension<StackColors>()!.background,
-              appBar: AppBar(
-                backgroundColor:
-                    Theme.of(
-                      context,
-                    ).extension<StackColors>()!.backgroundAppBar,
-                leading: AppBarBackButton(
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                  },
-                ),
-                titleSpacing: 0,
-                title: Text(
-                  "Wallet addresses",
-                  style: STextStyles.navBarTitle(context),
-                ),
-              ),
-              body: Padding(padding: const EdgeInsets.all(16), child: child),
+      builder: (child) => Background(
+        child: Scaffold(
+          backgroundColor: Theme.of(context)
+              .extension<StackColors>()!
+              .background,
+          appBar: AppBar(
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .backgroundAppBar,
+            leading: AppBarBackButton(
+              onPressed: () {
+                Navigator.of(context).pop();
+              },
+            ),
+            titleSpacing: 0,
+            title: Text(
+              "Wallet addresses",
+              style: STextStyles.navBarTitle(context),
             ),
           ),
+          body: Padding(padding: const EdgeInsets.all(16), child: child),
+        ),
+      ),
       child: SafeArea(
         child: Column(
           children: [
@@ -260,29 +270,34 @@ class _WalletAddressesViewState extends ConsumerState<WalletAddressesView> {
             // ),
             Expanded(
               child: FutureBuilder(
-                future: _search(_searchString),
+                key: ValueKey(accounts?.source),
+                future: ids,
                 builder: (context, AsyncSnapshot<List<int>> snapshot) {
+                  if (snapshot.hasError) {
+                    return const Center(
+                      child: Text('Could not load wallet addresses.'),
+                    );
+                  }
                   if (snapshot.connectionState == ConnectionState.done &&
                       snapshot.data != null) {
                     // listview
                     return ListView.separated(
                       itemCount: snapshot.data!.length,
                       separatorBuilder: (_, __) => Container(height: 10),
-                      itemBuilder:
-                          (_, index) => AddressCard(
-                            walletId: widget.walletId,
-                            addressId: snapshot.data![index],
-                            coin: coin,
-                            onPressed: () {
-                              Navigator.of(context).pushNamed(
-                                AddressDetailsView.routeName,
-                                arguments: Tuple2(
-                                  snapshot.data![index],
-                                  widget.walletId,
-                                ),
-                              );
-                            },
-                          ),
+                      itemBuilder: (_, index) => AddressCard(
+                        walletId: widget.walletId,
+                        addressId: snapshot.data![index],
+                        coin: coin,
+                        onPressed: () {
+                          Navigator.of(context).pushNamed(
+                            AddressDetailsView.routeName,
+                            arguments: Tuple2(
+                              snapshot.data![index],
+                              widget.walletId,
+                            ),
+                          );
+                        },
+                      ),
                     );
                   } else {
                     return const Center(

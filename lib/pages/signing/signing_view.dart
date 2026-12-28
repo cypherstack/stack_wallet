@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../providers/wallet/wallet_accounts.dart';
+import '../wallet_view/sub_widgets/wallet_accounts.dart';
 import '../../providers/global/wallets_provider.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/text_styles.dart';
@@ -31,7 +33,9 @@ class _SigningViewState extends ConsumerState<SigningView> {
     debugPrint("BUILD: $runtimeType");
 
     // keep auto dispose providers alive
-    ref.listen(pSignIsValid, (_, __) {});
+    final account = ref.watch(pWalletAccounts(widget.walletId));
+    final scope = (walletId: widget.walletId, source: account?.source);
+    ref.listen(pSignIsValid(scope), (_, __) {});
     ref.listen(pVerifyIsValid, (_, __) {});
     final wallet = ref.watch(pWallets).getWallet(widget.walletId);
     final viewOnly = wallet is ViewOnlyOptionInterface && wallet.isViewOnly;
@@ -61,10 +65,10 @@ class _SigningViewState extends ConsumerState<SigningView> {
         titles: [if (!viewOnly) "Sign message", "Verify message"],
         children: [
           if (!viewOnly)
-            SignMessageForm(
-              key: const Key("_SignMessageFormKey"),
-              walletId: widget.walletId,
-            ),
+            if (account != null && !account.canSpend)
+              WalletAccountSelector(widget.walletId)
+            else
+              SignMessageForm(key: ValueKey(scope), walletId: widget.walletId),
           VerifyMessageForm(
             key: const Key("_VerifyMessageFormKey"),
             walletId: widget.walletId,

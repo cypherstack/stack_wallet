@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../../providers/wallet/wallet_accounts.dart';
 import '../../../providers/providers.dart';
 import '../../../providers/wallet/public_private_balance_state_provider.dart';
 import '../../../providers/wallet/wallet_balance_toggle_state_provider.dart';
@@ -64,7 +65,7 @@ class WalletSummaryInfo extends ConsumerWidget {
     debugPrint("BUILD: $runtimeType");
 
     final coin = ref.watch(pWalletCoin(walletId));
-    final balance = ref.watch(pWalletBalance(walletId));
+    final balance = ref.watch(pAccountDisplayBalance(walletId));
 
     final locale = ref.watch(
       localeServiceChangeNotifierProvider.select((value) => value.locale),
@@ -94,22 +95,21 @@ class WalletSummaryInfo extends ConsumerWidget {
 
     final bool toggleBalance;
 
-    if (coin is Firo || ref.watch(pWalletInfo(walletId)).isMwebEnabled) {
+    if (coin is Firo || ref.watch(pAccountMweb(walletId))) {
       toggleBalance = false;
       final type = ref.watch(publicPrivateBalanceStateProvider.state).state;
       title =
           "${_showAvailable ? "Available" : "Full"} ${type.name.capitalize()} balance";
       switch (type) {
         case BalanceType.private:
-          final balance =
-              coin is Firo
-                  ? ref.watch(pWalletBalanceTertiary(walletId))
-                  : ref.watch(pWalletBalanceSecondary(walletId));
+          final balance = coin is Firo
+              ? ref.watch(pWalletBalanceTertiary(walletId))
+              : ref.watch(pWalletBalanceSecondary(walletId));
           balanceToShow = _showAvailable ? balance.spendable : balance.total;
           break;
 
         case BalanceType.public:
-          final balance = ref.watch(pWalletBalance(walletId));
+          final balance = ref.watch(pAccountDisplayBalance(walletId));
           balanceToShow = _showAvailable ? balance.spendable : balance.total;
           break;
       }
@@ -122,23 +122,21 @@ class WalletSummaryInfo extends ConsumerWidget {
     List<int>? imageBytes;
 
     if (coin is Banano) {
-      imageBytes =
-          (ref.watch(pWallets).getWallet(walletId) as BananoWallet)
-              .getMonkeyImageBytes();
+      imageBytes = (ref.watch(pWallets).getWallet(walletId) as BananoWallet)
+          .getMonkeyImageBytes();
     }
 
     return ConditionalParent(
       condition: imageBytes != null,
-      builder:
-          (child) => Stack(
-            children: [
-              Positioned.fill(
-                left: 150.0,
-                child: SvgPicture.memory(Uint8List.fromList(imageBytes!)),
-              ),
-              child,
-            ],
+      builder: (child) => Stack(
+        children: [
+          Positioned.fill(
+            left: 150.0,
+            child: SvgPicture.memory(Uint8List.fromList(imageBytes!)),
           ),
+          child,
+        ],
+      ),
       child: Row(
         children: [
           Expanded(
@@ -151,12 +149,14 @@ class WalletSummaryInfo extends ConsumerWidget {
                       if (ref.read(walletBalanceToggleStateProvider) ==
                           WalletBalanceToggleState.available) {
                         ref
-                            .read(walletBalanceToggleStateProvider.notifier)
-                            .state = WalletBalanceToggleState.full;
+                                .read(walletBalanceToggleStateProvider.notifier)
+                                .state =
+                            WalletBalanceToggleState.full;
                       } else {
                         ref
-                            .read(walletBalanceToggleStateProvider.notifier)
-                            .state = WalletBalanceToggleState.available;
+                                .read(walletBalanceToggleStateProvider.notifier)
+                                .state =
+                            WalletBalanceToggleState.available;
                       }
                     } else {
                       showSheet(context);
@@ -167,20 +167,18 @@ class WalletSummaryInfo extends ConsumerWidget {
                       Text(
                         title,
                         style: STextStyles.subtitle500(context).copyWith(
-                          color:
-                              Theme.of(
-                                context,
-                              ).extension<StackColors>()!.textFavoriteCard,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .textFavoriteCard,
                         ),
                       ),
                       if (!toggleBalance) ...[
                         const SizedBox(width: 4),
                         SvgPicture.asset(
                           Assets.svg.chevronDown,
-                          color:
-                              Theme.of(
-                                context,
-                              ).extension<StackColors>()!.textFavoriteCard,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .textFavoriteCard,
                           width: 8,
                           height: 4,
                         ),
@@ -210,10 +208,9 @@ class WalletSummaryInfo extends ConsumerWidget {
                     ref.watch(pAmountFormatter(coin)).format(balanceToShow),
                     style: STextStyles.pageTitleH1(context).copyWith(
                       fontSize: 24,
-                      color:
-                          Theme.of(
-                            context,
-                          ).extension<StackColors>()!.textFavoriteCard,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .textFavoriteCard,
                     ),
                   ),
                 ),
@@ -221,10 +218,9 @@ class WalletSummaryInfo extends ConsumerWidget {
                   Text(
                     "${(price.value * balanceToShow.decimal).toAmount(fractionDigits: 2).fiatString(locale: locale)} $baseCurrency",
                     style: STextStyles.subtitle500(context).copyWith(
-                      color:
-                          Theme.of(
-                            context,
-                          ).extension<StackColors>()!.textFavoriteCard,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .textFavoriteCard,
                     ),
                   ),
               ],

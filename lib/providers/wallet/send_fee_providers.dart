@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'wallet_accounts.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import '../../models/paymint/fee_object_model.dart';
 import '../../services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import '../../services/event_bus/global_event_bus.dart';
@@ -30,6 +32,7 @@ typedef _FeeKey = ({
   bool isSpark,
   String? opReturnData,
   Object spendable,
+  AccountSource? source,
 });
 
 class _Request<T extends Object> {
@@ -111,7 +114,12 @@ class SendFeeRates {
   _FeeKey _key(Reader read, FeeRateType feeRateType, Amount? amount) {
     final isSpark = _isSparkFee(coin, read(publicPrivateBalanceStateProvider));
     final balance = isSpark ? pWalletBalanceTertiary : pWalletBalance;
-    final spendable = read(balance(_walletId)).spendable;
+    final scope = _wallet is AccountsInterface
+        ? read(pWalletAccounts(_walletId))
+        : null;
+    final spendable = scope == null
+        ? read(balance(_walletId)).spendable
+        : read(pAccountSendBalance(_walletId)).spendable;
     return (
       feeRateType: feeRateType,
       amount:
@@ -120,6 +128,7 @@ class SendFeeRates {
               amount.raw == BigInt.zero
           ? null
           : amount,
+      source: scope?.source,
       isSpark: isSpark,
       opReturnData: coin is Firo && !isSpark ? _opReturnData?.call() : null,
       // The fee depends on the coins the wallet can spend, or only on having
@@ -154,11 +163,23 @@ class SendFeeRates {
       FeeRateType.slow => rates.slow,
       _ => rates.medium,
     };
-    final byRate = (feeRate, key.amount, key.opReturnData, key.spendable);
+    if (wallet is AccountsInterface) {
+      (wallet as AccountsInterface).accountSession.requireSource(key.source);
+    }
+    final byRate = (
+      feeRate,
+      key.amount,
+      key.opReturnData,
+      key.spendable,
+      key.source,
+    );
     final known = _feesByRate[byRate];
     if (known != null) return known;
 
     final fee = await _logged(() => feeWallet.estimateFeeFor(amount, feeRate));
+    if (wallet is AccountsInterface) {
+      (wallet as AccountsInterface).accountSession.requireSource(key.source);
+    }
     final opReturnData = key.opReturnData ?? "";
     final opReturnFee = wallet is FiroWallet && opReturnData.isNotEmpty
         ? wallet.estimateTxFee(

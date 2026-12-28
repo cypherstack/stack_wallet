@@ -14,6 +14,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:isar_community/isar.dart';
 
+import '../../../../providers/wallet/wallet_accounts.dart';
+import '../../../../wallets/models/account_activity.dart';
 import '../../../../models/isar/models/blockchain_data/transaction.dart';
 import '../../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../../../providers/db/main_db_provider.dart';
@@ -150,7 +152,11 @@ class _TransactionsV2ListState extends ConsumerState<TransactionsV2List> {
 
   @override
   Widget build(BuildContext context) {
+    final scope = ref.watch(
+      pWalletAccounts(widget.walletId).select((s) => s?.source),
+    );
     return FutureBuilder(
+      key: ValueKey(scope),
       future: _query.findAll(),
       builder: (fbContext, AsyncSnapshot<List<TransactionV2>> snapshot) {
         if (snapshot.connectionState == ConnectionState.done &&
@@ -167,10 +173,16 @@ class _TransactionsV2ListState extends ConsumerState<TransactionsV2List> {
             ],
           );
         }
-        if (_transactions.isEmpty) {
+        final projected = scope == null
+            ? _transactions
+            : _transactions
+                  .map((tx) => tx.forAccount(scope.ref))
+                  .whereType<TransactionV2>()
+                  .toList();
+        if (projected.isEmpty) {
           return const NoTransActionsFound();
         } else {
-          _transactions.sort((a, b) {
+          projected.sort((a, b) {
             final compare = b.timestamp.compareTo(a.timestamp);
             if (compare == 0) {
               return b.id.compareTo(a.id);
@@ -178,7 +190,7 @@ class _TransactionsV2ListState extends ConsumerState<TransactionsV2List> {
             return compare;
           });
 
-          final _txns = _processData(_transactions);
+          final _txns = _processData(projected);
 
           return RefreshIndicator(
             onRefresh: () async {

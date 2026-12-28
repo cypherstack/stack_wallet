@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../providers/wallet/wallet_accounts.dart';
+import '../../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import '../../../models/isar/models/isar_models.dart';
 import '../../../providers/global/wallets_provider.dart';
 import '../../../themes/stack_colors.dart';
@@ -53,12 +55,14 @@ final class _SignState {
       "_SignState(address: $address, message: $message, signature: $signature)";
 }
 
-final _pSignState = StateProvider.autoDispose((ref) {
-  return _SignState(address: null, message: "", signature: "");
-});
+typedef SignScope = ({String walletId, AccountSource? source});
 
-final pSignIsValid = Provider.autoDispose(
-  (ref) => ref.watch(_pSignState).isValid,
+final _signState = StateProvider.autoDispose.family<_SignState, SignScope>(
+  (ref, scope) => _SignState(address: null, message: "", signature: ""),
+);
+
+final pSignIsValid = Provider.autoDispose.family<bool, SignScope>(
+  (ref, scope) => ref.watch(_signState(scope)).isValid,
 );
 
 class SignMessageForm extends ConsumerStatefulWidget {
@@ -71,6 +75,14 @@ class SignMessageForm extends ConsumerStatefulWidget {
 }
 
 class _SignMessageFormState extends ConsumerState<SignMessageForm> {
+  late final SignScope _scope;
+  bool get _isCurrent =>
+      mounted &&
+      identical(
+        ref.read(pWalletAccounts(widget.walletId))?.source,
+        _scope.source,
+      );
+
   final messageController = TextEditingController();
 
   late final VoidCallback _chooseAddress;
@@ -90,7 +102,11 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
   void initState() {
     super.initState();
 
-    messageController.text = ref.read(_pSignState).message;
+    _scope = (
+      walletId: widget.walletId,
+      source: ref.read(pWalletAccounts(widget.walletId))?.source,
+    );
+    messageController.text = ref.read(_signState(_scope)).message;
 
     _chooseAddress = IfNotAlreadyAsync<void>(() async {
       final Address? address;
@@ -158,11 +174,12 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
         );
       }
 
-      if (address != null &&
-          address.value != ref.read(_pSignState).address?.value &&
+      if (_isCurrent &&
+          address != null &&
+          address.value != ref.read(_signState(_scope)).address?.value &&
           mounted) {
-        ref.read(_pSignState.notifier).state = ref
-            .read(_pSignState)
+        ref.read(_signState(_scope).notifier).state = ref
+            .read(_signState(_scope))
             .copyWithAddress(address)
             .copyWith(signature: "");
       }
@@ -171,7 +188,20 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
     _sign = IfNotAlreadyAsync<void>(() async {
       Exception? ex;
 
-      final state = ref.read(_pSignState);
+      if (!_isCurrent) return;
+      final state = ref.read(_signState(_scope));
+      final source = _scope.source;
+      if (source != null) {
+        final rows = await ref.read(pAccountAddresses(source).future);
+        if (!_isCurrent ||
+            !identical(ref.read(_signState(_scope)), state) ||
+            !rows.any(
+              (a) =>
+                  a.walletId == widget.walletId &&
+                  a.value == state.address?.value,
+            ))
+          return;
+      }
       final signature = await showLoading(
         whileFuture:
             (ref.read(pWallets).getWallet(widget.walletId)
@@ -183,12 +213,13 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
         onException: (e) => ex = e,
       );
 
-      if (!mounted || !identical(ref.read(_pSignState), state)) return;
+      if (!_isCurrent || !identical(ref.read(_signState(_scope)), state))
+        return;
 
       if (ex != null) {
         await showSignVerifyError(ex!, context: context);
       } else if (signature != null) {
-        ref.read(_pSignState.notifier).state = state.copyWith(
+        ref.read(_signState(_scope).notifier).state = state.copyWith(
           signature: signature,
         );
       }
@@ -227,8 +258,8 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
             maxLines: 5,
             onChangedComprehensive: (_) {
               if (mounted) {
-                ref.read(_pSignState.notifier).state = ref
-                    .read(_pSignState)
+                ref.read(_signState(_scope).notifier).state = ref
+                    .read(_signState(_scope))
                     .copyWith(message: messageController.text, signature: "");
               }
             },
@@ -239,7 +270,8 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
             title: "Address",
             titleStyle: _getStyle(context),
             detail:
-                ref.watch(_pSignState.select((s) => s.address))?.value ?? "",
+                ref.watch(_signState(_scope).select((s) => s.address))?.value ??
+                "",
             showEmptyDetail: true,
             detailPlaceholder: "n/a",
             noPadding: Util.isDesktop,
@@ -253,15 +285,18 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
           DetailItem(
             title: "Signature",
             titleStyle: _getStyle(context),
-            detail: ref.watch(_pSignState.select((s) => s.signature)),
+            detail: ref.watch(_signState(_scope).select((s) => s.signature)),
             showEmptyDetail: true,
             detailPlaceholder: "n/a",
             noPadding: Util.isDesktop,
-            button: ref.watch(_pSignState.select((s) => s.signature)).isEmpty
+            button:
+                ref.watch(_signState(_scope).select((s) => s.signature)).isEmpty
                 ? null
                 : Util.isDesktop
-                ? IconCopyButton(data: ref.read(_pSignState).signature)
-                : SimpleCopyButton(data: ref.read(_pSignState).signature),
+                ? IconCopyButton(data: ref.read(_signState(_scope)).signature)
+                : SimpleCopyButton(
+                    data: ref.read(_signState(_scope)).signature,
+                  ),
           ),
 
           const SizedBox(height: 32),
@@ -269,8 +304,8 @@ class _SignMessageFormState extends ConsumerState<SignMessageForm> {
           PrimaryButton(
             buttonHeight: Util.isDesktop ? ButtonHeight.l : null,
             label: "Sign",
-            enabled: ref.watch(pSignIsValid),
-            onPressed: ref.watch(pSignIsValid) ? _sign : null,
+            enabled: ref.watch(pSignIsValid(_scope)),
+            onPressed: ref.watch(pSignIsValid(_scope)) ? _sign : null,
           ),
         ],
       ),
