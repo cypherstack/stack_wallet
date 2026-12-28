@@ -532,7 +532,6 @@ class _ConfirmTransactionViewState
 
   @override
   void dispose() {
-    saveRecipientNameController.dispose();
     unawaited(_torStatusSub?.cancel());
     unawaited(_torPrefSub?.cancel());
     unawaited(
