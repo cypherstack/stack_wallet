@@ -89,13 +89,18 @@ const kEthereumTokenMinGasLimit = 65000;
 /// The gas limit to send with, from a node's [estimate] for the same
 /// transaction. The estimate gets a fifth on top, because the cost can change
 /// before the transaction is mined, except for a plain payment that costs
-/// exactly [kEthereumMinGasLimit]. A [custom] limit is used when it is higher.
-int gasLimitFromEstimate(BigInt estimate, {int? custom}) {
+/// exactly [kEthereumMinGasLimit]. The result is never below [minimum] or a
+/// [custom] limit.
+int gasLimitFromEstimate(
+  BigInt estimate, {
+  int minimum = kEthereumMinGasLimit,
+  int? custom,
+}) {
   final needed = estimate.toInt();
   final limit = needed <= kEthereumMinGasLimit
       ? kEthereumMinGasLimit
       : (needed * 6 / 5).ceil();
-  return custom != null && custom > limit ? custom : limit;
+  return [limit, minimum, custom ?? 0].reduce((a, b) => a > b ? a : b);
 }
 
 // equal to "0x${keccak256("Transfer(address,address,uint256)".toUint8ListFromUtf8).toHex}";

@@ -16,4 +16,14 @@ void main() {
     expect(gasLimitFromEstimate(estimate, custom: 21000), 245520);
     expect(gasLimitFromEstimate(estimate, custom: 300000), 300000);
   });
+
+  test("a token transfer keeps at least the token minimum", () {
+    int limit(int estimate) => gasLimitFromEstimate(
+      BigInt.from(estimate),
+      minimum: kEthereumTokenMinGasLimit,
+    );
+
+    expect(limit(46000), kEthereumTokenMinGasLimit);
+    expect(limit(152225), 182670);
+  });
 }

@@ -686,6 +686,7 @@ class EthereumWallet extends Bip39Wallet with PrivateKeyInterface {
     required eth_wallet.EthereumAddress to,
     eth_wallet.EtherAmount? value,
     Uint8List? data,
+    int minimum = kEthereumMinGasLimit,
     int? custom,
   }) async {
     final estimate = await getEthClient().estimateGas(
@@ -694,7 +695,7 @@ class EthereumWallet extends Bip39Wallet with PrivateKeyInterface {
       value: value,
       data: data,
     );
-    return gasLimitFromEstimate(estimate, custom: custom);
+    return gasLimitFromEstimate(estimate, minimum: minimum, custom: custom);
   }
 
   @override

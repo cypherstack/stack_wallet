@@ -252,6 +252,8 @@ class EthTokenWallet extends Wallet {
       from: myWeb3Address,
       to: _deployedContract.address,
       data: _sendFunction.encodeCall(parameters),
+      // The recipient's balance can become zero before this is mined.
+      minimum: kEthereumTokenMinGasLimit,
       custom: txData.ethEIP1559Fee?.gasLimit,
     );
     final tx = web3dart.Transaction.callContract(
