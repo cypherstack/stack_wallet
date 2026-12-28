@@ -9,6 +9,8 @@ import 'package:stackwallet/pages/receive_view/receive_view.dart';
 import 'package:stackwallet/pages/wallet_view/sub_widgets/wallet_accounts.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_receive.dart';
 import 'package:stackwallet/widgets/qr.dart';
+import 'package:stackwallet/providers/global/locale_provider.dart';
+import 'package:stackwallet/services/locale_service.dart';
 import 'package:stackwallet/providers/global/wallets_provider.dart';
 import 'package:stackwallet/providers/wallet/send_fee_providers.dart';
 import 'package:stackwallet/providers/wallet/wallet_accounts.dart';
@@ -216,6 +218,44 @@ void main() {
       session.select(null);
       await tester.pumpAndSettle();
       expect(find.byType(QR), findsNothing);
+    });
+
+    testWidgets('account labels and localized totals at large text on $view', (
+      tester,
+    ) async {
+      final wallet = _Wallet();
+      final locale = LocaleService()..useDecimalSeparator(',');
+      tester.platformDispatcher.textScaleFactorTestValue = 1.8;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpSendView(
+        tester,
+        wallet: wallet,
+        desktop: view.desktop,
+        overrides: [
+          localeServiceChangeNotifierProvider.overrideWithValue(locale),
+        ],
+        view: WalletAccountSelector(wallet.walletId),
+        balance: testBalance('4.25', 12),
+      );
+      if (!view.desktop) tester.view.physicalSize = const Size(340, 680);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Accounts'));
+      await tester.pumpAndSettle();
+      final aggregate = find.textContaining('4,25');
+      final list = find.descendant(
+        of: find.byType(Dialog),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(aggregate, 150, scrollable: list);
+      await tester.pumpAndSettle();
+      expect(aggregate, findsOneWidget);
+      final second = find.text('Savings (#1)');
+      await tester.scrollUntilVisible(second, 150, scrollable: list);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel(RegExp(r'Savings \(#1\)')), findsWidgets);
+      await tester.tap(second);
+      await tester.pumpAndSettle();
+      expect(wallet.accountSession.selected?.ref.accountId, '1');
     });
 
     testWidgets('selects duplicate labels and creates an account on $view', (
