@@ -33,6 +33,7 @@ import '../../../../wallets/isar/providers/eth/token_balance_provider.dart';
 import '../../../../wallets/isar/providers/solana/current_sol_token_wallet_provider.dart';
 import '../../../../wallets/isar/providers/solana/sol_token_balance_provider.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
+import '../../../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../../../../widgets/hideable_balance.dart';
 import 'desktop_balance_toggle_button.dart';
 
@@ -162,6 +163,12 @@ class _WDesktopWalletSummaryState extends ConsumerState<DesktopWalletSummary> {
       balanceToShow = _showAvailable ? balance.spendable : balance.total;
     }
 
+    // Funds held by unfinished slatepack sends, not in either balance.
+    final wallet = widget.isToken
+        ? null
+        : ref.watch(pWallets).getWallet(walletId);
+    final locked = wallet is SlatepackInterface ? wallet.amountLocked : null;
+
     return Consumer(
       builder: (context, ref, __) {
         return Row(
@@ -193,6 +200,23 @@ class _WDesktopWalletSummaryState extends ConsumerState<DesktopWalletSummary> {
                     iconSize: 16,
                     child: SelectableText(
                       "${Amount.fromDecimal(price.value * balanceToShow.decimal, fractionDigits: 2).fiatString(locale: locale)} $baseCurrency",
+                      style: STextStyles.desktopTextExtraSmall(context)
+                          .copyWith(
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .textSubtitle1,
+                          ),
+                    ),
+                  ),
+                if (locked != null && locked.raw > BigInt.zero)
+                  HideableBalance(
+                    iconColor: Theme.of(context)
+                        .extension<StackColors>()!
+                        .textSubtitle1,
+                    iconSize: 16,
+                    child: SelectableText(
+                      "Locked in unfinished transactions: "
+                      "${ref.watch(pAmountFormatter(coin)).format(locked)}",
                       style: STextStyles.desktopTextExtraSmall(context)
                           .copyWith(
                             color: Theme.of(context)

@@ -124,7 +124,6 @@ class _SolTokenSelectItemState extends ConsumerState<SolTokenSelectItem> {
     }
 
     if (mounted) {
-      unawaited(ref.read(pCurrentSolanaTokenWallet)!.refresh());
       await Navigator.of(context).pushNamed(
         isDesktop ? DesktopSolTokenView.routeName : SolTokenView.routeName,
         arguments: widget.walletId,

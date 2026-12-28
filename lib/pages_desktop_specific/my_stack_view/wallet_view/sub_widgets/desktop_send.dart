@@ -18,28 +18,23 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
-import '../../../../models/epic_slatepack_models.dart';
 import '../../../../models/isar/models/blockchain_data/address.dart';
 import '../../../../models/isar/models/blockchain_data/utxo.dart';
 import '../../../../models/isar/models/contact_entry.dart';
-import '../../../../models/mwc_slatepack_models.dart';
 import '../../../../models/paynym/paynym_account_lite.dart';
 import '../../../../models/send_view_auto_fill_data.dart';
-import '../../../../notifications/show_flush_bar.dart';
 import '../../../../pages/send_view/confirm_transaction_view.dart';
-import '../../../../pages/send_view/frost_ms/recipient.dart';
+import '../../../../pages/send_view/send_form/address.dart';
 import '../../../../pages/send_view/sub_widgets/building_transaction_dialog.dart';
-import '../../../../pages/send_view/sub_widgets/epic_slatepack_dialog.dart';
 import '../../../../pages/send_view/sub_widgets/multi_recipient.dart';
-import '../../../../pages/send_view/sub_widgets/mwc_slatepack_dialog.dart';
-import '../../../../pages/send_view/sub_widgets/transaction_fee_selection_sheet.dart';
+import '../../../../pages/slatepack/slatepack_send_flow.dart';
+import '../../../../pages/slatepack/slatepack_recipient_field.dart';
 import '../../../../providers/providers.dart';
 import '../../../../providers/ui/fee_rate_type_state_provider.dart';
 import '../../../../providers/ui/preview_tx_button_state_provider.dart';
-import '../../../../providers/wallet/desktop_fee_providers.dart';
 import '../../../../providers/wallet/public_private_balance_state_provider.dart';
+import '../../../../providers/wallet/send_fee_providers.dart';
 import '../../../../services/openalias/open_alias_service.dart';
-import '../../../../services/spark_names_service.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/address_utils.dart';
 import '../../../../utilities/amount/amount.dart';
@@ -55,38 +50,33 @@ import '../../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../../utilities/integer_input.dart';
 import '../../../../utilities/logger.dart';
 import '../../../../utilities/prefs.dart';
-import '../../../../utilities/show_loading.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/crypto_currency/crypto_currency.dart';
-import '../../../../wallets/crypto_currency/intermediate/nano_currency.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../wallets/models/tx_data.dart';
-import '../../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../../wallets/wallet/impl/firo_wallet.dart';
-import '../../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../../wallets/wallet/impl/salvium_wallet.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
-import '../../../../wallets/wallet/wallet_mixin_interfaces/spark_interface.dart';
+import '../../../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../../../../widgets/custom_buttons/blue_text_button.dart';
 import '../../../../widgets/desktop/desktop_dialog.dart';
 import '../../../../widgets/desktop/desktop_dialog_close_button.dart';
 import '../../../../widgets/desktop/primary_button.dart';
-import '../../../../widgets/desktop/qr_code_scanner_dialog.dart';
 import '../../../../widgets/desktop/secondary_button.dart';
 import '../../../../widgets/desktop/simple_desktop_dialog.dart';
-import '../../../../widgets/dialogs/firo_exchange_address_dialog.dart';
-import '../../../../widgets/epic_txs_method_toggle.dart';
 import '../../../../widgets/eth_fee_form.dart';
 import '../../../../widgets/hideable_balance.dart';
 import '../../../../widgets/icon_widgets/addressbook_icon.dart';
 import '../../../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../../../widgets/icon_widgets/x_icon.dart';
-import '../../../../widgets/mwc_txs_method_toggle.dart';
+import '../../../../widgets/slatepack_method_toggle.dart';
+import '../../../../widgets/invalid_address_text.dart';
 import '../../../../widgets/rounded_container.dart';
+import '../../../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../../../widgets/stack_text_field.dart';
 import '../../../../widgets/textfield_icon_button.dart';
 import '../../../coin_control/desktop_coin_control_use_dialog.dart';
@@ -113,14 +103,22 @@ class DesktopSend extends ConsumerStatefulWidget {
   ConsumerState<DesktopSend> createState() => _DesktopSendState();
 }
 
-class _DesktopSendState extends ConsumerState<DesktopSend> {
+class _DesktopSendState extends ConsumerState<DesktopSend>
+    with CoinSendAddress {
+  @override
   late final String walletId;
+  @override
   late final CryptoCurrency coin;
+  @override
   late final ClipboardInterface clipboard;
 
+  @override
   late TextEditingController sendToController;
+  final _slatepackRecipientController = TextEditingController();
+  @override
   late TextEditingController cryptoAmountController;
   late TextEditingController baseAmountController;
+  @override
   late TextEditingController memoController;
   late TextEditingController nonceController;
 
@@ -132,38 +130,27 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
   final _memoFocus = FocusNode();
   final _nonceFocusNode = FocusNode();
 
-  late final bool hasOptionalMemo;
-  late final bool isMimblewimblecoin;
-  late final bool isEpiccash;
+  late final bool usesSlatepacks;
+  bool _creatingSlatepack = false;
+
+  String? get _directSendAddressHint {
+    final wallet = ref.read(pWallets).getWallet(walletId);
+    return wallet is SlatepackInterface ? wallet.directSendAddressHint : null;
+  }
 
   String? _note;
   String? _onChainNote;
 
-  Amount? _cachedAmountToSend;
-  String? _addressValue;
-  OpenAliasResolved? _openAlias;
+  @override
+  void applyRequestNote(String? note) => _note = note;
 
-  String? get _address => _addressValue;
-
-  // Clearing and retyping an alias passes through other text, so the lookup
-  // is dropped then rather than kept for the same alias typed again.
-  set _address(String? value) {
-    _addressValue = value;
-    if (openAliasKey(value ?? "") != _openAlias?.alias) _openAlias = null;
-  }
-
-  /// The [pRecipient] index of each recipient's form while sending to more
-  /// than one recipient, otherwise null.
-  List<int>? _recipientIndexes;
-  int _greatestRecipientIndex = 0;
-
-  bool _addressToggleFlag = false;
-
-  bool _isFiroExWarningDisplayed = false;
+  @override
+  String get applyRequestErrorLog => "Error applying URI";
 
   bool _cryptoAmountChangeLock = false;
   late VoidCallback onCryptoAmountChanged;
 
+  @override
   bool get isPaynymSend => widget.accountLite != null;
 
   ({bool isValid, int? value}) get _nonceInput =>
@@ -175,280 +162,17 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
   final _ethFee = ValueNotifier<EthEIP1559Fee?>(null);
 
   Future<void> scanWebcam() async {
+    final qrResult = (await ref.read(pBarcodeScanner).scan(context: context))
+        .rawContent;
+    if (!mounted || qrResult == null) return;
     try {
-      final qrResult = await showDialog<String>(
-        context: context,
-        builder: (context) => const QrCodeScannerDialog(),
-      );
-      if (!mounted) return;
-      if (qrResult == null) {
-        Logging.instance.w("Qr scanning cancelled");
-      } else {
-        try {
-          _processQrCodeData(qrResult);
-        } catch (e, s) {
-          Logging.instance.e(
-            "Error processing QR code data",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      }
+      await applyAddressInput(qrResult);
     } catch (e, s) {
       Logging.instance.e(
-        "Error opening QR code scanner dialog",
+        "Error processing QR code data",
         error: e,
         stackTrace: s,
       );
-    }
-  }
-
-  /// Handle MWC slatepack creation for desktop.
-  Future<void> _handleDesktopSlatepackCreation(
-    MimblewimblecoinWallet wallet,
-  ) async {
-    try {
-      final amount = ref.read(pSendAmount)!;
-
-      Future<SlatepackResult> wrappedFutureWithDelay() async {
-        await Future<void>.delayed(const Duration(seconds: 1));
-        return wallet.createSlatepack(
-          amount: amount,
-          recipientAddress: null, // No specific recipient for manual slatepack.
-          message: _onChainNote?.isNotEmpty == true ? _onChainNote : null,
-          encrypt: false, // No encryption without recipient address.
-        );
-      }
-
-      // Create slatepack.
-      Exception? ex;
-      final slatepackResult = await showLoading(
-        whileFuture: wrappedFutureWithDelay(),
-        context: context,
-        rootNavigator: true,
-        message: "Building slatepack...",
-        delay: const Duration(seconds: 2),
-        onException: (e) => ex = e,
-      );
-
-      if (slatepackResult == null ||
-          !slatepackResult.success ||
-          slatepackResult.slatepack == null ||
-          ex != null) {
-        String error =
-            ex?.toString() ??
-            slatepackResult?.error ??
-            'Failed to create slatepack';
-        if (error.startsWith("Exception:")) {
-          error = error.replaceFirst("Exception:", "").trim();
-        }
-        throw Exception(error);
-      }
-
-      // refresh asap to show the pending slate tx in history
-      unawaited(() async {
-        await Future<void>.delayed(Duration.zero);
-        await wallet.refresh();
-      }());
-
-      // Show slatepack dialog.
-      if (mounted) {
-        await showDialog<void>(
-          context: context,
-          barrierDismissible: false,
-          builder: (context) => DesktopDialog(
-            maxHeight: double.infinity,
-            maxWidth: 700,
-            child: MwcSlatepackDialog(slatepackResult: slatepackResult),
-          ),
-        );
-
-        // Clear form after slatepack dialog is closed.
-        clearSendForm();
-      }
-    } catch (e, s) {
-      Logging.instance.e(
-        'Failed to create MWC slatepack on desktop',
-        error: e,
-        stackTrace: s,
-      );
-
-      if (mounted) {
-        await showDialog<void>(
-          context: context,
-          builder: (context) => DesktopDialog(
-            maxWidth: 450,
-            maxHeight: double.infinity,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 32, bottom: 32),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Slatepack Creation Failed',
-                        style: STextStyles.desktopH3(context),
-                      ),
-                      const DesktopDialogCloseButton(),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 32),
-                    child: Text(
-                      'Failed to create slatepack: $e',
-                      textAlign: TextAlign.left,
-                      style: STextStyles.desktopTextExtraExtraSmall(context)
-                          .copyWith(fontSize: 18),
-                    ),
-                  ),
-                  const SizedBox(height: 40),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 32),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: PrimaryButton(
-                            buttonHeight: ButtonHeight.l,
-                            label: 'OK',
-                            onPressed: () => Navigator.of(context).pop(),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      }
-    }
-  }
-
-  /// Handle Epic Cash slate creation for desktop.
-  Future<void> _handleDesktopEpicSlatepackCreation(
-    EpiccashWallet wallet,
-  ) async {
-    try {
-      final amount = ref.read(pSendAmount)!;
-
-      Future<EpicSlatepackResult> wrappedFutureWithDelay() async {
-        await Future<void>.delayed(const Duration(seconds: 1));
-        return wallet.createSlatepack(
-          amount: amount,
-          recipientAddress: null, // No specific recipient for manual slatepack.
-          message: _onChainNote?.isNotEmpty == true ? _onChainNote : null,
-        );
-      }
-
-      // Create slatepack.
-      Exception? ex;
-      final slatepackResult = await showLoading(
-        whileFuture: wrappedFutureWithDelay(),
-        context: context,
-        rootNavigator: true,
-        message: "Building slate...",
-        delay: const Duration(seconds: 2),
-        onException: (e) => ex = e,
-      );
-
-      if (slatepackResult == null ||
-          !slatepackResult.success ||
-          slatepackResult.slatepack == null ||
-          ex != null) {
-        String error =
-            ex?.toString() ??
-            slatepackResult?.error ??
-            'Failed to create slate';
-        if (error.startsWith("Exception:")) {
-          error = error.replaceFirst("Exception:", "").trim();
-        }
-        throw Exception(error);
-      }
-
-      // refresh asap to show the pending slate tx in history
-      unawaited(() async {
-        await Future<void>.delayed(Duration.zero);
-        await wallet.refresh();
-      }());
-
-      // Show slatepack dialog.
-      if (mounted) {
-        await showDialog<void>(
-          context: context,
-          barrierDismissible: false,
-          builder: (context) => DesktopDialog(
-            maxHeight: double.infinity,
-            maxWidth: 700,
-            child: EpicSlatepackDialog(slatepackResult: slatepackResult),
-          ),
-        );
-
-        // Clear form after slatepack dialog is closed.
-        clearSendForm();
-      }
-    } catch (e, s) {
-      Logging.instance.e(
-        'Failed to create Epic Cash slate on desktop',
-        error: e,
-        stackTrace: s,
-      );
-
-      if (mounted) {
-        await showDialog<void>(
-          context: context,
-          builder: (context) => DesktopDialog(
-            maxWidth: 450,
-            maxHeight: double.infinity,
-            child: Padding(
-              padding: const EdgeInsets.only(left: 32, bottom: 32),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Slate Creation Failed',
-                        style: STextStyles.desktopH3(context),
-                      ),
-                      const DesktopDialogCloseButton(),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 32),
-                    child: Text(
-                      'Failed to create slate: $e',
-                      textAlign: TextAlign.left,
-                      style: STextStyles.desktopTextExtraExtraSmall(context)
-                          .copyWith(fontSize: 18),
-                    ),
-                  ),
-                  const SizedBox(height: 40),
-                  Padding(
-                    padding: const EdgeInsets.only(right: 32),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: PrimaryButton(
-                            buttonHeight: ButtonHeight.l,
-                            label: 'OK',
-                            onPressed: () => Navigator.of(context).pop(),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      }
     }
   }
 
@@ -458,7 +182,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
     final resolution = ref
         .read(pOpenAliasService)
         .resolve(
-          _address!,
+          sendToAddress!,
           isValidAddress: coin.validateAddress,
           application: application,
           coinName: coin.prettyName,
@@ -512,38 +236,67 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
     final nonce = nonceInput.value;
 
     final wallet = ref.read(pWallets).getWallet(walletId);
+    final slatepackWallet = wallet is SlatepackInterface ? wallet : null;
+    final selectedSlatepack =
+        slatepackWallet != null && ref.read(pIsSlatepack(walletId));
+    // Slatepack mode hides the address field, so an address left in it must
+    // not choose the recipient.
+    final manualAddressRecipient = selectedSlatepack
+        ? null
+        : slatepackWallet?.manualSlatepackRecipientForAddress(
+            sendToAddress ?? "",
+          );
+    final isSlatepackSend = selectedSlatepack || manualAddressRecipient != null;
+
+    if (isSlatepackSend) {
+      FocusScope.of(context).unfocus();
+      final Amount? amount = sendAmount;
+      if (amount == null || amount <= Amount.zero) return;
+      if (_creatingSlatepack) return;
+      _creatingSlatepack = true;
+      try {
+        final slatepackRecipient = _slatepackRecipientController.text.trim();
+        final created = await SlatepackSendFlow.run(
+          context: context,
+          wallet: slatepackWallet!,
+          amount: amount,
+          recipientAddress:
+              manualAddressRecipient ??
+              (slatepackWallet.supportsSlatepackRecipient &&
+                      slatepackRecipient.isNotEmpty
+                  ? slatepackRecipient
+                  : null),
+          // Slatepack mode hides the note fields; an address-tab send keeps
+          // any note that came with the address.
+          message: selectedSlatepack ? "" : _onChainNote ?? "",
+          localNote: selectedSlatepack ? "" : _note ?? "",
+          db: ref.read(mainDBProvider),
+          format: ref.read(pAmountFormatter(wallet.cryptoCurrency)).format,
+          // As Send all fills it in.
+          sendAll: amount == wallet.info.cachedBalance.spendable,
+        );
+        if (created && mounted) clearSendForm();
+      } finally {
+        _creatingSlatepack = false;
+      }
+      return;
+    }
     String? openAlias;
     String? resolvedAddress;
     final application = coin.openAliasApplication;
     if (application != null &&
-        !coin.validateAddress(_address ?? "") &&
-        isOpenAlias(_address ?? "")) {
-      var resolved = _openAlias;
-      if (resolved == null ||
-          resolved.alias != openAliasKey(_address!) ||
-          !ref.read(pOpenAliasService).isCurrent(resolved)) {
-        resolved = _openAlias = await _resolveOpenAlias(application);
-      }
+        !coin.validateAddress(sendToAddress ?? "") &&
+        isOpenAlias(sendToAddress ?? "")) {
+      final resolved =
+          currentAlias ??
+          (resolvedAlias = await _resolveOpenAlias(application));
       if (resolved == null || !mounted) return;
       openAlias = resolved.alias;
       resolvedAddress = resolved.address;
-      _setValidAddressProviders(resolvedAddress);
     }
-    late final recipientAddress = resolvedAddress ?? _address!;
+    late final recipientAddress = resolvedAddress ?? sendToAddress!;
 
-    // Handle MWC slatepack transactions directly.
-    if (isMimblewimblecoin && ref.read(pIsSlatepack(widget.walletId))) {
-      await _handleDesktopSlatepackCreation(wallet as MimblewimblecoinWallet);
-      return;
-    }
-
-    // Handle Epic Cash slatepack transactions directly.
-    if (isEpiccash && ref.read(pIsSlatepack(widget.walletId))) {
-      await _handleDesktopEpicSlatepackCreation(wallet as EpiccashWallet);
-      return;
-    }
-
-    final Amount amount = ref.read(pSendAmount)!;
+    final Amount amount = sendAmount!;
     final Amount availableBalance;
     if (coin is Firo || ref.read(pWalletInfo(walletId)).isMwebEnabled) {
       switch (ref.read(publicPrivateBalanceStateProvider.state).state) {
@@ -569,7 +322,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
             coinControlEnabled) ||
         (coinControlEnabled && ref.read(desktopUseUTXOs).isEmpty)) {
       // confirm send all
-      if (_recipientIndexes == null && amount == availableBalance) {
+      if (recipientIndexes == null && amount == availableBalance) {
         final bool? shouldSendAll = await showDialog<bool>(
           context: context,
           useSafeArea: false,
@@ -684,7 +437,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
 
       TxData txData;
       Future<TxData> txDataFuture;
-      final feeRateType = ref.read(feeRateTypeDesktopStateProvider);
+      final feeRateType = ref.read(pFeeRateType);
       final satsPerVByte = feeRateType.customSatsPerVByte(customFeeRate);
 
       if (isPaynymSend) {
@@ -714,7 +467,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
       } else if (wallet is FiroWallet) {
         switch (ref.read(publicPrivateBalanceStateProvider.state).state) {
           case BalanceType.public:
-            if (ref.read(pValidSparkSendToAddress)) {
+            if (isValidSparkAddress) {
               txDataFuture = wallet.prepareSparkMintTransaction(
                 txData: TxData(
                   sparkRecipients: [
@@ -756,7 +509,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                           ref.read(pDesktopUseUTXOs).isNotEmpty)
                       ? ref.read(pDesktopUseUTXOs)
                       : null,
-                  opReturnData: ref.read(pOpReturnData),
+                  opReturnData: opReturnData,
                 ),
               );
             }
@@ -765,7 +518,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
           case BalanceType.private:
             txDataFuture = wallet.prepareSendSpark(
               txData: TxData(
-                recipients: ref.read(pValidSparkSendToAddress)
+                recipients: isValidSparkAddress
                     ? null
                     : [
                         TxRecipient(
@@ -777,7 +530,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                           )!,
                         ),
                       ],
-                sparkRecipients: ref.read(pValidSparkSendToAddress)
+                sparkRecipients: isValidSparkAddress
                     ? [
                         (
                           address: recipientAddress,
@@ -820,12 +573,12 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
           ),
         );
       } else {
-        final memo = hasOptionalMemo ? memoController.text : null;
+        final memo = optionalMemo;
         txDataFuture = wallet.prepareSend(
           txData: TxData(
             xelisSendAll: coin is Xelis && _xelisSendAll,
             recipients:
-                _multiRecipients?.toTxRecipients(wallet.cryptoCurrency) ??
+                multiRecipients?.toTxRecipients(wallet.cryptoCurrency) ??
                 [
                   TxRecipient(
                     address: recipientAddress,
@@ -838,6 +591,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                 ],
             openAlias: openAlias,
             memo: memo,
+            solanaReferences: requestReferences,
             feeRateType: feeRateType,
             satsPerVByte: satsPerVByte,
             nonce: wallet.cryptoCurrency is Ethereum ? nonce : null,
@@ -870,10 +624,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
           );
         } else {
           txData = txData.copyWith(note: _note ?? "");
-          if (coin is Epiccash) {
-            txData = txData.copyWith(noteOnChain: _onChainNote ?? "");
-          }
-          if (coin is Mimblewimblecoin) {
+          if (wallet is SlatepackInterface && wallet.supportsOnChainNote) {
             txData = txData.copyWith(noteOnChain: _onChainNote ?? "");
           }
         }
@@ -892,7 +643,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                 onSuccess: clearSendForm,
                 isPaynymTransaction: isPaynymSend,
                 routeOnSuccessName: DesktopHomeView.routeName,
-                recipientLabels: _multiRecipients?.map((e) => e.label).toList(),
+                recipientLabels: multiRecipients?.map((e) => e.label).toList(),
               ),
             ),
           ),
@@ -969,31 +720,22 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
     if (!mounted) {
       return;
     }
-    _openAlias = null;
-    sendToController.text = "";
+    _note = null;
+    _onChainNote = null;
     cryptoAmountController.text = "";
     baseAmountController.text = "";
     memoController.text = "";
     nonceController.text = "";
-    _address = "";
-    _addressToggleFlag = false;
-    _clearRecipientForms();
-    _syncFeeAmount(null);
-    _setOpReturnData(null);
-    _setValidAddressProviders("");
-    setState(() {});
+    _slatepackRecipientController.text = "";
+    syncFeeAmount(null);
+    clearAddress();
   }
 
-  void _syncFeeAmount(Amount? amount) {
-    ref.read(sendAmountProvider.notifier).state =
-        amount ?? Amount.zeroWith(fractionDigits: coin.fractionDigits);
-  }
+  final _feeAmount = SendFeeAmount();
 
-  void _setOpReturnData(String? data) {
-    if (!mounted) {
-      return;
-    }
-    ref.read(pOpReturnData.notifier).state = data;
+  @override
+  void syncFeeAmount(Amount? amount) {
+    if (mounted) _feeAmount.sync(amount);
   }
 
   bool _xelisSendAll = false;
@@ -1021,11 +763,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
       final Amount? amount;
       if (cryptoAmount != null) {
         amount = cryptoAmount;
-        if (_cachedAmountToSend != null && _cachedAmountToSend == amount) {
+        if (sendAmount == amount) {
           return;
         }
-
-        _cachedAmountToSend = amount;
 
         final price = ref
             .read(priceAnd24hChangeNotifierProvider)
@@ -1045,394 +785,11 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
         }
       } else {
         amount = null;
-        _cachedAmountToSend = null;
         baseAmountController.text = "";
       }
 
-      ref.read(pSendAmount.notifier).state = amount;
-    }
-  }
-
-  // String? _updateInvalidAddressText(String address) {
-  //   if (_data != null && _data!.contactLabel == address) {
-  //     return null;
-  //   }
-  //   if (address.isNotEmpty &&
-  //       !ref
-  //           .read(pWallets)
-  //           .getWallet(walletId)
-  //           .cryptoCurrency
-  //           .validateAddress(address)) {
-  //     return "Invalid address";
-  //   }
-  //   return null;
-  // }
-
-  void _processQrCodeData(String qrCodeData) {
-    try {
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrCodeData,
-        logging: Logging.instance,
-        allowMultipleRecipients: _supportsMultiRecipient,
-      );
-
-      if (paymentData != null &&
-          paymentData.coin?.uriScheme == coin.uriScheme) {
-        _setOpReturnData(paymentData.additionalParams['op_return']);
-        _applyUri(paymentData);
-      } else {
-        _setOpReturnData(null);
-        _address = qrCodeData.split("\n").first.trim();
-        sendToController.text = _address ?? "";
-
-        _setValidAddressProviders(_address);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
-      }
-    } catch (e, s) {
-      Logging.instance.e(
-        "Error processing QR code data",
-        error: e,
-        stackTrace: s,
-      );
-    }
-  }
-
-  void _setValidAddressProviders(String? address) {
-    if (_recipientIndexes != null) {
-      ref.read(pValidSendToAddress.notifier).state = _multiRecipients!
-          .isValidFor(coin);
-    } else if (isPaynymSend) {
-      ref.read(pValidSendToAddress.notifier).state = true;
-    } else {
-      final wallet = ref.read(pWallets).getWallet(walletId);
-      if (wallet is SparkInterface) {
-        ref
-            .read(pValidSparkSendToAddress.notifier)
-            .state = SparkInterface.validateSparkAddress(
-          address: address ?? "",
-          isTestNet: wallet.cryptoCurrency.network.isTestNet,
-        );
-
-        ref.read(pIsExchangeAddress.state).state = (coin as Firo)
-            .isExchangeAddress(address ?? "");
-
-        if (ref.read(publicPrivateBalanceStateProvider) ==
-                BalanceType.private &&
-            ref.read(pIsExchangeAddress) &&
-            !_isFiroExWarningDisplayed) {
-          _isFiroExWarningDisplayed = true;
-          showFiroExchangeAddressWarning(
-            context,
-            () => _isFiroExWarningDisplayed = false,
-          );
-        }
-      }
-
-      ref.read(pValidSendToAddress.notifier).state =
-          wallet.cryptoCurrency.validateAddress(address ?? "") ||
-          (coin.openAliasApplication != null && isOpenAlias(address ?? ""));
-    }
-  }
-
-  bool get _supportsMultiRecipient =>
-      ref.read(pWallets).getWallet(walletId).supportsMultiRecipient;
-
-  RecipientId _recipientId(int index) => (walletId: walletId, index: index);
-
-  /// The recipients while sending to more than one, otherwise null.
-  List<RecipientData>? get _multiRecipients => _recipientIndexes
-      ?.map(
-        (index) =>
-            ref.read(pRecipient(_recipientId(index))) ??
-            (address: "", amount: null, label: null),
-      )
-      .toList();
-
-  /// Applies a payment request for several recipients scanned, pasted, or
-  /// typed into the address field.
-  void _applyMultiRecipientUri(PaymentUriData paymentData) {
-    final recipients = parseUriRecipients(paymentData, coin);
-    if (recipients == null) {
-      // Clear the previous payment, so Preview can't send it in place of the
-      // rejected request.
-      _address = "";
-      sendToController.text = "";
-      cryptoAmountController.text = "";
-      ref.read(pSendAmount.notifier).state = null;
-      _syncFeeAmount(null);
-      _setValidAddressProviders(_address);
-      setState(() {
-        _addressToggleFlag = false;
-      });
-      showFloatingFlushBar(
-        type: FlushBarType.warning,
-        message: "Invalid payment request amounts",
-        context: context,
-      );
-      return;
-    }
-
-    _note = paymentData.message;
-    _setOpReturnData(null);
-    _setMultiRecipients(recipients);
-  }
-
-  /// Offers to replace the recipients with those of a payment request for
-  /// several recipients scanned or pasted into one recipient's form.
-  Future<void> _replaceMultiRecipients(PaymentUriData paymentData) async {
-    final recipients = parseUriRecipients(paymentData, coin);
-    if (recipients == null) {
-      showFloatingFlushBar(
-        type: FlushBarType.warning,
-        message: "Invalid payment request amounts",
-        context: context,
-      );
-      return;
-    }
-
-    final replace = await confirmReplaceRecipients(
-      context,
-      count: recipients.length,
-    );
-    if (!replace || !mounted) {
-      return;
-    }
-
-    _note = paymentData.message;
-    _setMultiRecipients(recipients);
-  }
-
-  void _addRecipientTapped() {
-    final resolved = _openAlias;
-    final address =
-        resolved != null &&
-            resolved.alias == openAliasKey(_address ?? "") &&
-            ref.read(pOpenAliasService).isCurrent(resolved)
-        ? resolved.address
-        : _address ?? "";
-    _setMultiRecipients([
-      (address: address, amount: ref.read(pSendAmount), label: null),
-      (address: "", amount: null, label: null),
-    ]);
-  }
-
-  /// Replaces the address field, or any recipient forms, with a form for each
-  /// of [recipients].
-  void _setMultiRecipients(List<RecipientData> recipients) {
-    _clearRecipientForms();
-    _recipientIndexes = [
-      for (final recipient in recipients) _newRecipientForm(recipient),
-    ];
-    _address = null;
-    sendToController.text = "";
-    setState(() {
-      _addressToggleFlag = false;
-    });
-    _multiRecipientsChanged();
-  }
-
-  int _newRecipientForm(RecipientData? recipient) {
-    final index = ++_greatestRecipientIndex;
-    ref.read(pRecipient(_recipientId(index)).notifier).state = recipient;
-    return index;
-  }
-
-  void _clearRecipientForms() {
-    for (final index in _recipientIndexes ?? const <int>[]) {
-      ref.read(pRecipient(_recipientId(index)).notifier).state = null;
-    }
-    _recipientIndexes = null;
-  }
-
-  void _addRecipientForm() {
-    setState(() {
-      _recipientIndexes!.add(_newRecipientForm(null));
-    });
-    _multiRecipientsChanged();
-  }
-
-  void _removeRecipientForm(int index) {
-    ref.read(pRecipient(_recipientId(index)).notifier).state = null;
-    _recipientIndexes!.remove(index);
-
-    if (_recipientIndexes!.length == 1) {
-      // Back to the form for a single recipient.
-      final recipient = _multiRecipients!.single;
-      _clearRecipientForms();
-      _address = recipient.address;
-      sendToController.text = recipient.address;
-      cryptoAmountController.text = recipient.amount == null
-          ? ""
-          : ref.read(pAmountFormatter(coin)).formatEditable(recipient.amount!);
-      ref.read(pSendAmount.notifier).state = recipient.amount;
-      _syncFeeAmount(recipient.amount);
-      setState(() {
-        _addressToggleFlag = recipient.address.isNotEmpty;
-      });
-      _setValidAddressProviders(_address);
-    } else {
-      setState(() {});
-      _multiRecipientsChanged();
-    }
-  }
-
-  /// Shows the total of the recipients' amounts as the amount to send.
-  void _multiRecipientsChanged() {
-    final total = _multiRecipients!.total;
-    cryptoAmountController.text = total == null
-        ? ""
-        : ref.read(pAmountFormatter(coin)).formatEditable(total);
-    ref.read(pSendAmount.notifier).state = total;
-    _syncFeeAmount(total);
-    _setValidAddressProviders(_address);
-  }
-
-  void _applyUri(PaymentUriData paymentData) {
-    try {
-      if (paymentData.isMultiRecipient) {
-        _applyMultiRecipientUri(paymentData);
-        return;
-      }
-      _clearRecipientForms();
-
-      // auto fill address
-      _address = paymentData.address;
-      sendToController.text = _address!;
-
-      // autofill notes field.
-      if (paymentData.message != null) {
-        _note = paymentData.message;
-      } else if (paymentData.label != null) {
-        _note = paymentData.label;
-      }
-
-      // firo-qt treats message as the spark memo when paying a spark address
-      if (coin is Firo &&
-          paymentData.message != null &&
-          SparkInterface.validateSparkAddress(
-            address: _address!,
-            isTestNet: coin.network.isTestNet,
-          )) {
-        memoController.text = paymentData.message!;
-      }
-
-      // autofill amount field
-      if (paymentData.amount != null) {
-        final amount = Amount.tryParseCanonicalAmount(
-          paymentData.amount!,
-          fractionDigits: coin.fractionDigits,
-          truncateOverprecision: true,
-        );
-        if (amount != null) {
-          cryptoAmountController.text = ref
-              .read(pAmountFormatter(coin))
-              .formatEditable(amount);
-          ref.read(pSendAmount.notifier).state = amount;
-          _syncFeeAmount(amount);
-        } else {
-          cryptoAmountController.clear();
-          _cachedAmountToSend = null;
-          ref.read(pSendAmount.notifier).state = null;
-          _syncFeeAmount(null);
-        }
-      }
-
-      // Trigger validation after pasting.
-      _setValidAddressProviders(_address);
-      setState(() {
-        _addressToggleFlag = sendToController.text.isNotEmpty;
-      });
-    } catch (e, s) {
-      Logging.instance.e("Error applying URI", error: e, stackTrace: s);
-    }
-  }
-
-  Future<void> _checkSparkNameAndOrSetAddress(
-    String content, {
-    bool setController = true,
-  }) async {
-    void setContent() {
-      if (setController) {
-        sendToController.text = content;
-      }
-      _address = content;
-    }
-
-    // check for spark name
-    if (coin is Firo) {
-      final address = await SparkNamesService.getAddressFor(
-        content,
-        network: coin.network,
-      );
-      if (address != null) {
-        // found a spark name
-        sendToController.text = content;
-        _address = address;
-      } else {
-        setContent();
-      }
-    } else {
-      setContent();
-    }
-  }
-
-  Future<void> pasteAddress() async {
-    final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
-    if (data?.text != null && data!.text!.isNotEmpty) {
-      String content = data.text!.trim();
-      if (content.contains("\n")) {
-        content = content.substring(0, content.indexOf("\n")).trim();
-      }
-
-      try {
-        final paymentData = AddressUtils.parsePaymentUri(
-          content,
-          logging: Logging.instance,
-          allowMultipleRecipients: _supportsMultiRecipient,
-        );
-        if (paymentData != null &&
-            paymentData.coin?.uriScheme == coin.uriScheme) {
-          _setOpReturnData(paymentData.additionalParams['op_return']);
-          _applyUri(paymentData);
-        } else {
-          _setOpReturnData(null);
-          if (coin is Epiccash) {
-            content = AddressUtils().formatEpicCashAddress(content);
-          }
-          if (coin is Mimblewimblecoin) {
-            content = AddressUtils().formatAddressMwc(content);
-          }
-
-          sendToController.text = content;
-          _address = content;
-
-          _setValidAddressProviders(_address);
-          setState(() {
-            _addressToggleFlag = sendToController.text.isNotEmpty;
-          });
-        }
-      } catch (e) {
-        _setOpReturnData(null);
-        // If parsing fails, treat it as a plain address.
-        if (coin is Epiccash) {
-          // strip http:// and https:// if content contains @
-          content = AddressUtils().formatEpicCashAddress(content);
-        }
-        if (coin is Mimblewimblecoin) {
-          // strip http:// and https:// if content contains @
-          content = AddressUtils().formatAddressMwc(content);
-        }
-
-        await _checkSparkNameAndOrSetAddress(content);
-
-        // Trigger validation after pasting.
-        _setValidAddressProviders(_address);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
-      }
+      sendAmount = amount;
+      _feeAmount.typed(amount);
     }
   }
 
@@ -1444,7 +801,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
     } else {
       final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
       if (data?.text != null && data!.text!.isNotEmpty) {
-        final String content = data.text!.trim();
+        final String content = sanitizedMemo(data.text!.trim());
 
         setState(() {
           memoController.text = content;
@@ -1475,10 +832,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                   .toDecimal(scaleOnInfinitePrecision: coin.fractionDigits)
                   .toAmount(fractionDigits: coin.fractionDigits);
       }
-      if (_cachedAmountToSend != null && _cachedAmountToSend == amount) {
+      if (sendAmount == amount) {
         return;
       }
-      _cachedAmountToSend = amount;
 
       final amountString = ref
           .read(pAmountFormatter(coin))
@@ -1489,7 +845,6 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
       _cryptoAmountChangeLock = false;
     } else {
       amount = null;
-      _cachedAmountToSend = null;
       _cryptoAmountChangeLock = true;
       cryptoAmountController.text = "";
       _cryptoAmountChangeLock = false;
@@ -1499,7 +854,8 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
     //       Format.decimalAmountToSatoshis(
     //           _amountToSend!));
     // });
-    ref.read(pSendAmount.notifier).state = amount;
+    sendAmount = amount;
+    _feeAmount.typed(amount);
   }
 
   String _getSendAllTitle(bool showCoinControl, Set<UTXO> selectedUTXOs) {
@@ -1538,12 +894,12 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
     cryptoAmountController.text = ref
         .read(pAmountFormatter(coin))
         .formatEditable(amount);
-    _syncFeeAmount(amount);
+    syncFeeAmount(amount);
     _xelisSendAll = coin is Xelis;
   }
 
   void _showDesktopCoinControl() async {
-    final amount = ref.read(pSendAmount);
+    final amount = sendAmount;
     await showDialog<void>(
       context: context,
       builder: (context) => DesktopCoinControlUseDialog(
@@ -1555,22 +911,14 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
 
   @override
   void initState() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.refresh(feeSheetSessionCacheProvider);
-      ref.refresh(pIsExchangeAddress);
-      ref.read(pValidSendToAddress.state).state = false;
-      ref.read(pValidSparkSendToAddress.state).state = false;
-    });
-
     // _calculateFeesFuture = calculateFees(0);
     _data = widget.autoFillData;
     walletId = widget.walletId;
     coin = ref.read(pWalletInfo(walletId)).coin;
     clipboard = widget.clipboard;
 
-    hasOptionalMemo = coin is Stellar || coin is Solana;
-    isMimblewimblecoin = coin is Mimblewimblecoin;
-    isEpiccash = coin is Epiccash;
+    usesSlatepacks =
+        ref.read(pWallets).getWallet(walletId) is SlatepackInterface;
 
     sendToController = TextEditingController();
     cryptoAmountController = TextEditingController();
@@ -1593,44 +941,30 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
         _cryptoAmountChangeLock = false;
       }
       sendToController.text = _data.contactLabel;
-      _address = _data.address;
-      _addressToggleFlag = true;
+      sendToAddress = _data.address;
+      setAddressValidity(_data.address);
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (hasAmount) {
           _cryptoAmountChanged();
-          _syncFeeAmount(ref.read(pSendAmount));
+          syncFeeAmount(sendAmount);
         }
-        _setValidAddressProviders(_address);
       });
     }
 
     if (isPaynymSend) {
       sendToController.text = widget.accountLite!.nymName;
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _setValidAddressProviders(sendToController.text),
-      );
     }
 
     _cryptoFocus.addListener(() {
       if (!_cryptoFocus.hasFocus && !_baseFocus.hasFocus) {
-        if (ref.read(pSendAmount) == null) {
-          if (ref.read(sendAmountProvider) != Amount.zero && mounted) {
-            ref.read(sendAmountProvider.state).state = Amount.zero;
-          }
-        } else {
-          ref.read(sendAmountProvider.state).state = ref.read(pSendAmount)!;
-        }
+        syncFeeAmount(sendAmount);
       }
     });
 
     _baseFocus.addListener(() {
       if (!_cryptoFocus.hasFocus && !_baseFocus.hasFocus) {
-        if (ref.read(pSendAmount) == null) {
-          ref.refresh(sendAmountProvider);
-        } else {
-          ref.read(sendAmountProvider.state).state = ref.read(pSendAmount)!;
-        }
+        syncFeeAmount(sendAmount);
       }
     });
 
@@ -1641,8 +975,10 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
   void dispose() {
     cryptoAmountController.removeListener(onCryptoAmountChanged);
     _ethFee.dispose();
+    _feeAmount.dispose();
 
     sendToController.dispose();
+    _slatepackRecipientController.dispose();
     cryptoAmountController.dispose();
     baseAmountController.dispose();
     memoController.dispose();
@@ -1669,7 +1005,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
     );
     // Keep the amount, rather than the number typed, when the unit changes.
     ref.listen<AmountFormatter>(pAmountFormatter(coin), (previous, next) {
-      final amount = ref.read(pSendAmount);
+      final amount = sendAmount;
       if (previous?.unit != next.unit && amount != null) {
         // Only the display changes, so keep the send all intent.
         final xelisSendAll = _xelisSendAll;
@@ -1679,64 +1015,30 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
         _xelisSendAll = xelisSendAll;
       }
     });
-    final isCustomFee = ref.watch(feeRateTypeDesktopStateProvider).isCustom;
+    final isCustomFee = ref.watch(pFeeRateType).isCustom;
+    listenForCustomFeeLevel(ref, coin, () {
+      customFeeRate = 1;
+      _ethFee.value = null;
+    });
     // ethFee is checked in the ValueListenableBuilder around the preview
     // button so fee keystrokes don't rebuild this whole view.
-    final previewEnabled = ref.watch(pPreviewTxButtonEnabled(coin));
+    final previewEnabled = watchIsPreviewEnabled();
     final needsEthFee = coin is Ethereum && isCustomFee;
-
-    // add listener for epic cash to strip http:// and https:// prefixes if the address also ocntains an @ symbol (indicating an epicbox address)
-    if (coin is Epiccash) {
-      sendToController.addListener(() {
-        _address = sendToController.text;
-
-        if (_address != null && _address!.isNotEmpty) {
-          _address = _address!.trim();
-          if (_address!.contains("\n")) {
-            _address = _address!.substring(0, _address!.indexOf("\n"));
-          }
-
-          sendToController.text = formatAddress(_address!);
-        }
-      });
-    }
+    final wallet = ref.watch(
+      pWallets.select((value) => value.getWallet(walletId)),
+    );
+    final isSlatepackMode = usesSlatepacks && ref.watch(pIsSlatepack(walletId));
 
     final balType = ref.watch(publicPrivateBalanceStateProvider);
-
-    if (coin is Mimblewimblecoin) {
-      sendToController.addListener(() {
-        _address = sendToController.text;
-
-        if (_address != null && _address!.isNotEmpty) {
-          _address = _address!.trim();
-          if (_address!.contains("\n")) {
-            _address = _address!.substring(0, _address!.indexOf("\n"));
-          }
-
-          sendToController.text = formatAddressMwc(_address!);
-        }
-      });
-    }
 
     final isMwebEnabled = ref.watch(
       pWalletInfo(walletId).select((s) => s.isMwebEnabled),
     );
     final showPrivateBalance = coin is Firo || isMwebEnabled;
-    final isExchangeAddress = ref.watch(pIsExchangeAddress);
-    ref.listen(publicPrivateBalanceStateProvider, (previous, next) {
-      if (previous != next &&
-          next == BalanceType.private &&
-          isExchangeAddress &&
-          !_isFiroExWarningDisplayed) {
-        _isFiroExWarningDisplayed = true;
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) => showFiroExchangeAddressWarning(
-            context,
-            () => _isFiroExWarningDisplayed = false,
-          ),
-        );
-      }
-    });
+    ref.listen(
+      publicPrivateBalanceStateProvider,
+      (_, _) => warnOfExchangeAddress(),
+    );
 
     final showCoinControl =
         ref.watch(
@@ -1747,13 +1049,18 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
         ref.watch(pWallets).getWallet(walletId) is CoinControlInterface &&
         ref.watch(pWallets).getWallet(walletId) is! SalviumWallet &&
         (showPrivateBalance ? balType == BalanceType.public : true);
+    final isManualSlatepackCreation =
+        ref.watch(pIsSlatepack(widget.walletId)) ||
+        (wallet is SlatepackInterface &&
+            wallet.manualSlatepackRecipientForAddress(sendToAddress ?? "") !=
+                null);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 4),
         if (showPrivateBalance) const SizedBox(height: 4),
-        if (isMimblewimblecoin)
+        if (wallet is SlatepackInterface && wallet.hasSlatepackMethodToggle)
           Padding(
             padding: const EdgeInsets.only(bottom: 16),
             child: Container(
@@ -1773,37 +1080,21 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                   width: 1,
                 ),
               ),
-              child: const SizedBox(
+              child: SizedBox(
                 height: 60, // Provide an explicit height to avoid infinite constraints
-                child: MwcTxsMethodToggle(),
+                child: SlatepackMethodToggle(walletId: walletId),
               ),
             ),
           ),
 
-        if (isEpiccash)
+        if (usesSlatepacks &&
+            ref.watch(pIsSlatepack(widget.walletId)) &&
+            (wallet as SlatepackInterface).supportsSlatepackRecipient)
           Padding(
             padding: const EdgeInsets.only(bottom: 16),
-            child: Container(
-              decoration: BoxDecoration(
-                color:
-                    Theme.of(context)
-                        .extension<StackColors>()
-                        ?.textFieldDefaultBG ??
-                    Colors.white, // Fallback color
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color:
-                      Theme.of(context)
-                          .extension<StackColors>()
-                          ?.backgroundAppBar ??
-                      Colors.grey, // Fallback color
-                  width: 1,
-                ),
-              ),
-              child: const SizedBox(
-                height: 60, // Provide an explicit height to avoid infinite constraints
-                child: EpicTxsMethodToggle(),
-              ),
+            child: SlatepackRecipientField(
+              controller: _slatepackRecipientController,
+              coin: coin,
             ),
           ),
 
@@ -1947,7 +1238,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              _recipientIndexes == null ? "Amount" : "Total",
+              recipientIndexes == null ? "Amount" : "Total",
               style: STextStyles.desktopTextExtraSmall(context).copyWith(
                 color: Theme.of(context)
                     .extension<StackColors>()!
@@ -1955,9 +1246,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
               ),
               textAlign: TextAlign.left,
             ),
-            if (coin is! Ethereum &&
-                coin is! Tezos &&
-                _recipientIndexes == null)
+            if (coin is! Ethereum && coin is! Tezos && recipientIndexes == null)
               CustomTextButton(
                 text: _getSendAllTitle(
                   showCoinControl,
@@ -1969,7 +1258,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
         ),
         const SizedBox(height: 10),
         TextField(
-          readOnly: _recipientIndexes != null,
+          readOnly: recipientIndexes != null,
           autocorrect: Util.isDesktop ? false : true,
           enableSuggestions: Util.isDesktop ? false : true,
           style: STextStyles.smallMed14(context).copyWith(
@@ -1978,12 +1267,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
           key: const Key("amountInputFieldCryptoTextFieldKey"),
           controller: cryptoAmountController,
           focusNode: _cryptoFocus,
-          keyboardType: Util.isDesktop
-              ? null
-              : const TextInputType.numberWithOptions(
-                  signed: false,
-                  decimal: true,
-                ),
+          keyboardType: AmountKeypadHost.keyboardType,
           textAlign: TextAlign.right,
           inputFormatters: [
             AmountInputFormatter(
@@ -2031,7 +1315,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
         if (Prefs.instance.externalCalls) const SizedBox(height: 10),
         if (Prefs.instance.externalCalls)
           TextField(
-            readOnly: _recipientIndexes != null,
+            readOnly: recipientIndexes != null,
             autocorrect: Util.isDesktop ? false : true,
             enableSuggestions: Util.isDesktop ? false : true,
             style: STextStyles.smallMed14(context).copyWith(
@@ -2040,12 +1324,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
             key: const Key("amountInputFieldFiatTextFieldKey"),
             controller: baseAmountController,
             focusNode: _baseFocus,
-            keyboardType: Util.isDesktop
-                ? null
-                : const TextInputType.numberWithOptions(
-                    signed: false,
-                    decimal: true,
-                  ),
+            keyboardType: AmountKeypadHost.keyboardType,
             textAlign: TextAlign.right,
             inputFormatters: [
               AmountInputFormatter(
@@ -2117,9 +1396,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
             ),
           ),
         const SizedBox(height: 20),
-        if (!isPaynymSend &&
-            !((isMimblewimblecoin || isEpiccash) &&
-                ref.watch(pIsSlatepack(widget.walletId))))
+        if (!isPaynymSend && !isSlatepackMode)
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -2132,32 +1409,26 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                 ),
                 textAlign: TextAlign.left,
               ),
-              if (_recipientIndexes == null && _supportsMultiRecipient)
+              if (recipientIndexes == null && supportsMultiRecipient)
                 CustomTextButton(
                   text: "Add recipient",
-                  onTap: _addRecipientTapped,
+                  onTap: addRecipientTapped,
                 ),
             ],
           ),
-        if (!isPaynymSend &&
-            !((isMimblewimblecoin || isEpiccash) &&
-                ref.watch(pIsSlatepack(widget.walletId))))
-          const SizedBox(height: 10),
-        if (_recipientIndexes != null)
+        if (!isPaynymSend && !isSlatepackMode) const SizedBox(height: 10),
+        if (recipientIndexes != null)
           RecipientForms(
             walletId: walletId,
             coin: coin,
-            indexes: _recipientIndexes!,
-            onChanged: _multiRecipientsChanged,
-            onAdd: _addRecipientForm,
-            onRemove: _removeRecipientForm,
-            onMultiRecipientUri: _replaceMultiRecipients,
-            onMessage: (message) => _note = message,
+            indexes: recipientIndexes!,
+            onChanged: multiRecipientsChanged,
+            onAdd: addRecipientForm,
+            onRemove: removeRecipientForm,
+            onMultiRecipientUri: replaceMultiRecipients,
+            onMessage: applyRequestNote,
           ),
-        if (!isPaynymSend &&
-            !((isMimblewimblecoin || isEpiccash) &&
-                ref.watch(pIsSlatepack(widget.walletId))) &&
-            _recipientIndexes == null)
+        if (!isPaynymSend && !isSlatepackMode && recipientIndexes == null)
           ClipRRect(
             borderRadius: BorderRadius.circular(
               Constants.size.circularBorderRadius,
@@ -2180,36 +1451,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                 paste: true,
                 selectAll: false,
               ),
-              onChanged: (newValue) async {
-                final trimmed = newValue;
-
-                if (AddressUtils.mayBePaymentUri(trimmed, _address ?? "")) {
-                  final parsed = AddressUtils.parsePaymentUri(
-                    trimmed,
-                    logging: Logging.instance,
-                    allowMultipleRecipients: _supportsMultiRecipient,
-                  );
-                  if (parsed != null) {
-                    _setOpReturnData(parsed.additionalParams['op_return']);
-                    _applyUri(parsed);
-                  } else {
-                    _setOpReturnData(null);
-                    await _checkSparkNameAndOrSetAddress(newValue);
-                  }
-                } else {
-                  _setOpReturnData(null);
-                  await _checkSparkNameAndOrSetAddress(
-                    newValue,
-                    setController: false,
-                  );
-                }
-
-                _setValidAddressProviders(_address);
-
-                setState(() {
-                  _addressToggleFlag = sendToController.text.isNotEmpty;
-                });
-              },
+              textInputAction: TextInputAction.done,
+              inputFormatters: addressFormatters,
+              onChanged: applyTypedAddress,
               focusNode: _addressFocusNode,
               style: STextStyles.desktopTextExtraSmall(context).copyWith(
                 color: Theme.of(context)
@@ -2219,9 +1463,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
               ),
               decoration:
                   standardInputDecoration(
-                    ref.watch(pIsSlatepack(widget.walletId))
-                        ? "Enter ${coin.ticker} address (optional)"
-                        : "Enter ${coin.ticker} address",
+                    _directSendAddressHint ?? "Enter ${coin.ticker} address",
                     _addressFocusNode,
                     context,
                     desktopMed: true,
@@ -2240,20 +1482,12 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceAround,
                           children: [
-                            _addressToggleFlag
+                            sendToController.text.isNotEmpty
                                 ? TextFieldIconButton(
                                     key: const Key(
                                       "sendViewClearAddressFieldButtonKey",
                                     ),
-                                    onTap: () {
-                                      sendToController.text = "";
-                                      _address = "";
-                                      _setOpReturnData(null);
-                                      _setValidAddressProviders(_address);
-                                      setState(() {
-                                        _addressToggleFlag = false;
-                                      });
-                                    },
+                                    onTap: clearAddress,
                                     child: const XIcon(),
                                   )
                                 : TextFieldIconButton(
@@ -2261,9 +1495,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                                       "sendViewPasteAddressFieldButtonKey",
                                     ),
                                     onTap: pasteAddress,
-                                    child: sendToController.text.isEmpty
-                                        ? const ClipboardIcon()
-                                        : const XIcon(),
+                                    child: const ClipboardIcon(),
                                   ),
                             if (sendToController.text.isEmpty)
                               TextFieldIconButton(
@@ -2311,17 +1543,12 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                                       );
 
                                   if (entry != null) {
-                                    _setOpReturnData(null);
-                                    sendToController.text =
-                                        entry.other ?? entry.label;
+                                    dropPaymentRequest();
+                                    sendToController.text = entry.otherOrLabel;
 
-                                    _address = entry.address;
+                                    sendToAddress = entry.address;
 
-                                    _setValidAddressProviders(_address);
-
-                                    setState(() {
-                                      _addressToggleFlag = true;
-                                    });
+                                    setAddressValidity(entry.address);
                                   }
                                 },
                                 child: const AddressBookIcon(),
@@ -2340,68 +1567,12 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                   ),
             ),
           ),
-        if (!isPaynymSend &&
-            !((isMimblewimblecoin || isEpiccash) &&
-                ref.watch(pIsSlatepack(widget.walletId))))
-          Builder(
-            builder: (_) {
-              final String? error;
-
-              if (_address == null || _address!.isEmpty) {
-                error = null;
-              } else if (coin is Firo) {
-                if (_data != null && _data.contactLabel == _address) {
-                  error = null;
-                } else if (!ref.watch(pValidSendToAddress) &&
-                    !ref.watch(pValidSparkSendToAddress)) {
-                  error = "Invalid address";
-                } else {
-                  error = null;
-                }
-              } else {
-                if (_data != null && _data.contactLabel == _address) {
-                  error = null;
-                } else if ((coin is Mimblewimblecoin || coin is Epiccash) &&
-                    ref.watch(pIsSlatepack(widget.walletId))) {
-                  // For MWC/Epic slatepack transactions, address validation is not required.
-                  // TODO: When implementing encrypted slatepacks, address validation will be required.
-                  error = null;
-                } else if (!ref.watch(pValidSendToAddress)) {
-                  error = "Invalid address";
-                } else {
-                  error = null;
-                }
-              }
-
-              if (error == null || error.isEmpty) {
-                return Container();
-              } else {
-                return Align(
-                  alignment: Alignment.topLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 12.0, top: 4.0),
-                    child: Text(
-                      error,
-                      textAlign: TextAlign.left,
-                      style: STextStyles.label(context).copyWith(
-                        color: Theme.of(context)
-                            .extension<StackColors>()!
-                            .textError,
-                      ),
-                    ),
-                  ),
-                );
-              }
-            },
-          ),
+        if (watchIsAddressInvalid()) InvalidAddressText(reason: requestRefusal),
         // OP_RETURN metadata info (green, public mode only, with tooltip)
         Builder(
           builder: (context) {
-            final opData = ref.watch(pOpReturnData);
-            final balType = ref.watch(publicPrivateBalanceStateProvider);
-            if (opData == null ||
-                opData.isEmpty ||
-                balType != BalanceType.public) {
+            final opData = opReturnData;
+            if (opData == null || opData.isEmpty || watchIsOpReturnRefused()) {
               return Container();
             }
             return Align(
@@ -2425,14 +1596,10 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
             );
           },
         ),
-        // OP_RETURN bridge warning (red, private mode only)
+        // OP_RETURN bridge warning (red)
         Builder(
           builder: (context) {
-            final opData = ref.watch(pOpReturnData);
-            final balType = ref.watch(publicPrivateBalanceStateProvider);
-            if (opData == null ||
-                opData.isEmpty ||
-                balType != BalanceType.private) {
+            if (!watchIsOpReturnRefused()) {
               return Container();
             }
             return Align(
@@ -2440,9 +1607,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
               child: Padding(
                 padding: const EdgeInsets.only(left: 12.0, top: 4.0),
                 child: Text(
-                  "Bridge data detected but Spark (private) transactions "
-                  "cannot carry OP_RETURN data. Switch to public balance "
-                  "to complete the bridge transaction.",
+                  opReturnRefusal,
                   textAlign: TextAlign.left,
                   style: STextStyles.label(context).copyWith(
                     color: Theme.of(context)
@@ -2454,15 +1619,14 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
             );
           },
         ),
-        if (hasOptionalMemo || ref.watch(pValidSparkSendToAddress))
-          const SizedBox(height: 10),
-        if (hasOptionalMemo || ref.watch(pValidSparkSendToAddress))
+        if (hasOptionalMemo || isValidSparkAddress) const SizedBox(height: 10),
+        if (hasOptionalMemo || isValidSparkAddress)
           ClipRRect(
             borderRadius: BorderRadius.circular(
               Constants.size.circularBorderRadius,
             ),
             child: TextField(
-              maxLength: (coin is Firo) ? 31 : null,
+              inputFormatters: memoFormatters,
               minLines: 1,
               maxLines: 5,
               key: const Key("sendViewMemoFieldKey"),
@@ -2516,19 +1680,15 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                   ),
             ),
           ),
+        if (isMemoTooLong) FieldErrorText(memoTooLongMessage),
         if (!isPaynymSend) const SizedBox(height: 20),
-        if (coin is! NanoCurrency &&
-            coin is! Epiccash &&
-            coin is! Tezos &&
-            coin is! Mimblewimblecoin)
+        if (hasSendFee(coin) && coin is! Grin)
           DesktopSendFeeForm(
             walletId: walletId,
             isToken: false,
+            amount: _feeAmount,
+            opReturnData: opReturnData,
             onCustomFeeSliderChanged: (value) => customFeeRate = value,
-            onCustomFeeOptionChanged: () {
-              customFeeRate = 1;
-              _ethFee.value = null;
-            },
             onCustomEip1559FeeOptionChanged: (value) {
               _ethFee.value = value;
             },
@@ -2601,8 +1761,8 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
                 (!needsEthFee || ethFee != null);
             return PrimaryButton(
               buttonHeight: ButtonHeight.l,
-              label: ref.watch(pIsSlatepack(widget.walletId))
-                  ? "Create slatepack"
+              label: isManualSlatepackCreation && wallet is SlatepackInterface
+                  ? "Create ${wallet.slatepackTerms.noun}"
                   : "Preview send",
               enabled: enabled,
               onPressed: enabled ? previewSend : null,
@@ -2612,49 +1772,4 @@ class _DesktopSendState extends ConsumerState<DesktopSend> {
       ],
     );
   }
-}
-
-String formatAddress(String epicAddress) {
-  // strip http:// or https:// prefixes if the address contains an @ symbol (and is thus an epicbox address)
-  if ((epicAddress.startsWith("http://") ||
-          epicAddress.startsWith("https://")) &&
-      epicAddress.contains("@")) {
-    epicAddress = epicAddress.replaceAll("http://", "");
-    epicAddress = epicAddress.replaceAll("https://", "");
-  }
-  // strip mailto: prefix
-  if (epicAddress.startsWith("mailto:")) {
-    epicAddress = epicAddress.replaceAll("mailto:", "");
-  }
-  // strip / suffix if the address contains an @ symbol (and is thus an epicbox address)
-  if (epicAddress.endsWith("/") && epicAddress.contains("@")) {
-    epicAddress = epicAddress.substring(0, epicAddress.length - 1);
-  }
-  return epicAddress;
-}
-
-String formatAddressMwc(String mimblewimblecoinAddress) {
-  // strip http:// or https:// prefixes if the address contains an @ symbol (and is thus an mwcmqs address)
-  if ((mimblewimblecoinAddress.startsWith("http://") ||
-          mimblewimblecoinAddress.startsWith("https://")) &&
-      mimblewimblecoinAddress.contains("@")) {
-    mimblewimblecoinAddress = mimblewimblecoinAddress.replaceAll("http://", "");
-    mimblewimblecoinAddress = mimblewimblecoinAddress.replaceAll(
-      "https://",
-      "",
-    );
-  }
-  // strip mailto: prefix
-  if (mimblewimblecoinAddress.startsWith("mailto:")) {
-    mimblewimblecoinAddress = mimblewimblecoinAddress.replaceAll("mailto:", "");
-  }
-  // strip / suffix if the address contains an @ symbol (and is thus an mwcmqs address)
-  if (mimblewimblecoinAddress.endsWith("/") &&
-      mimblewimblecoinAddress.contains("@")) {
-    mimblewimblecoinAddress = mimblewimblecoinAddress.substring(
-      0,
-      mimblewimblecoinAddress.length - 1,
-    );
-  }
-  return mimblewimblecoinAddress;
 }

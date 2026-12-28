@@ -14,6 +14,8 @@ import 'package:flutter_svg/svg.dart';
 import 'package:tuple/tuple.dart';
 
 import '../../../app_config.dart';
+import '../../../pages/exchange_view/choose_address_from_stack_view.dart'
+    show exchangeAddressUnavailableReason;
 import '../../../providers/providers.dart';
 import '../../../providers/wallet/public_private_balance_state_provider.dart';
 import '../../../themes/stack_colors.dart';
@@ -159,12 +161,13 @@ class _DesktopChooseFromStackState
         Flexible(
           child: Builder(
             builder: (context) {
+              final unavailable = exchangeAddressUnavailableReason(widget.coin);
               final wallets = ref
                   .watch(pWallets)
                   .wallets
                   .where((e) => e.info.coin == widget.coin);
 
-              if (wallets.isEmpty) {
+              if (unavailable != null || wallets.isEmpty) {
                 return Column(
                   children: [
                     RoundedWhiteContainer(
@@ -173,7 +176,8 @@ class _DesktopChooseFromStackState
                           .background,
                       child: Center(
                         child: Text(
-                          "No ${widget.coin.ticker.toUpperCase()} wallets",
+                          unavailable ??
+                              "No ${widget.coin.ticker.toUpperCase()} wallets",
                           style: STextStyles.desktopTextExtraExtraSmall(
                             context,
                           ),
