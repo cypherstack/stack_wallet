@@ -8,6 +8,7 @@ import 'package:stackwallet/pages/add_wallet_views/restore_wallet_view/confirm_r
 import 'package:stackwallet/pages/add_wallet_views/restore_wallet_view/restore_wallet_view.dart';
 import 'package:stackwallet/pages/add_wallet_views/restore_wallet_view/sub_widgets/restore_failed_dialog.dart';
 import 'package:stackwallet/pages/add_wallet_views/restore_wallet_view/sub_widgets/restoring_dialog.dart';
+import 'package:stackwallet/providers/db/main_db_provider.dart';
 import 'package:stackwallet/providers/global/node_service_provider.dart';
 import 'package:stackwallet/themes/stack_colors.dart';
 import 'package:stackwallet/themes/theme_providers.dart';
@@ -178,8 +179,7 @@ void main() {
     await tester.pump();
 
     expect(find.text("Please check spelling"), findsNothing);
-    // Validation passed and the restore started; what fails is Wallet.create,
-    // which cannot run against a widget test's storage.
+    // Validation passed. The test storage boundary then refused creation.
     expect(find.byType(RestoreFailedDialog), findsOneWidget);
   });
 
@@ -293,6 +293,11 @@ Future<StackColors> _pumpRestoreView(
     ProviderScope(
       overrides: [
         themeProvider.overrideWithValue(StateController(stackTheme)),
+        // Stop at the database boundary, before any native wallet or timer
+        // can start. An invalid phrase should never reach this provider.
+        mainDBProvider.overrideWithProvider(
+          Provider((ref) => throw StateError("Storage unavailable")),
+        ),
         nodeServiceChangeNotifierProvider.overrideWithValue(nodeService),
       ],
       child: MaterialApp(
