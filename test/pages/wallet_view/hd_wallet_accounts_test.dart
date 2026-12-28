@@ -37,6 +37,25 @@ class _Bitcoin extends fixture.TestBitcoin {
   }
 }
 
+// Isar completes on the real event loop. Drive frames as well so the
+// Future's continuations in the widget test clock can make progress.
+Future<void> _waitForNative(
+  WidgetTester tester,
+  bool Function() ready,
+  String operation,
+) async {
+  final timer = Stopwatch()..start();
+  while (!ready()) {
+    if (timer.elapsed >= const Duration(seconds: 20)) {
+      fail('Timed out waiting for $operation');
+    }
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+}
+
 void main() {
   setUpAll(() async {
     await setUpSendViews();
@@ -131,12 +150,11 @@ void main() {
         await enterField(tester, view.cryptoAmountField, '0.01');
         await tester.tap(find.text(view.previewLabel));
         await tester.pump(const Duration(seconds: 3));
-        for (var i = 0; i < 200 && wallet.prepared == null; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)),
-          );
-          await tester.pump(const Duration(milliseconds: 20));
-        }
+        await _waitForNative(
+          tester,
+          () => wallet.prepared != null,
+          'signed payment preview',
+        );
         final draft = wallet.prepared!;
         expect(draft.raw?.isNotEmpty, isTrue);
         expect(draft.usedUTXOs!.isNotEmpty, isTrue);
@@ -203,12 +221,11 @@ void main() {
       for (final ref in [second, primary]) {
         wallet.accountSession.select(ref);
         await tester.pump();
-        for (var i = 0; i < 100 && find.byType(QR).evaluate().isEmpty; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 10)),
-          );
-          await tester.pump();
-        }
+        await _waitForNative(
+          tester,
+          () => find.byType(QR).evaluate().isNotEmpty,
+          'account receive QR',
+        );
         final qr = tester.widget<QR>(find.byType(QR));
         expect(
           qr.data.contains(wallet.accountSession.selected!.receivingAddress),
