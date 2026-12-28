@@ -244,12 +244,22 @@ class EthTokenWallet extends Wallet {
       throw Exception("Insufficient balance");
     }
 
-    final gasLimit =
-        txData.ethEIP1559Fee?.gasLimit ?? kEthereumTokenMinGasLimit;
+    final parameters = [
+      eth_wallet.EthereumAddress.fromHex(address),
+      amount.raw,
+    ];
+    final gasLimit = await ethWallet.internalSharedGasLimit(
+      from: myWeb3Address,
+      to: _deployedContract.address,
+      data: _sendFunction.encodeCall(parameters),
+      // The recipient's balance can become zero before this is mined.
+      minimum: kEthereumTokenMinGasLimit,
+      custom: txData.ethEIP1559Fee?.gasLimit,
+    );
     final tx = web3dart.Transaction.callContract(
       contract: _deployedContract,
       function: _sendFunction,
-      parameters: [eth_wallet.EthereumAddress.fromHex(address), amount.raw],
+      parameters: parameters,
       maxGas: gasLimit,
       nonce: prep.nonce,
       maxFeePerGas: eth_wallet.EtherAmount.fromBigInt(

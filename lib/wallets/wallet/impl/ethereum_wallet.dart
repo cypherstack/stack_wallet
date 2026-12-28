@@ -679,6 +679,25 @@ class EthereumWallet extends Bip39Wallet with PrivateKeyInterface {
     );
   }
 
+  /// Asks the node what this transaction costs. A fixed limit runs out of gas
+  /// when the recipient's account doesn't exist yet, and the fee is lost.
+  Future<int> internalSharedGasLimit({
+    required eth_wallet.EthereumAddress from,
+    required eth_wallet.EthereumAddress to,
+    eth_wallet.EtherAmount? value,
+    Uint8List? data,
+    int minimum = kEthereumMinGasLimit,
+    int? custom,
+  }) async {
+    final estimate = await getEthClient().estimateGas(
+      sender: from,
+      to: to,
+      value: value,
+      data: data,
+    );
+    return gasLimitFromEstimate(estimate, minimum: minimum, custom: custom);
+  }
+
   @override
   Future<TxData> prepareSend({required TxData txData}) async {
     final amount = txData.recipients!.first.amount;
@@ -697,11 +716,18 @@ class EthereumWallet extends Bip39Wallet with PrivateKeyInterface {
       throw Exception("Insufficient balance");
     }
 
-    final gasLimit = txData.ethEIP1559Fee?.gasLimit ?? kEthereumMinGasLimit;
+    final to = eth_wallet.EthereumAddress.fromHex(address);
+    final value = eth_wallet.EtherAmount.inWei(amount.raw);
+    final gasLimit = await internalSharedGasLimit(
+      from: myWeb3Address,
+      to: to,
+      value: value,
+      custom: txData.ethEIP1559Fee?.gasLimit,
+    );
     final tx = web3.Transaction(
-      to: eth_wallet.EthereumAddress.fromHex(address),
+      to: to,
       maxGas: gasLimit,
-      value: eth_wallet.EtherAmount.inWei(amount.raw),
+      value: value,
       nonce: prep.nonce,
       maxFeePerGas: eth_wallet.EtherAmount.fromBigInt(
         eth_wallet.EtherUnit.wei,
