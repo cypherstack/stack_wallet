@@ -78,7 +78,7 @@ abstract class Bip39HDWallet<T extends Bip39HDCurrency> extends Bip39Wallet<T>
         .findFirst();
     final index = current == null ? 0 : current.derivationIndex + 1;
     const chain = 0; // receiving address
-    final address = await _generateAddress(
+    final address = await deriveWalletAddress(
       chain: chain,
       index: index,
       derivePathType: derivePathType,
@@ -162,7 +162,7 @@ abstract class Bip39HDWallet<T extends Bip39HDCurrency> extends Bip39Wallet<T>
       type = _fromAddressType(info.mainAddressType);
     }
 
-    final address = await _generateAddress(
+    final address = await deriveWalletAddress(
       chain: chain,
       index: index,
       derivePathType: type,
@@ -191,7 +191,7 @@ abstract class Bip39HDWallet<T extends Bip39HDCurrency> extends Bip39Wallet<T>
       type = _fromAddressType(info.mainAddressType);
     }
 
-    final address = await _generateAddress(
+    final address = await deriveWalletAddress(
       chain: chain,
       index: index,
       derivePathType: type,
@@ -213,7 +213,7 @@ abstract class Bip39HDWallet<T extends Bip39HDCurrency> extends Bip39Wallet<T>
         type = _fromAddressType(info.mainAddressType);
       }
 
-      final address = await _generateAddress(
+      final address = await deriveWalletAddress(
         chain: 0, // receiving
         index: 0, // initial index
         derivePathType: type,
@@ -245,7 +245,7 @@ abstract class Bip39HDWallet<T extends Bip39HDCurrency> extends Bip39Wallet<T>
         chain: 0,
         index: 0,
       );
-      if (testPath.startsWith(voData.xPubs.first.path)) {
+      if (testPath.startsWith(voData.xPubs.first.branchTemplate)) {
         return type;
       }
     }
@@ -284,12 +284,14 @@ abstract class Bip39HDWallet<T extends Bip39HDCurrency> extends Bip39Wallet<T>
     }
   }
 
-  Future<Address> _generateAddress({
+  Future<Address> deriveWalletAddress({
+    int account = 0,
     required int chain,
     required int index,
     required DerivePathType derivePathType,
   }) async {
     final derivationPath = cryptoCurrency.constructDerivePath(
+      account: account,
       derivePathType: derivePathType,
       chain: chain,
       index: index,
@@ -303,7 +305,7 @@ abstract class Bip39HDWallet<T extends Bip39HDCurrency> extends Bip39Wallet<T>
           await getViewOnlyWalletData() as ExtendedKeysViewOnlyWalletData;
 
       final xPub = data.xPubs.firstWhere(
-        (e) => derivationPath.startsWith(e.path),
+        (e) => derivationPath.startsWith(e.branchTemplate),
       );
 
       final node = coinlib.HDPublicKey.decode(xPub.encoded);
@@ -348,8 +350,11 @@ abstract class Bip39HDWallet<T extends Bip39HDCurrency> extends Bip39Wallet<T>
   Future<void> updateBalance() async {
     final utxos = await mainDB.getUTXOs(walletId).findAll();
 
-    final currentChainHeight = await chainHeight;
+    final balance = balanceOf(utxos, await chainHeight);
+    await info.updateBalance(newBalance: balance, isar: mainDB.isar);
+  }
 
+  Balance balanceOf(Iterable<UTXO> utxos, int currentChainHeight) {
     Amount satoshiBalanceTotal = Amount(
       rawValue: BigInt.zero,
       fractionDigits: cryptoCurrency.fractionDigits,
@@ -392,13 +397,11 @@ abstract class Bip39HDWallet<T extends Bip39HDCurrency> extends Bip39Wallet<T>
       }
     }
 
-    final balance = Balance(
+    return Balance(
       total: satoshiBalanceTotal,
       spendable: satoshiBalanceSpendable,
       blockedTotal: satoshiBalanceBlocked,
       pendingSpendable: satoshiBalancePending,
     );
-
-    await info.updateBalance(newBalance: balance, isar: mainDB.isar);
   }
 }

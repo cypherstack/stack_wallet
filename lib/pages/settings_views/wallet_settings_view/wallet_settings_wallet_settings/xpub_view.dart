@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 
 import '../../../../notifications/show_flush_bar.dart';
+import '../../../../providers/global/wallets_provider.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/assets.dart';
 import '../../../../utilities/clipboard_interface.dart';
@@ -24,6 +25,7 @@ import '../../../../utilities/constants.dart';
 import '../../../../utilities/text_styles.dart';
 import '../../../../utilities/util.dart';
 import '../../../../wallets/isar/providers/wallet_info_provider.dart';
+import '../../../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/extended_keys_interface.dart';
 import '../../../../widgets/background.dart';
 import '../../../../widgets/conditional_parent.dart';
@@ -34,6 +36,24 @@ import '../../../../widgets/desktop/primary_button.dart';
 import '../../../../widgets/detail_item.dart';
 import '../../../../widgets/qr.dart';
 import '../../../../widgets/rounded_white_container.dart';
+
+bool canExportSelectedAccount(
+  BuildContext context,
+  ExtendedKeysInterface wallet,
+) {
+  if (wallet is AccountsInterface &&
+      (wallet as AccountsInterface).accountSession.source == null) {
+    unawaited(
+      showFloatingFlushBar(
+        type: FlushBarType.info,
+        message: 'Select a wallet account before exporting its public keys.',
+        context: context,
+      ),
+    );
+    return false;
+  }
+  return true;
+}
 
 class XPubView extends ConsumerStatefulWidget {
   const XPubView({
@@ -59,7 +79,12 @@ class XPubViewState extends ConsumerState<XPubView> {
   String _current(String key) =>
       widget.xpubData.xpubs.firstWhere((e) => e.path == key).encoded;
 
+  AccountSession? _session;
+  bool get _currentSelection =>
+      _session?.source == widget.xpubData.xpubs.first.source;
+
   Future<void> _copy() async {
+    if (!_currentSelection) return;
     await widget.clipboardInterface.setData(
       ClipboardData(text: _current(_currentDropDownValue)),
     );
@@ -77,13 +102,39 @@ class XPubViewState extends ConsumerState<XPubView> {
 
   @override
   void initState() {
-    _currentDropDownValue = widget.xpubData.xpubs.first.path;
     super.initState();
+    _currentDropDownValue = widget.xpubData.xpubs.first.path;
+    if (widget.xpubData.xpubs.first.source != null) {
+      final wallet = ref.read(pWallets).getWallet(widget.walletId);
+      _session = (wallet as AccountsInterface).accountSession;
+      _session!.addListener(_selectionChanged);
+    }
+  }
+
+  void _selectionChanged() => setState(() {});
+
+  @override
+  void dispose() {
+    _session?.removeListener(_selectionChanged);
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final bool isDesktop = Util.isDesktop;
+    if (!_currentSelection) {
+      return AlertDialog(
+        title: const Text('Account changed'),
+        content: const Text('Reopen public keys for the selected account.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      );
+    }
+    final account = _session?.selected;
 
     return ConditionalParent(
       condition: !isDesktop,
@@ -167,6 +218,16 @@ class XPubViewState extends ConsumerState<XPubView> {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             SizedBox(height: Util.isDesktop ? 12 : 16),
+            if (account != null) ...[
+              DetailItem(
+                title: 'Account',
+                detail: account.label.trim().isEmpty
+                    ? account.ref.accountId
+                    : '${account.label} (#${account.ref.accountId})',
+                horizontal: true,
+              ),
+              SizedBox(height: Util.isDesktop ? 12 : 16),
+            ],
             DetailItem(
               title: "Master fingerprint",
               detail: widget.xpubData.fingerprint,

@@ -113,7 +113,7 @@ class _WalletSettingsViewState extends ConsumerState<WalletSettingsView> {
     if (mounted) {
       await Navigator.push(
         context,
-        RouteGenerator.getRoute(
+        RouteGenerator.getRoute<void>(
           shouldUseMaterialRoute: RouteGenerator.useMaterialPageRoute,
           builder: (_) => LockscreenView(
             routeOnSuccessArguments: (walletId, sparkViewKeyHex),
@@ -132,23 +132,24 @@ class _WalletSettingsViewState extends ConsumerState<WalletSettingsView> {
   }
 
   Future<void> _walletXPubHelper() async {
+    final wallet =
+        ref.read(pWallets).getWallet(walletId) as ExtendedKeysInterface;
+    if (!canExportSelectedAccount(context, wallet)) return;
     final xpubData = await showLoading(
       delay: const Duration(milliseconds: 800),
-      whileFuture:
-          (ref.read(pWallets).getWallet(walletId) as ExtendedKeysInterface)
-              .getXPubs(),
+      whileFuture: wallet.getXPubs(),
       context: context,
       message: "Loading xpubs",
       rootNavigator: Util.isDesktop,
     );
 
-    if (mounted) {
+    if (mounted && xpubData != null) {
       await Navigator.push(
         context,
-        RouteGenerator.getRoute(
+        RouteGenerator.getRoute<void>(
           shouldUseMaterialRoute: RouteGenerator.useMaterialPageRoute,
           builder: (_) => LockscreenView(
-            routeOnSuccessArguments: (walletId, xpubData!),
+            routeOnSuccessArguments: (walletId, xpubData),
             showBackButton: true,
             routeOnSuccess: XPubView.routeName,
             biometricsCancelButtonString: "CANCEL",
@@ -220,7 +221,7 @@ class _WalletSettingsViewState extends ConsumerState<WalletSettingsView> {
           wallet.isViewOnly) {
         await Navigator.push(
           context,
-          RouteGenerator.getRoute(
+          RouteGenerator.getRoute<void>(
             shouldUseMaterialRoute: RouteGenerator.useMaterialPageRoute,
             builder: (_) => LockscreenView(
               routeOnSuccessArguments: (walletId: walletId, keyData: keyData),
@@ -236,7 +237,7 @@ class _WalletSettingsViewState extends ConsumerState<WalletSettingsView> {
       } else {
         await Navigator.push(
           context,
-          RouteGenerator.getRoute(
+          RouteGenerator.getRoute<void>(
             shouldUseMaterialRoute: RouteGenerator.useMaterialPageRoute,
             builder: (_) => LockscreenView(
               routeOnSuccessArguments: (

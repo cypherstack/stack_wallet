@@ -11,17 +11,33 @@ import '../../../utilities/logger.dart';
 import '../../crypto_currency/interfaces/electrumx_currency_interface.dart';
 import '../../isar/models/wallet_info.dart';
 import '../../models/tx_data.dart';
+import 'accounts_interface.dart';
 import 'electrumx_interface.dart';
 import 'replacement_fee.dart';
 
 mixin RbfInterface<T extends ElectrumXCurrencyInterface>
     on ElectrumXInterface<T> {
+  // Only the exact inputs from an authenticated prior spend may be absent
+  // from the live UTXO table. Never trust a caller-supplied 'rbf' marker.
+  final _replacementInputs = Expando<bool>();
+  bool isReplacementInput(UTXO input) => _replacementInputs[input] == true;
+
   bool get flagOptInRBF =>
       info.otherData[WalletInfoKeys.enableOptInRbf] as bool? ?? false;
 
   /// [transactionV2] stored with its size taken from raw bytes the current
   /// server proves this wallet signed, or null if it cannot be authenticated.
   Future<TransactionV2?> updateVSize(TransactionV2 transactionV2) async {
+    // A detail screen may have a projected account view of the transaction.
+    // Persist size on the full wallet row, never on that projection.
+    if (this is AccountsInterface) {
+      final canonical = await mainDB.isar.transactionV2s.getByTxidWalletId(
+        transactionV2.txid,
+        walletId,
+      );
+      if (canonical == null) return null;
+      transactionV2 = canonical;
+    }
     final size = await verifyPendingSpend(
       txid: transactionV2.txid,
       inputs: transactionV2.inputs,
@@ -42,6 +58,9 @@ mixin RbfInterface<T extends ElectrumXCurrencyInterface>
     required TransactionV2 oldTransaction,
     required int newRate,
   }) async {
+    final source = this is AccountsInterface
+        ? (this as AccountsInterface).accountSession.source
+        : null;
     // Price the bump off a size taken from bytes the server proves we signed,
     // never off anything it merely claimed.
     final oldSize = await verifyPendingSpend(
@@ -78,6 +97,7 @@ mixin RbfInterface<T extends ElectrumXCurrencyInterface>
         address: input.addresses.first,
       );
 
+      _replacementInputs[utxo] = true;
       utxos.add(StandardInput(utxo));
     }
 
@@ -125,6 +145,7 @@ mixin RbfInterface<T extends ElectrumXCurrencyInterface>
     );
 
     TxData txData = TxData(
+      accountSource: source,
       recipients: recipients,
       feeRateType: FeeRateType.custom,
       satsPerVByte: newRate,

@@ -120,7 +120,7 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
                 chain: 0,
                 index: 0,
               );
-              if (testPath.startsWith(voData.xPubs.first.path)) {
+              if (testPath.startsWith(voData.xPubs.first.branchTemplate)) {
                 type = t;
                 break;
               }

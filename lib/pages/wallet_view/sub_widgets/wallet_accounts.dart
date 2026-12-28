@@ -10,6 +10,7 @@ import '../../../wallets/wallet/intermediate/external_wallet.dart';
 import '../../../wallets/wallet/intermediate/cryptonote_accounts.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
+import '../../../wallets/wallet/wallet_mixin_interfaces/hd_accounts_interface.dart';
 
 /// One selector for the phone wallet header and the desktop send/receive panel.
 class WalletAccountSelector extends ConsumerWidget {
@@ -227,8 +228,14 @@ class _AccountDialogState extends ConsumerState<_AccountDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Text(
-                'A seed may miss activity after a large gap. Enter the account and address numbers used in your previous wallet. Counting starts at 0. This registers addresses and rescans from your restore height. It cannot recover labels.',
+              Text(
+                wallet is HDAccountsInterface
+                    ? 'A seed scan can stop at an empty account or a long '
+                          'gap between used addresses. Enter a known account '
+                          'and its highest issued address number, counting '
+                          'from 0. This scans receiving and change addresses '
+                          'in each supported format.'
+                    : 'A seed may miss activity after a large gap. Enter the account and address numbers used in your previous wallet. Counting starts at 0. This registers addresses and rescans from your restore height. It cannot recover labels.',
               ),
               TextField(
                 keyboardType: TextInputType.number,
@@ -243,7 +250,12 @@ class _AccountDialogState extends ConsumerState<_AccountDialog> {
                   labelText: 'Highest address number',
                 ),
               ),
-              const Text('Add up to 64 accounts and 500 addresses at a time.'),
+              Text(
+                wallet is HDAccountsInterface
+                    ? 'Add up to 64 accounts at a time. Address numbers '
+                          'range from 0 to 499.'
+                    : 'Add up to 64 accounts and 500 addresses at a time.',
+              ),
             ],
           ),
         ),
@@ -352,7 +364,11 @@ class _AccountDialogState extends ConsumerState<_AccountDialog> {
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Text(
                       viewOnly
-                          ? 'View only. Outgoing transfers and available funds can be incomplete without key images.'
+                          ? wallet is HDAccountsInterface
+                                ? 'View only. You can receive and track '
+                                      'payments, but cannot spend from '
+                                      'this wallet.'
+                                : 'View only. Outgoing transfers and available funds can be incomplete without key images.'
                           : 'Accounts share one recovery phrase. An encrypted backup also preserves labels and unused accounts.',
                     ),
                   ),
@@ -371,7 +387,8 @@ class _AccountDialogState extends ConsumerState<_AccountDialog> {
                       icon: const Icon(Icons.add),
                       label: const Text('Create account'),
                     ),
-                  if (wallet is AccountRecovery)
+                  if (wallet is AccountRecovery &&
+                      (!viewOnly || wallet is! HDAccountsInterface))
                     TextButton(
                       onPressed: _busy
                           ? null

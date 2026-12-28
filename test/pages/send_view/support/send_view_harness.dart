@@ -99,7 +99,7 @@ Future<void> pumpSendView(
   final coin = wallet.cryptoCurrency;
   final walletId = wallet.walletId;
   final info = wallet.info;
-  (info as TestWalletInfo).balance = balance;
+  if (info is TestWalletInfo) info.balance = balance;
   final harnessPrefs = prefs ?? HarnessPrefs();
   final theme = StackTheme.fromJson(json: lightThemeJsonMap);
   await tester.pumpWidget(
