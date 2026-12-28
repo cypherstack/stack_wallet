@@ -2,8 +2,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
+import 'package:stackwallet/app_config.dart';
 import 'package:stackwallet/utilities/logger.dart';
 import 'package:stackwallet/utilities/native_library_check.dart';
+import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 
 const _exe = r"C:\Program Files\Stack Wallet\stack_wallet.exe";
 const _dll = "monero_libwallet2_api_c.dll";
@@ -140,6 +142,21 @@ void main() {
       expect(failures.first.result.path, _path);
     });
 
+    test("a missing Grin library is reported only in an app with Grin", () {
+      final failures = _startup({"grin_ffi.dll"});
+      if (AppConfig.coins.whereType<Grin>().isEmpty) {
+        // Stack Duo and Campfire do not build or bundle it.
+        expect(failures, isEmpty);
+        return;
+      }
+      expect(failures.map((f) => f.displayName), ["Grin wallets"]);
+      expect(failures.single.result.problem, NativeLibraryProblem.missing);
+      expect(
+        failures.single.result.path,
+        r"C:\Program Files\Stack Wallet\grin_ffi.dll",
+      );
+    });
+
     test("failures are handed over once", () {
       _startup({_dll});
       expect(takeNativeLibraryFailures(), isEmpty);
@@ -187,7 +204,8 @@ void main() {
         os: "windows",
         executable: _exe,
         open: (name) {
-          if (name != "salvium_libwallet2_api_c.dll") {
+          if (name != "salvium_libwallet2_api_c.dll" &&
+              name != "grin_ffi.dll") {
             throw ArgumentError(_notFound);
           }
         },

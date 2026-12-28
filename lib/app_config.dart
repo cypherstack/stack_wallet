@@ -1,6 +1,8 @@
 // ignore: unused_import
 import 'dart:io';
 
+import 'package:meta/meta.dart';
+
 import 'models/isar/models/ethereum/eth_contract.dart';
 import 'utilities/default_eth_tokens.dart';
 import 'wallets/crypto_currency/crypto_currency.dart';
@@ -28,7 +30,15 @@ abstract class AppConfig {
 
   static ({String light, String dark})? get appIconAsset => _appIconAsset;
 
-  static List<CryptoCurrency> get coins => _supportedCoins;
+  static List<CryptoCurrency> get coins => _coinsOverride ?? _supportedCoins;
+
+  static List<CryptoCurrency>? _coinsOverride;
+
+  /// Replaces [coins] for tests of a coin this app config does not list.
+  /// Null restores the configured list.
+  @visibleForTesting
+  static set coinsOverride(List<CryptoCurrency>? coins) =>
+      _coinsOverride = coins == null ? null : List.unmodifiable(coins);
 
   static List<EthContract> get defaultEthTokens => _defaultEthTokens;
 
