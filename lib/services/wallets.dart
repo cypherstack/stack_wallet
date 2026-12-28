@@ -884,14 +884,11 @@ class Wallets {
     SecureStorageInterface secureStorage, {
     required bool includeFrost,
   }) async {
-    await secureStorage.delete(key: Wallet.mnemonicKey(walletId: walletId));
-    await secureStorage.delete(
-      key: Wallet.mnemonicPassphraseKey(walletId: walletId),
+    await Wallet.deleteSecureStorageData(
+      walletId: walletId,
+      secureStorage: secureStorage,
     );
-    await secureStorage.delete(key: Wallet.privateKeyKey(walletId: walletId));
-    await secureStorage.delete(
-      key: Wallet.getViewOnlyWalletDataSecStoreKey(walletId: walletId),
-    );
+
     if (includeFrost) {
       await BitcoinFrostWallet.deleteSecureStorage(
         walletId: walletId,

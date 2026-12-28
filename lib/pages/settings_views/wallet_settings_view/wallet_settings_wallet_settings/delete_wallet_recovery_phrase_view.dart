@@ -16,6 +16,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 
 import '../../../../app_config.dart';
+import '../../../../models/keys/cw_key_data.dart';
+import '../../../../models/keys/key_data_interface.dart';
+import '../../../../models/keys/wallet_recovery_material.dart';
 import '../../../../notifications/show_flush_bar.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/assets.dart';
@@ -33,28 +36,33 @@ import '../../../../widgets/rounded_white_container.dart';
 import '../../../add_wallet_views/new_wallet_recovery_phrase_view/sub_widgets/mnemonic_table.dart';
 import '../../../wallet_view/transaction_views/tx_v2/transaction_v2_details_view.dart'
     as tdv;
+import '../wallet_backup_views/cn_wallet_keys.dart';
 import 'delete_wallet.dart';
 
 class DeleteWalletRecoveryPhraseView extends ConsumerStatefulWidget {
   const DeleteWalletRecoveryPhraseView({
     super.key,
-    required this.walletId,
-    required this.mnemonic,
-    this.frostWalletData,
+    required this.recoveryMaterial,
     this.clipboardInterface = const ClipboardWrapper(),
   });
 
   static const routeName = "/deleteWalletRecoveryPhrase";
 
-  final String walletId;
-  final List<String> mnemonic;
-  final ({
-    String myName,
-    String config,
-    String keys,
-    ({String config, String keys})? prevGen,
-  })?
-  frostWalletData;
+  final WalletRecoveryMaterial recoveryMaterial;
+
+  String get walletId => recoveryMaterial.walletId;
+  List<String>? get mnemonic => switch (recoveryMaterial) {
+    final MnemonicWalletRecoveryMaterial data => data.words,
+    _ => null,
+  };
+  FrostWalletRecoveryData? get frostWalletData => switch (recoveryMaterial) {
+    final FrostWalletRecoveryMaterial data => data.data,
+    _ => null,
+  };
+  KeyDataInterface? get keyData => switch (recoveryMaterial) {
+    final PrivateKeyWalletRecoveryMaterial data => data.keyData,
+    _ => null,
+  };
 
   final ClipboardInterface clipboardInterface;
 
@@ -65,7 +73,7 @@ class DeleteWalletRecoveryPhraseView extends ConsumerStatefulWidget {
 
 class _DeleteWalletRecoveryPhraseViewState
     extends ConsumerState<DeleteWalletRecoveryPhraseView> {
-  late List<String> _mnemonic;
+  late final List<String>? _mnemonic;
   late ClipboardInterface _clipboardInterface;
 
   bool _lock = false;
@@ -92,7 +100,11 @@ class _DeleteWalletRecoveryPhraseViewState
     debugPrint("BUILD: $runtimeType");
 
     final bool frost = widget.frostWalletData != null;
+    final bool keyBased = widget.keyData is CWKeyData;
     final prevGen = widget.frostWalletData?.prevGen != null;
+    if (!frost && !keyBased && _mnemonic == null) {
+      throw StateError("Wallet has no recovery data");
+    }
 
     return Background(
       child: Scaffold(
@@ -104,39 +116,42 @@ class _DeleteWalletRecoveryPhraseViewState
             },
           ),
           actions: [
-            Padding(
-              padding: const EdgeInsets.all(10),
-              child: AspectRatio(
-                aspectRatio: 1,
-                child: AppBarIconButton(
-                  color: Theme.of(context).extension<StackColors>()!.background,
-                  shadows: const [],
-                  icon: SvgPicture.asset(
-                    Assets.svg.copy,
-                    width: 20,
-                    height: 20,
+            if (_mnemonic != null)
+              Padding(
+                padding: const EdgeInsets.all(10),
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: AppBarIconButton(
                     color: Theme.of(context)
                         .extension<StackColors>()!
-                        .topNavIconPrimary,
-                  ),
-                  onPressed: () async {
-                    await _clipboardInterface.setData(
-                      ClipboardData(text: _mnemonic.join(" ")),
-                    );
-                    if (context.mounted) {
-                      unawaited(
-                        showFloatingFlushBar(
-                          type: FlushBarType.info,
-                          message: "Copied to clipboard",
-                          iconAsset: Assets.svg.copy,
-                          context: context,
-                        ),
+                        .background,
+                    shadows: const [],
+                    icon: SvgPicture.asset(
+                      Assets.svg.copy,
+                      width: 20,
+                      height: 20,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .topNavIconPrimary,
+                    ),
+                    onPressed: () async {
+                      await _clipboardInterface.setData(
+                        ClipboardData(text: _mnemonic.join(" ")),
                       );
-                    }
-                  },
+                      if (context.mounted) {
+                        unawaited(
+                          showFloatingFlushBar(
+                            type: FlushBarType.info,
+                            message: "Copied to clipboard",
+                            iconAsset: Assets.svg.copy,
+                            context: context,
+                          ),
+                        );
+                      }
+                    },
+                  ),
                 ),
               ),
-            ),
           ],
         ),
         body: SafeArea(
@@ -267,6 +282,65 @@ class _DeleteWalletRecoveryPhraseViewState
                       );
                     },
                   )
+                : keyBased
+                ? LayoutBuilder(
+                    builder: (builderContext, constraints) {
+                      return SingleChildScrollView(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: constraints.maxHeight,
+                          ),
+                          child: IntrinsicHeight(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                const SizedBox(height: 4),
+                                Text(
+                                  ref.watch(pWalletName(widget.walletId)),
+                                  textAlign: TextAlign.center,
+                                  style: STextStyles.label(context)
+                                      .copyWith(fontSize: 12),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  "Wallet Keys",
+                                  textAlign: TextAlign.center,
+                                  style: STextStyles.pageTitleH1(context),
+                                ),
+                                const SizedBox(height: 16),
+                                RoundedWhiteContainer(
+                                  child: Text(
+                                    "Save these keys before deleting your "
+                                    "wallet. They are required to restore "
+                                    "access to your funds.",
+                                    style: STextStyles.label(context),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Expanded(
+                                  child: CNWalletKeys(
+                                    cwKeyData: widget.keyData as CWKeyData,
+                                    walletId: widget.walletId,
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                                TextButton(
+                                  style: Theme.of(context)
+                                      .extension<StackColors>()!
+                                      .getPrimaryEnabledButtonStyle(context),
+                                  onPressed: _continuePressed,
+                                  child: Text(
+                                    "Continue",
+                                    style: STextStyles.button(context),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  )
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -309,7 +383,7 @@ class _DeleteWalletRecoveryPhraseViewState
                       Expanded(
                         child: SingleChildScrollView(
                           child: MnemonicTable(
-                            words: _mnemonic,
+                            words: _mnemonic!,
                             isDesktop: false,
                           ),
                         ),

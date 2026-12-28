@@ -776,7 +776,7 @@ void main() {
   test('queued reopen refresh handles second exit, failed node switch, error, '
       'and default queueIfBusy', () {
     fakeAsync((clock) {
-      final wallet = _Wallet()..wallet = const WrappedWallet('test-wallet');
+      var wallet = _Wallet()..wallet = const WrappedWallet('test-wallet');
 
       // Case 1: a second exit() cancels a queued reopen refresh.
       final refresh1 = Completer<void>();
@@ -831,6 +831,9 @@ void main() {
 
       // Case 2: a failed updateNode() cancels a queued reopen refresh and
       // preserves FailedSyncStatus.
+      // A closed lifecycle rejects node updates until open(). Start with
+      // an active wallet and queue the follow-up poll while refresh is busy.
+      wallet = _Wallet()..wallet = const WrappedWallet('test-wallet');
       final refresh2 = Completer<void>();
       var prepareCalls2 = 0;
       var refreshDataCalls2 = 0;
@@ -862,8 +865,6 @@ void main() {
       );
       clock.flushMicrotasks();
 
-      unawaited(wallet.exit().catchError((Object _) {}));
-      clock.flushMicrotasks();
       unawaited(
         wallet.runTestRefresh(
           prepareRefresh: prepare2,

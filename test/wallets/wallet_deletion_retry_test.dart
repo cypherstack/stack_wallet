@@ -359,7 +359,8 @@ void main() {
 
   final mnemonic = Wallet.mnemonicKey(walletId: id);
   final passphrase = Wallet.mnemonicPassphraseKey(walletId: id);
-  for (final failedKey in [mnemonic, passphrase]) {
+  final restoreKeys = Wallet.keysRestoreDataKey(walletId: id);
+  for (final failedKey in [mnemonic, passphrase, restoreKeys]) {
     test(
       'startup finishes deleting secrets after a failure at $failedKey',
       () async {
@@ -368,6 +369,7 @@ void main() {
           passphrase,
           Wallet.privateKeyKey(walletId: id),
           Wallet.getViewOnlyWalletDataSecStoreKey(walletId: id),
+          restoreKeys,
         ];
         for (final key in keys) {
           secrets.values[key] = 'fixture';

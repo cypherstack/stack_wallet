@@ -84,6 +84,8 @@ abstract class PaymentUriFormat {
     if (parsed == null || !parsed.hasScheme) {
       return none;
     }
+    // A recovery URI must never enter payment parsing or its diagnostics.
+    if (parsed.scheme.endsWith("-wallet")) return none;
     final format = forScheme(parsed.scheme);
     if (!format.isRequest(parsed)) {
       return none;
@@ -98,12 +100,12 @@ abstract class PaymentUriFormat {
       );
     } on PaymentUriRefusal catch (e) {
       if (kDebugMode) {
-        logging?.i("Refused payment URI: $uri", error: e);
+        logging?.i("Refused payment URI");
       }
       return (request: null, refusal: e.reason);
-    } catch (e, s) {
+    } catch (e) {
       if (kDebugMode) {
-        logging?.i("Invalid payment URI: $uri", error: e, stackTrace: s);
+        logging?.i("Invalid payment URI (${e.runtimeType})");
       }
       return none;
     }
