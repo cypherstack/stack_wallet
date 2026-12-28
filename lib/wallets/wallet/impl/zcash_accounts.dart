@@ -8,6 +8,7 @@ final class _ZcashAccounts {
   late final session = AccountSession(wallet.walletId);
   final fingerprints = <int, String>{};
   bool supported = false;
+  bool legacy = false;
   // Preserve this guard while closed. Trade details can read a payment
   // memo after exit, when a multi-account wallet has no selection.
   bool multiple = false;
@@ -160,10 +161,27 @@ final class _ZcashAccounts {
       .findAll();
 
   Future<void> open(String seed, String primary, String ua) async {
+    // Do not carry a previous legacy opt-out or reviewed payment across
+    // an open which can fail authentication on an upgraded database.
+    legacy = false;
+    session.invalidate();
     final opened = wallet._opened;
     final store = wallet._stateStore!;
     final info = await store.readOperation('info');
     final count = info?['account_count'] as int?;
+    // A missing or older database must not turn a portfolio balance into
+    // the primary account. Secondary receive rows survive a file loss.
+    if ((count ?? 0) <= 1 &&
+        (multiple ||
+            await wallet.mainDB
+                .getAddresses(wallet.walletId)
+                .filter()
+                .derivationIndexGreaterThan(0)
+                .subTypeEqualTo(AddressSubType.receiving)
+                .isNotEmpty())) {
+      session.invalidate();
+      throw StateError('Zcash account metadata is incomplete');
+    }
     supported = count != null && count > 0;
     final found = <int, String>{0: primary};
     final rows = <Address>[];
@@ -203,6 +221,7 @@ final class _ZcashAccounts {
     await wallet._storeRows(opened, () async {
       if (rows.isNotEmpty) await wallet.mainDB.updateOrPutAddresses(rows);
       multiple = found.length > 1;
+      legacy = count == null;
       fingerprints
         ..clear()
         ..addAll(found);
@@ -233,6 +252,7 @@ final class _ZcashAccounts {
       final count =
           (await store.readOperation('info'))?['account_count'] as int?;
       supported = count != null && count > 0;
+      if (supported) legacy = false;
     }
     final slots = Map.of(fingerprints);
     if (slots.isEmpty) throw StateError('Zcash wallet is closed');

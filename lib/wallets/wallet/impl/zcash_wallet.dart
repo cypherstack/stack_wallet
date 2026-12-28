@@ -124,13 +124,15 @@ class ZcashWallet extends Bip39Wallet<Zcash> implements AccountsInterface {
   AccountSession get accountSession => _accounts.session;
 
   @override
-  Set<AccountOperation> get accountOperations => {
-    AccountOperation.receive,
-    AccountOperation.spend,
-    AccountOperation.history,
-    if (_accounts.supported) AccountOperation.create,
-    if (_accounts.supported) AccountOperation.rename,
-  };
+  Set<AccountOperation> get accountOperations => _accounts.legacy
+      ? const {}
+      : {
+          AccountOperation.receive,
+          AccountOperation.spend,
+          AccountOperation.history,
+          if (_accounts.supported) AccountOperation.create,
+          if (_accounts.supported) AccountOperation.rename,
+        };
 
   /// Only for the encrypted Stack Wallet Backup payload.
   Future<List<String>?> backupZcashAccounts() => _accounts.backup();

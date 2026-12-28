@@ -28,6 +28,7 @@ import 'package:stackwallet/wallets/wallet/impl/sub_wallets/eth_token_wallet.dar
 import 'package:stackwallet/wallets/wallet/impl/sub_wallets/solana_token_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/wownero_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/zcash_wallet.dart';
+import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/wl_gen/interfaces/lib_spark_interface.dart';
 
@@ -316,7 +317,15 @@ class FakeFiroWallet extends FakeWallet<Firo> implements FiroWallet<Firo> {
   );
 }
 
-class FakeZcashWallet extends FakeWallet<Zcash> implements ZcashWallet {
+/// The published Zcash backend provides just the existing wallet UI.
+mixin LegacyZcashAccounts on FakeWallet<Zcash> {
+  late final AccountSession accountSession = AccountSession(walletId);
+  Set<AccountOperation> get accountOperations => const {};
+}
+
+class FakeZcashWallet extends FakeWallet<Zcash>
+    with LegacyZcashAccounts
+    implements ZcashWallet {
   FakeZcashWallet() : super(Zcash(CryptoCurrencyNetwork.main));
 
   @override
