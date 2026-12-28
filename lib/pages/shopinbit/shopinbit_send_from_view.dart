@@ -15,6 +15,8 @@ import '../../route_generator.dart';
 import '../../themes/coin_icon_provider.dart';
 import '../../themes/stack_colors.dart';
 import '../../themes/theme_providers.dart';
+import '../../providers/wallet/wallet_accounts.dart';
+import '../wallet_view/sub_widgets/wallet_accounts.dart';
 import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
@@ -115,9 +117,9 @@ class _ShopInBitSendFromViewState extends ConsumerState<ShopInBitSendFromView> {
       builder: (child) {
         return Background(
           child: Scaffold(
-            backgroundColor: Theme.of(
-              context,
-            ).extension<StackColors>()!.background,
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .background,
             appBar: AppBar(
               leading: AppBarBackButton(
                 onPressed: () {
@@ -241,6 +243,8 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
   late final EthContract? tokenContract;
 
   Future<void> _send() async {
+    final accounts = ref.read(pWalletAccounts(walletId));
+    if (accounts != null && !accounts.canSpend) return;
     final coin = ref.read(pWalletCoin(walletId));
 
     final int fractionDigits = tokenContract != null
@@ -270,9 +274,9 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
                 child: Text(
                   "Ok",
                   style: STextStyles.button(context).copyWith(
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.buttonTextSecondary,
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .buttonTextSecondary,
                   ),
                 ),
                 onPressed: () => Navigator.of(context).pop(),
@@ -351,6 +355,7 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
 
       final txDataFuture = wallet.prepareSend(
         txData: TxData(
+          accountSource: accounts?.source,
           recipients: [recipient],
           feeRateType: FeeRateType.average,
         ),
@@ -413,9 +418,9 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
                 child: Text(
                   "Ok",
                   style: STextStyles.button(context).copyWith(
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.buttonTextSecondary,
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .buttonTextSecondary,
                   ),
                 ),
                 onPressed: () {
@@ -441,6 +446,9 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
 
   @override
   Widget build(BuildContext context) {
+    final accounts = ref.watch(pWalletAccounts(walletId));
+    if (accounts != null && !accounts.canSpend)
+      return WalletAccountSelector(walletId);
     final coin = ref.watch(pWalletCoin(walletId));
 
     return RoundedWhiteContainer(
@@ -487,7 +495,9 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
                   Text(
                     tokenContract != null
                         ? "${ref.watch(pWalletName(walletId))} (${tokenContract!.symbol})"
-                        : ref.watch(pWalletName(walletId)),
+                        : accounts == null
+                        ? ref.watch(pWalletName(walletId))
+                        : "${ref.watch(pWalletName(walletId))} • ${accountName(accounts.selected!)}",
                     style: STextStyles.titleBold12(context),
                   ),
                   const SizedBox(height: 2),
@@ -511,7 +521,7 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
                       ref
                           .watch(pAmountFormatter(coin))
                           .format(
-                            ref.watch(pWalletBalance(walletId)).spendable,
+                            ref.watch(pAccountSendBalance(walletId)).spendable,
                           ),
                       style: STextStyles.itemSubtitle(context),
                     ),

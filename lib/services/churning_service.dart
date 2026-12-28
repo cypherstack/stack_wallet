@@ -16,6 +16,15 @@ enum ChurnStatus { waiting, running, failed, success }
 class ChurningService extends ChangeNotifier {
   AccountSource? _source;
   int _account = 0;
+
+  void bindSource() {
+    final w = wallet;
+    if (w is CryptonoteAccounts) {
+      _source = w.accountSession.source;
+      _account = w.requireSpendAccount(_source);
+    }
+  }
+
   bool get _sourceCurrent {
     final w = wallet;
     return w is! CryptonoteAccounts ||
@@ -120,10 +129,11 @@ class ChurningService extends ChangeNotifier {
       return;
     }
 
-    final w = wallet;
-    if (w is CryptonoteAccounts) {
-      _source = w.accountSession.source;
-      _account = w.requireSpendAccount(_source);
+    if (!_sourceCurrent) {
+      completedStatus = ChurnStatus.failed;
+      lastSeenError = StateError('Select an account to churn');
+      stopChurning();
+      return;
     }
     _running = true;
     waitingForUnlockedBalance = ChurnStatus.running;

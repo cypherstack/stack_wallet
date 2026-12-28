@@ -47,6 +47,11 @@ final class AccountSource {
 
 enum AccountOperation { create, rename, hide, receive, spend, history }
 
+/// Optional recovery of an account used beyond a backend's normal scan range.
+abstract interface class AccountRecovery {
+  Future<void> recoverAccount({required int account, required int address});
+}
+
 abstract interface class AccountsInterface {
   AccountSession get accountSession;
   Set<AccountOperation> get accountOperations;
@@ -115,6 +120,15 @@ final class AccountSession extends ChangeNotifier {
       throw StateError('Select a source account and review the payment again');
     }
     return captured.ref;
+  }
+
+  /// Keep the active view but cancel authority issued before a reconnect,
+  /// rescan or a change to the available input set.
+  void invalidateDrafts() {
+    final old = _source;
+    if (old == null) return;
+    _source = AccountSource._(old.ref);
+    notifyListeners();
   }
 
   void invalidate() {

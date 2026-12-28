@@ -34,6 +34,7 @@ import '../../crypto_currency/intermediate/cryptonote_currency.dart';
 import '../../isar/models/wallet_info.dart';
 import 'cryptonote_accounts.dart';
 import '../wallet.dart';
+import '../wallet_mixin_interfaces/accounts_interface.dart';
 import '../wallet_mixin_interfaces/multi_address_interface.dart';
 import '../wallet_mixin_interfaces/sign_verify_interface.dart';
 import '../wallet_mixin_interfaces/view_only_option_interface.dart';
@@ -42,7 +43,7 @@ import 'cryptonote_wallet.dart';
 abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     extends CryptonoteWallet<T>
     with ViewOnlyOptionInterface<T>, CryptonoteAccounts<T>
-    implements MultiAddressInterface<T>, SignVerifyInterface {
+    implements MultiAddressInterface<T>, SignVerifyInterface, AccountRecovery {
   @override
   int get isarTransactionVersion => 2;
 
@@ -143,7 +144,6 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
 
   bool _txRefreshLock = false;
   int _lastCheckedHeight = -1;
-  int _txCount = 0;
 
   Future<WrappedWallet> loadWallet({
     required String path,
@@ -413,29 +413,31 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
           wordCount: wordCount,
           seedOffset: "", // default for non restored wallets for now
         );
+        // Creation only persists recovery material. Connecting, starting
+        // listeners and immediately closing this temporary handle can race
+        // wallet2 refresh. The long-lived wallet connects in open().
+        try {
+          await info.updateRestoreHeight(
+            newRestoreHeight: await csMonero.getRefreshFromBlockHeight(wallet),
+            isar: mainDB.isar,
+          );
 
-        await info.updateRestoreHeight(
-          newRestoreHeight: await csMonero.getRefreshFromBlockHeight(wallet),
-          isar: mainDB.isar,
-        );
-
-        // special case for xmr. Normally mnemonic + passphrase is saved
-        // before wallet.init() is called
-        await secureStorageInterface.write(
-          key: Wallet.mnemonicKey(walletId: walletId),
-          value: await csMonero.getSeed(wallet),
-        );
-        await secureStorageInterface.write(
-          key: Wallet.mnemonicPassphraseKey(walletId: walletId),
-          value: "",
-        );
-
-        this.wallet = wallet;
-        await updateNode();
-        await csMonero.close(wallet, save: true);
-        this.wallet = null;
-      } catch (e, s) {
-        Logging.instance.f("", error: e, stackTrace: s);
+          // special case for xmr. Normally mnemonic + passphrase is saved
+          // before wallet.init() is called
+          await secureStorageInterface.write(
+            key: Wallet.mnemonicKey(walletId: walletId),
+            value: await csMonero.getSeed(wallet),
+          );
+          await secureStorageInterface.write(
+            key: Wallet.mnemonicPassphraseKey(walletId: walletId),
+            value: "",
+          );
+        } finally {
+          await csMonero.close(wallet, save: true);
+        }
+      } catch (error) {
+        Logging.instance.e('Wallet creation failed (${error.runtimeType})');
+        rethrow;
       }
     }
 
@@ -443,11 +445,23 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   }
 
   @override
+  Future<void> recoverAccount({required int account, required int address}) =>
+      refreshMutex.protect(() async {
+        final native = wallet!;
+        await discardAccountDraft();
+        accountSession.select(null);
+        await extendAccountScan(account, address);
+        if (!identical(wallet, native)) throw StateError('Wallet closed');
+        await csMonero.rescanBlockchain(native);
+        await csMonero.startSyncing(native);
+      });
+
+  @override
   Future<void> recover({required bool isRescan}) async {
     if (isRescan) {
+      accountSession.invalidateDrafts();
       await refreshMutex.protect(() async {
-        // clear blockchain info
-        await mainDB.deleteWalletBlockchainData(walletId);
+        // Reconcile the refreshed snapshot without dropping local metadata.
 
         await csMonero.rescanBlockchain(wallet!);
         highestPercentCached = 0;
@@ -550,6 +564,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
 
   @override
   Future<void> updateNode() async {
+    accountSession.invalidateDrafts();
     _syncUpdateGeneration++;
     _pendingNodeSwitchPollGeneration = null;
     _pendingRefreshExitGeneration = null;
@@ -789,11 +804,13 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
 
           if (u.isBlocked) {
             if (!cw.isFrozen) {
+              accountSession.invalidateDrafts();
               await csMonero.freezeOutput(wallet!, cw.keyImage);
               // changed = true;
             }
           } else {
             if (cw.isFrozen) {
+              accountSession.invalidateDrafts();
               await csMonero.thawOutput(wallet!, cw.keyImage);
               // changed = true;
             }
@@ -886,39 +903,16 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   Future<void> _refreshTxDataHelper() async {
     if (_txRefreshLock) return;
     _txRefreshLock = true;
-
-    final _syncStatus = syncStatus;
-
-    if (_syncStatus != null &&
-        _syncStatus is lib_monero_compat.SyncingSyncStatus) {
-      final int blocksLeft = _syncStatus.blocksLeft;
-      final tenKChange = blocksLeft ~/ 10000;
-
-      // only refresh transactions periodically during a sync
-      if (_lastCheckedHeight == -1 || tenKChange < _lastCheckedHeight) {
-        _lastCheckedHeight = tenKChange;
-        await _refreshTxData();
+    try {
+      final status = syncStatus;
+      if (status is lib_monero_compat.SyncingSyncStatus) {
+        final window = status.blocksLeft ~/ 10000;
+        if (_lastCheckedHeight != -1 && window >= _lastCheckedHeight) return;
+        _lastCheckedHeight = window;
       }
-    } else {
-      await _refreshTxData();
-    }
-
-    _txRefreshLock = false;
-  }
-
-  Future<void> _refreshTxData() async {
-    await updateTransactions();
-    final count = await mainDB.getTransactions(walletId).count();
-
-    if (count > _txCount) {
-      _txCount = count;
-      await updateBalance();
-      GlobalEventBus.instance.fire(
-        UpdatedInBackgroundEvent(
-          "New transaction data found in $walletId ${info.name}!",
-          walletId,
-        ),
-      );
+      await updateTransactions();
+    } finally {
+      _txRefreshLock = false;
     }
   }
 

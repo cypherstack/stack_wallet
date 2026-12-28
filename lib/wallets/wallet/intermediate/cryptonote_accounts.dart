@@ -11,6 +11,8 @@ import '../../../models/input.dart';
 import '../../../models/isar/models/blockchain_data/address.dart';
 import '../../../models/isar/models/blockchain_data/utxo.dart';
 import '../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
+import '../../../services/event_bus/events/global/updated_in_background_event.dart';
+import '../../../services/event_bus/global_event_bus.dart';
 import '../../../utilities/amount/amount.dart';
 import '../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../utilities/logger.dart';
@@ -31,6 +33,14 @@ import 'cryptonote_wallet.dart';
 final class AccountMetadata {
   const AccountMetadata(this.label, this.last, this.hidden, this.labels);
   static const key = 'wallet2AccountsV1';
+  static const maxAccounts = 256;
+  static const maxAddresses = 10000;
+  static void checkSize(int accounts, int addresses) {
+    if (accounts > maxAccounts || addresses > maxAddresses) {
+      throw const FormatException('Account backup limit exceeded');
+    }
+  }
+
   final String label;
   final int last;
   final bool hidden;
@@ -52,7 +62,7 @@ final class AccountMetadata {
 
   static List<AccountMetadata> read(Object? data) {
     if (data == null) return const [];
-    if (data is! List || data.length > 256) {
+    if (data is! List || data.length > maxAccounts) {
       throw const FormatException('Invalid account count');
     }
     final accounts = <AccountMetadata>[];
@@ -65,9 +75,9 @@ final class AccountMetadata {
             'hidden': final bool hidden,
             'labels': final Map<String, dynamic> labels,
           }
-          when last >= 0 && last < 10000 && labels.length <= last) {
+          when last >= 0 && last < maxAddresses && labels.length <= last) {
         count += last + 1;
-        if (count > 10000) throw const FormatException('Too many addresses');
+        checkSize(data.length, count);
         final parsed = <int, String>{};
         for (final entry in labels.entries) {
           final i = int.tryParse(entry.key);
@@ -194,7 +204,13 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
     final draft = _draft;
     _draft = null;
     accountSession.removeListener(_onSourceChange);
-    if (draft != null) await accountApi.discardTx(draft.owner, draft.tx);
+    if (draft == null) return;
+    try {
+      await accountApi.discardTx(draft.owner, draft.tx);
+    } on StateError {
+      // A worker-side rescan, freeze or reconnect can expire it first.
+      Logging.instance.d('Native payment draft already invalidated');
+    }
   }
 
   @override
@@ -327,6 +343,13 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
             !listEquals(draft.recipients, txData.recipients)) {
           throw StateError('Draft expired. Review the payment again.');
         }
+        if (!await accountApi.isSynced(draft.owner) ||
+            !identical(draft.tx, _draft?.tx) ||
+            !identical(wallet, draft.owner) ||
+            draft.source != accountSession.source) {
+          await discardAccountDraft();
+          throw StateError('Wallet changed. Review the payment again.');
+        }
         _draft = null;
         accountSession.removeListener(_onSourceChange);
         await accountApi.commitTx(draft.owner, draft.tx);
@@ -360,6 +383,7 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
         .findAll();
     final byId = {for (final tx in saved) tx.txid: tx};
     final updates = <TransactionV2>[];
+    final changed = <String>{};
     for (final entry in groups.entries) {
       final old = byId[entry.key];
       final tx = cryptonoteTransaction(
@@ -377,6 +401,9 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
           old.outputs.length != tx.outputs.length) {
         if (old != null) tx.id = old.id;
         updates.add(tx);
+        for (final row in entry.value) {
+          changed.add(accountRef(row.accountIndex).accountId);
+        }
       }
     }
     final synced = await accountApi.isSynced(native);
@@ -397,6 +424,15 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
         if (synced) await db.transactionV2s.deleteAll(stale);
         await db.transactionV2s.putAll(updates);
       });
+      if (identical(wallet, native) && changed.isNotEmpty) {
+        GlobalEventBus.instance.fire(
+          UpdatedInBackgroundEvent(
+            'Account activity updated',
+            walletId,
+            accountIds: Set.unmodifiable(changed),
+          ),
+        );
+      }
     }
   });
 
@@ -437,7 +473,7 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
           vout: rawUTXO.vout,
           value: rawUTXO.value.toInt(),
           name: current?.name ?? "",
-          isBlocked: current?.isBlocked ?? rawUTXO.isFrozen,
+          isBlocked: rawUTXO.isFrozen || (current?.isBlocked ?? false),
           blockedReason: current?.blockedReason ?? "",
           isCoinbase: rawUTXO.coinbase,
           blockHash: "",
@@ -452,6 +488,10 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
     }
 
     if (!identical(native, wallet)) return false;
+    // A partial scan must not erase frozen outputs or their labels.
+    if (!await accountApi.isSynced(native) || !identical(native, wallet)) {
+      return false;
+    }
     await mainDB.updateUTXOs(walletId, outputArray);
 
     return true;
@@ -475,6 +515,7 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
     var rows = await accountApi.getAccounts(native);
     if (rows.isEmpty) throw StateError('No native accounts');
     if (!identical(native, _loaded)) {
+      if (_loaded != null) accountSession.invalidate();
       _hidden.clear();
       _cursors.clear();
       _labels.clear();
@@ -575,6 +616,12 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
       );
     }
     if (!identical(wallet, native)) return;
+    // Never write a snapshot that backup replay would reject. A larger
+    // native wallet stays readable, but must not silently lose metadata.
+    final size = rows.fold(0, (sum, r) => sum + r.addressCount);
+    final overLimit =
+        rows.length > AccountMetadata.maxAccounts ||
+        size > AccountMetadata.maxAddresses;
     final balance = _balance(total, available).toJsonIgnoreCoin();
     final db = mainDB.isar;
     await db.writeTxn(() async {
@@ -591,7 +638,9 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
       }
       final data = jsonEncode({
         ...current.otherData,
-        AccountMetadata.key: metadata,
+        if (!overLimit) AccountMetadata.key: metadata,
+        'wallet2DiscoveryIncomplete':
+            overLimit || size == AccountMetadata.maxAddresses,
       });
       // A wallet-wide payout address is ambiguous when multiple accounts exist.
       final address = accounts.length == 1
@@ -614,13 +663,48 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
     accountSession.replace(accounts);
   }
 
+  /// Register a known gap incrementally. A retry after interruption starts
+  /// from the native counts. Preserve local notes, addresses and frozen flags.
+  Future<void> extendAccountScan(int account, int address) =>
+      _accountLock.protect(() async {
+        RangeError.checkValueInInterval(account, 0, 255);
+        RangeError.checkValueInInterval(address, 0, 9999);
+        final native = wallet!;
+        final rows = await accountApi.getAccounts(native);
+        final count = rows.fold(0, (a, b) => a + b.addressCount);
+        final extra = max(0, account + 1 - rows.length);
+        final start = account < rows.length ? rows[account].addressCount : 1;
+        final more = max(0, address + 1 - start);
+        if (extra > 64 || more > 500 || count + extra + more > 10000) {
+          throw RangeError(
+            'Recover at most 64 accounts and 500 addresses per scan',
+          );
+        }
+        for (var i = rows.length; i <= account; i++) {
+          if (!identical(native, wallet) ||
+              await accountApi.createAccount(native, '') != i) {
+            throw StateError('Wallet changed. Retry recovery.');
+          }
+        }
+        for (var j = start; j <= address; j++) {
+          if (!identical(native, wallet) ||
+              await accountApi.createSubaddress(native, account, '') != j) {
+            throw StateError('Wallet changed. Retry recovery.');
+          }
+        }
+        await _refreshAccounts();
+      });
+
+  void _checkRegistration({bool newAccount = false}) {
+    final size = _cursors.values.fold(0, (sum, last) => sum + last + 1);
+    AccountMetadata.checkSize(_cursors.length + (newAccount ? 1 : 0), size + 1);
+  }
+
   @override
   Future<WalletAccountRef> createAccount(String label) =>
       _accountLock.protect(() async {
         await _refreshAccounts();
-        if (accountSession.accounts.length >= 256) {
-          throw StateError('Account limit reached');
-        }
+        _checkRegistration(newAccount: true);
         final i = await accountApi.createAccount(
           wallet!,
           AccountMetadata.checkLabel(label.trim()),
@@ -708,7 +792,7 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
     final source = accountSession.source;
     await _accountLock.protect(() async {
       final i = accountIndex(accountSession.requireSource(source));
-      if (_cursors[i]! >= 9999) throw StateError('Address limit reached');
+      _checkRegistration();
       await accountApi.createSubaddress(wallet!, i, '');
       await _refreshAccounts();
       accountSession.requireSource(source);
@@ -727,9 +811,13 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
         final i = tx.accountIndex;
         highest[i] = max(highest[i] ?? -1, tx.addressIndexes.reduce(max));
       }
-      for (final row in await accountApi.getAccounts(native)) {
+      final rows = await accountApi.getAccounts(native);
+      var size = rows.fold(0, (s, r) => s + r.addressCount);
+      for (final row in rows) {
         if ((highest[row.index] ?? -1) >= row.addressCount - 1) {
+          if (size >= AccountMetadata.maxAddresses) break;
           await accountApi.createSubaddress(native, row.index, '');
+          size++;
         }
       }
       await _refreshAccounts();

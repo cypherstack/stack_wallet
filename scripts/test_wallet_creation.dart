@@ -18,6 +18,7 @@ const _walletStages = {
   'open created wallet',
   'recovery identity',
   'check persisted wallet',
+  'create secondary account',
 };
 
 ArgParser argumentParser() => ArgParser()

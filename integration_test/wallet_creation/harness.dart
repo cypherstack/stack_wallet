@@ -32,6 +32,7 @@ import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/mnemonic_interface.dart';
 
 import 'coin_cases.dart';
+import 'monero_accounts.dart';
 import 'drivers/desktop_driver.dart';
 import 'drivers/mobile_driver.dart';
 import 'drivers/platform_driver.dart';
@@ -357,6 +358,9 @@ class CreationScenario {
         await verifyOpenNativeWallet(wallet, address!.value);
         await driver.verifyReceiveAddress(wallet, address.value);
         await verifyRecoveryIdentity(wallet, phrase, storage.root.path);
+        if (saved['coin'] == 'monero') {
+          await checkMoneroAccounts(ui, driver, wallet, address.value);
+        }
         await driver.backToHome();
         wallet.shouldAutoSync = false;
         ui.report(

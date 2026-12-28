@@ -1,3 +1,5 @@
+import '../../providers/wallet/wallet_accounts.dart';
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -233,6 +235,15 @@ class _CakePayConfirmSendViewState
 
   @override
   Widget build(BuildContext context) {
+    final accounts = ref.watch(pWalletAccounts(walletId));
+    final stale =
+        accounts != null &&
+        (!accounts.canSpend || accounts.source != widget.txData.accountSource);
+    final sourceName = stale
+        ? 'Account changed. Review this payment again.'
+        : accounts == null
+        ? ref.watch(pWalletName(walletId))
+        : "${ref.watch(pWalletName(walletId))} • ${accountName(accounts.selected!)}";
     final coin = ref.watch(pWalletCoin(walletId));
 
     return ConditionalParent(
@@ -407,7 +418,7 @@ class _CakePayConfirmSendViewState
                           child: PrimaryButton(
                             label: "Send",
                             buttonHeight: isDesktop ? ButtonHeight.l : null,
-                            onPressed: _confirmSend,
+                            onPressed: stale ? null : _confirmSend,
                           ),
                         ),
                       ],
@@ -456,10 +467,7 @@ class _CakePayConfirmSendViewState
                 children: [
                   Text("Send from", style: STextStyles.smallMed12(context)),
                   const SizedBox(height: 4),
-                  Text(
-                    ref.watch(pWalletName(walletId)),
-                    style: STextStyles.itemSubtitle12(context),
-                  ),
+                  Text(sourceName, style: STextStyles.itemSubtitle12(context)),
                 ],
               ),
             ),

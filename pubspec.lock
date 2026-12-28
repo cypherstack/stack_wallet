@@ -447,8 +447,8 @@ packages:
     dependency: "direct main"
     description:
       path: cs_monero
-      ref: e273083bb914c37a40bd3495574e37644403d9dc
-      resolved-ref: e273083bb914c37a40bd3495574e37644403d9dc
+      ref: "5fbd037b9e2662f7bc3cd2168d81bca566d4f12a"
+      resolved-ref: "5fbd037b9e2662f7bc3cd2168d81bca566d4f12a"
       url: "https://github.com/cypherstack/cs_monero"
     source: git
     version: "4.0.0"

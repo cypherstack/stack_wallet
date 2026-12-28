@@ -83,7 +83,7 @@ dependencies:
 #    git:
 #      url: https://github.com/cypherstack/cs_monero
 #      path: cs_monero
-#      ref: e273083bb914c37a40bd3495574e37644403d9dc
+#      ref: 5fbd037b9e2662f7bc3cd2168d81bca566d4f12a
 #  cs_monero_flutter_libs: 2.0.1
 # %%END_ENABLE_XMR%%
 

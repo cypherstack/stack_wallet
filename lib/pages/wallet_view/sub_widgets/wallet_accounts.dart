@@ -71,6 +71,59 @@ class _AccountDialogState extends ConsumerState<_AccountDialog> {
     }
   }
 
+  Future<void> _recover(AccountRecovery wallet) async {
+    var account = '';
+    var address = '0';
+    final start = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Find a missing account'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'A seed may miss activity after a large gap. Enter the account and address numbers used in your previous wallet. Counting starts at 0. This registers addresses and rescans from your restore height. It cannot recover labels.',
+              ),
+              TextField(
+                keyboardType: TextInputType.number,
+                onChanged: (v) => account = v,
+                decoration: const InputDecoration(labelText: 'Account number'),
+              ),
+              TextFormField(
+                initialValue: address,
+                keyboardType: TextInputType.number,
+                onChanged: (v) => address = v,
+                decoration: const InputDecoration(
+                  labelText: 'Highest address number',
+                ),
+              ),
+              const Text('Add up to 64 accounts and 500 addresses at a time.'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Rescan'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || start != true) return;
+    await _change(() async {
+      await wallet.recoverAccount(
+        account: int.parse(account),
+        address: int.parse(address),
+      );
+      if (mounted) Navigator.pop(context);
+    });
+  }
+
   Future<void> _edit(AccountsInterface wallet, [WalletAccount? account]) async {
     final title = account == null ? 'Create account' : 'Rename account';
     var name = account?.label ?? '';
@@ -155,14 +208,30 @@ class _AccountDialogState extends ConsumerState<_AccountDialog> {
                     child: Text(
                       viewOnly
                           ? 'View only. Outgoing transfers and available funds can be incomplete without key images.'
-                          : 'All accounts in this wallet share one recovery phrase. Back up account names separately.',
+                          : 'Accounts share one recovery phrase. An encrypted backup also preserves labels and unused accounts.',
                     ),
                   ),
+                  if (ref
+                          .watch(pWalletInfo(id))
+                          .otherData['wallet2DiscoveryIncomplete'] ==
+                      true)
+                    const ListTile(
+                      title: Text(
+                        'Address limit reached. Automatic rotation and account backup may be incomplete. Keep your original wallet.',
+                      ),
+                    ),
                   if (operations.contains(AccountOperation.create))
                     TextButton.icon(
                       onPressed: _busy ? null : () => _edit(wallet),
                       icon: const Icon(Icons.add),
                       label: const Text('Create account'),
+                    ),
+                  if (wallet is AccountRecovery)
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => _recover(wallet as AccountRecovery),
+                      child: const Text('Find a missing account'),
                     ),
                   if (state.accounts.length > 1)
                     ListTile(

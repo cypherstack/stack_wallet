@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 
 import '../../providers/churning/churning_service_provider.dart';
+import '../../providers/wallet/wallet_accounts.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/constants.dart';
@@ -44,16 +45,15 @@ class _ChurnViewState extends ConsumerState<ChurningView> {
   Future<void> _startChurn() async {
     final churningService = ref.read(pChurningService(widget.walletId));
 
-    final int rounds =
-        _option == ChurnOption.continuous
-            ? 0
-            : int.parse(churningRoundController.text);
+    final int rounds = _option == ChurnOption.continuous
+        ? 0
+        : int.parse(churningRoundController.text);
 
+    churningService.bindSource();
     churningService.rounds = rounds;
 
-    await Navigator.of(
-      context,
-    ).pushNamed(ChurningProgressView.routeName, arguments: widget.walletId);
+    await Navigator.of(context)
+        .pushNamed(ChurningProgressView.routeName, arguments: widget.walletId);
   }
 
   @override
@@ -82,6 +82,7 @@ class _ChurnViewState extends ConsumerState<ChurningView> {
 
   @override
   Widget build(BuildContext context) {
+    final scope = ref.watch(pWalletAccounts(widget.walletId));
     return Background(
       child: Scaffold(
         backgroundColor: Theme.of(context).extension<StackColors>()!.background,
@@ -99,30 +100,28 @@ class _ChurnViewState extends ConsumerState<ChurningView> {
                   Assets.svg.circleQuestion,
                   width: 20,
                   height: 20,
-                  color:
-                      Theme.of(
-                        context,
-                      ).extension<StackColors>()!.topNavIconPrimary,
+                  color: Theme.of(context)
+                      .extension<StackColors>()!
+                      .topNavIconPrimary,
                 ),
                 onPressed: () async {
                   await showDialog<void>(
                     context: context,
-                    builder:
-                        (context) => const StackOkDialog(
-                          title: "What is churning?",
-                          message:
-                              "Churning in a Monero wallet involves"
-                              " sending Monero to oneself in multiple"
-                              " transactions, which can enhance privacy"
-                              " by making it harder for observers to "
-                              "link your transactions. This process"
-                              " re-mixes the funds within the network,"
-                              " helping obscure transaction history. "
-                              "Churning is optional and mainly beneficial"
-                              " in scenarios where maximum privacy is"
-                              " desired or if you received the Monero from"
-                              " a source from which you'd like to disassociate.",
-                        ),
+                    builder: (context) => const StackOkDialog(
+                      title: "What is churning?",
+                      message:
+                          "Churning in a Monero wallet involves"
+                          " sending Monero to oneself in multiple"
+                          " transactions, which can enhance privacy"
+                          " by making it harder for observers to "
+                          "link your transactions. This process"
+                          " re-mixes the funds within the network,"
+                          " helping obscure transaction history. "
+                          "Churning is optional and mainly beneficial"
+                          " in scenarios where maximum privacy is"
+                          " desired or if you received the Monero from"
+                          " a source from which you'd like to disassociate.",
+                    ),
                   );
                 },
               ),
@@ -145,10 +144,9 @@ class _ChurnViewState extends ConsumerState<ChurningView> {
                             child: Text(
                               "Churning helps anonymize your coins by mixing them.",
                               style: STextStyles.w500_12(context).copyWith(
-                                color:
-                                    Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.textSubtitle1,
+                                color: Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .textSubtitle1,
                               ),
                             ),
                           ),
@@ -157,10 +155,9 @@ class _ChurnViewState extends ConsumerState<ChurningView> {
                           Text(
                             "Configuration",
                             style: STextStyles.w500_14(context).copyWith(
-                              color:
-                                  Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.textDark3,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .textDark3,
                             ),
                           ),
                           const SizedBox(height: 12),
@@ -187,10 +184,9 @@ class _ChurnViewState extends ConsumerState<ChurningView> {
                                 });
                               }
                             },
-                            color:
-                                Theme.of(
-                                  context,
-                                ).extension<StackColors>()!.textFieldActiveBG,
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .textFieldActiveBG,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(vertical: 8),
                               child: Row(
@@ -204,10 +200,9 @@ class _ChurnViewState extends ConsumerState<ChurningView> {
                                   SvgPicture.asset(
                                     Assets.svg.chevronDown,
                                     width: 12,
-                                    color:
-                                        Theme.of(context)
-                                            .extension<StackColors>()!
-                                            .textSubtitle1,
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .textSubtitle1,
                                   ),
                                 ],
                               ),
@@ -235,33 +230,41 @@ class _ChurnViewState extends ConsumerState<ChurningView> {
                                   });
                                 },
                                 style: STextStyles.field(context),
-                                decoration: standardInputDecoration(
-                                  "Number of churns",
-                                  churningRoundFocusNode,
-                                  context,
-                                ).copyWith(
-                                  labelText: "Enter number of churns..",
-                                ),
+                                decoration:
+                                    standardInputDecoration(
+                                      "Number of churns",
+                                      churningRoundFocusNode,
+                                      context,
+                                    ).copyWith(
+                                      labelText: "Enter number of churns..",
+                                    ),
                               ),
                             ),
                           const SizedBox(height: 16),
                           CheckboxTextButton(
                             label: "Pause on errors",
-                            initialValue:
-                                !ref
-                                    .read(pChurningService(widget.walletId))
-                                    .ignoreErrors,
+                            initialValue: !ref
+                                .read(pChurningService(widget.walletId))
+                                .ignoreErrors,
                             onChanged: (value) {
                               ref
-                                  .read(pChurningService(widget.walletId))
-                                  .ignoreErrors = !value;
+                                      .read(pChurningService(widget.walletId))
+                                      .ignoreErrors =
+                                  !value;
                             },
                           ),
                           const SizedBox(height: 16),
+                          if (scope != null)
+                            Text(
+                              scope.canSpend
+                                  ? 'Churn within ${accountName(scope.selected!)}'
+                                  : 'Select a spending account first.',
+                            ),
                           const Spacer(),
                           PrimaryButton(
                             label: "Start",
-                            enabled: _enableStartButton,
+                            enabled:
+                                _enableStartButton && (scope?.canSpend ?? true),
                             onPressed: _startChurn,
                           ),
                         ],

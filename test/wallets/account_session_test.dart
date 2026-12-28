@@ -40,6 +40,9 @@ void main() {
     session.replace([account('b'), first]);
     expect(session.selected?.ref, second.ref);
     session.requireSource(original);
+    session.invalidateDrafts();
+    expect(session.selected?.ref, second.ref);
+    expect(() => session.requireSource(original), throwsStateError);
     session.select(first.ref);
     session.select(second.ref);
     expect(() => session.requireSource(original), throwsStateError);

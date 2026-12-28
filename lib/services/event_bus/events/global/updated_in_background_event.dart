@@ -14,9 +14,14 @@ class UpdatedInBackgroundEvent {
   String message;
   String walletId;
 
-  UpdatedInBackgroundEvent(this.message, this.walletId) {
-    Logging.instance.d(
-      "UpdatedInBackgroundEvent fired with message: $message",
-    );
+  /// Opaque IDs local to [walletId]. No addresses, amounts or labels in logs.
+  final Set<String> accountIds;
+
+  UpdatedInBackgroundEvent(
+    this.message,
+    this.walletId, {
+    this.accountIds = const {},
+  }) {
+    Logging.instance.d("UpdatedInBackgroundEvent fired with message: $message");
   }
 }
