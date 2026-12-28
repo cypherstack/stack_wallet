@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:platform/platform.dart' as platform;
+import 'package:stackwallet/models/isar/models/address_label.dart';
 import 'package:stackwallet/models/isar/stack_theme.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_receive.dart';
 import 'package:stackwallet/providers/global/wallets_provider.dart';
 import 'package:stackwallet/providers/ui/preview_tx_button_state_provider.dart';
+import 'package:stackwallet/providers/wallet/address_label_provider.dart';
 import 'package:stackwallet/services/wallets.dart';
 import 'package:stackwallet/themes/stack_colors.dart';
 import 'package:stackwallet/themes/theme_providers.dart';
@@ -24,6 +26,16 @@ import '../../sample_data/theme_json.dart';
 
 const _walletId = 'desktop-slatepack-wallet';
 const _address = 'esZrAddressThatMustNotAppearInSlatepackMode';
+
+final _addressLabel = pAddressLabel((walletId: _walletId, address: _address))
+    .overrideWithValue(
+      AddressLabel(
+        walletId: _walletId,
+        addressString: _address,
+        value: 'Trading',
+        tags: null,
+      ),
+    );
 
 class _Wallet extends EpiccashWallet {
   _Wallet(this._info) : super(CryptoCurrencyNetwork.main);
@@ -81,6 +93,7 @@ void main() {
           pWallets.overrideWithValue(_Wallets(wallet)),
           pWalletInfo(_walletId).overrideWithValue(info),
           pWalletReceivingAddress(_walletId).overrideWithValue(_address),
+          _addressLabel,
           pSelectedSlatepackMethod(_walletId).overrideWithProvider(
             StateProvider<SlatepackMethod?>((ref) => SlatepackMethod.slatepack),
           ),
@@ -106,6 +119,7 @@ void main() {
     expect(find.text('Import Slate'), findsNWidgets(2));
     expect(find.text('Enter Slate JSON'), findsOneWidget);
     expect(find.text(_address), findsNothing);
+    expect(find.text('Trading'), findsNothing);
     expect(find.text('Create new QR code'), findsNothing);
     expect(find.byType(QR), findsNothing);
     expect(tester.takeException(), isNull);
@@ -141,6 +155,7 @@ void main() {
             pWallets.overrideWithValue(_Wallets(wallet)),
             pWalletInfo(_walletId).overrideWithValue(info),
             pWalletReceivingAddress(_walletId).overrideWithValue(_address),
+            _addressLabel,
             pSelectedSlatepackMethod(_walletId).overrideWithProvider(
               StateProvider<SlatepackMethod?>(
                 (ref) => SlatepackMethod.slatepack,
@@ -183,12 +198,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('slatepackInputField')), findsNothing);
       expect(find.text(_address), findsOneWidget);
+      expect(find.text('Trading'), findsOneWidget);
       expect(find.byType(QR), findsOneWidget);
 
       await tester.tap(find.byType(SlatepackMethodToggle));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('slatepackInputField')), findsOneWidget);
       expect(find.text(pasted), findsOneWidget);
+      expect(find.text('Trading'), findsNothing);
       expect(
         tester.widget<PrimaryButton>(find.byType(PrimaryButton)).enabled,
         isTrue,
@@ -230,6 +247,7 @@ void main() {
               pWallets.overrideWithValue(_Wallets(wallet)),
               pWalletInfo(_walletId).overrideWithValue(info),
               pWalletReceivingAddress(_walletId).overrideWithValue(_address),
+              _addressLabel,
               pSelectedSlatepackMethod(_walletId).overrideWithProvider(
                 StateProvider<SlatepackMethod?>((ref) => null),
               ),
