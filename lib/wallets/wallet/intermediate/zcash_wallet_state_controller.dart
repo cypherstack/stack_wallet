@@ -11,6 +11,7 @@ import '../../../models/isar/models/blockchain_data/v2/input_v2.dart';
 import '../../../models/isar/models/blockchain_data/v2/output_v2.dart';
 import '../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../../utilities/amount/amount.dart';
+import '../../models/account_activity.dart';
 import 'zcash_account_session.dart';
 import 'zcash_wallet_state.dart';
 
@@ -626,6 +627,90 @@ class ZcashStackStateMapper {
   static int _paidToOthers(zcash.ZcashWalletSend record) => record.payments
       .where((payment) => !payment.own)
       .fold(0, (total, payment) => total + payment.amountZatoshis);
+
+  /// WalletDb reports one row per involved account. An own transfer is one
+  /// wallet movement with only the sender's fee, even when it spans accounts.
+  static List<TransactionV2> combineAccounts(
+    Map<int, List<TransactionV2>> accounts,
+  ) {
+    final byHash = <String, Map<int, TransactionV2>>{};
+    for (final entry in accounts.entries) {
+      for (final row in entry.value) {
+        (byHash[row.txid] ??= {})[entry.key] = row;
+      }
+    }
+    return byHash.values.map((rows) {
+      final activity = <String, Map<String, Object>>{};
+      var row = rows.values.first;
+      var external = BigInt.zero;
+      var internal = BigInt.zero;
+      for (final entry in rows.entries) {
+        final tx = entry.value;
+        final incoming = tx.type == TransactionType.incoming;
+        final fee = incoming
+            ? BigInt.zero
+            : tx.getFee(fractionDigits: _fractionDigits).raw;
+        final paid = tx.outputs
+            .where((o) => !o.walletOwns)
+            .fold(BigInt.zero, (sum, v) => sum + v.value);
+        final received = incoming
+            ? tx
+                  .getAmountReceivedInThisWallet(
+                    fractionDigits: _fractionDigits,
+                  )
+                  .raw
+            : BigInt.zero;
+        // Zcash uses synthetic Stack rows. Multiple account rows collapse
+        // to one output and, when a sibling paid, one input below.
+        activity[entry.key.toString()] = {
+          ...AccountActivity(credit: received, debit: paid, fee: fee).toJson(),
+          'inputIndices': rows.length > 1
+              ? [if (!incoming) 0]
+              : [
+                  for (final item in tx.inputs.indexed)
+                    if (item.$2.walletOwns) item.$1,
+                ],
+          'outputIndices': rows.length > 1
+              ? [if (incoming) 0]
+              : [
+                  for (final item in tx.outputs.indexed)
+                    if (item.$2.walletOwns) item.$1,
+                ],
+        };
+        if (!incoming) row = tx;
+        external += paid;
+        internal += received;
+      }
+      if (rows.length > 1) {
+        final remaining = external - internal;
+        final outgoing = remaining > BigInt.zero;
+        final transferred = remaining == BigInt.zero;
+        final amount = transferred ? internal : remaining.abs();
+        row = row.copyWith(
+          type: outgoing
+              ? TransactionType.outgoing
+              : transferred
+              ? TransactionType.sentToSelf
+              : TransactionType.incoming,
+          outputs: [_output(amount.toInt(), walletOwns: !outgoing)],
+          inputs: outgoing || transferred
+              ? [
+                  _input(
+                    amount.toInt() +
+                        row.getFee(fractionDigits: _fractionDigits).raw.toInt(),
+                  ),
+                ]
+              : [],
+        );
+      }
+      return row.copyWith(
+        otherData: jsonEncode({
+          ...jsonDecode(row.otherData!) as Map,
+          AccountActivity.key: activity,
+        }),
+      );
+    }).toList();
+  }
 
   static InputV2 _input(int zatoshis) =>
       InputV2.isarCantDoRequiredInDefaultConstructor(
