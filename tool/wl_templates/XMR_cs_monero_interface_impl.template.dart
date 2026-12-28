@@ -1,4 +1,6 @@
 //ON
+import 'dart:convert';
+
 import 'package:cs_monero/cs_monero.dart' as lib_monero;
 import 'package:cs_monero/src/deprecated/get_height_by_date.dart'
     as cs_monero_deprecated;
@@ -87,6 +89,61 @@ class _CsMoneroInterfaceImpl extends CsMoneroInterface {
 
   @override
   int getTxPriorityNormal() => lib_monero.TransactionPriority.normal.value;
+
+  @override
+  Future<List<CsAccount>> getAccounts(WrappedWallet wallet) async => [
+    for (final a in await wallet.get<lib_monero.Wallet>().getAccounts())
+      (
+        index: a.index,
+        label: a.label,
+        addressCount: a.addressCount,
+        balance: a.balance,
+        unlockedBalance: a.unlockedBalance,
+      ),
+  ];
+
+  @override
+  Future<int> createAccount(WrappedWallet wallet, String label) async =>
+      (await wallet.get<lib_monero.Wallet>().createAccount(label: label)).index;
+
+  @override
+  Future<void> renameAccount(WrappedWallet wallet, int index, String label) =>
+      wallet.get<lib_monero.Wallet>().setAccountLabel(index, label);
+
+  @override
+  Future<int> createSubaddress(
+    WrappedWallet wallet,
+    int account,
+    String label,
+  ) async => (await wallet.get<lib_monero.Wallet>().createSubaddress(
+    account,
+    label: label,
+  )).index;
+
+  @override
+  Future<String> addressLabel(
+    WrappedWallet wallet,
+    int account,
+    int index,
+  ) async => (await wallet.get<lib_monero.Wallet>().getAddress(
+    accountIndex: account,
+    addressIndex: index,
+  )).label;
+
+  @override
+  Future<void> setAddressLabel(
+    WrappedWallet wallet,
+    int account,
+    int index,
+    String label,
+  ) =>
+      wallet.get<lib_monero.Wallet>().setSubaddressLabel(account, index, label);
+
+  @override
+  Future<void> discardTx(WrappedWallet wallet, CsPendingTransaction tx) =>
+      wallet.get<lib_monero.Wallet>().discardTx(
+        tx.value as lib_monero.PendingTransaction,
+      );
 
   @override
   Future<String> getAddress(
@@ -335,6 +392,11 @@ class _CsMoneroInterfaceImpl extends CsMoneroInterface {
     return transactions
         .map(
           (e) => CsTransaction(
+            isFailed: e.isFailed,
+            isPoolPending: e.isPoolPending,
+            transfers: [
+              for (final t in e.transfers) CsRecipient(t.address, t.amount),
+            ],
             displayLabel: e.displayLabel,
             description: e.description,
             fee: e.fee,
@@ -367,6 +429,11 @@ class _CsMoneroInterfaceImpl extends CsMoneroInterface {
     return transactions
         .map(
           (e) => CsTransaction(
+            isFailed: e.isFailed,
+            isPoolPending: e.isPoolPending,
+            transfers: [
+              for (final t in e.transfers) CsRecipient(t.address, t.amount),
+            ],
             displayLabel: e.displayLabel,
             description: e.description,
             fee: e.fee,
@@ -411,6 +478,11 @@ class _CsMoneroInterfaceImpl extends CsMoneroInterface {
           ?.map(
             (e) => lib_monero.Output(
               address: e.address!,
+              accountIndex: accountIndex,
+              addressIndex:
+                  (jsonDecode(e.utxo.otherData!)
+                          as Map<String, dynamic>)['addressIndex']
+                      as int,
               hash: e.utxo.txid,
               keyImage: e.utxo.keyImage!,
               value: e.value,
@@ -434,6 +506,7 @@ class _CsMoneroInterfaceImpl extends CsMoneroInterface {
       pending.amount,
       pending.fee,
       pending.txids,
+      accountIndex: pending.accountIndex,
     );
   }
 
@@ -463,6 +536,11 @@ class _CsMoneroInterfaceImpl extends CsMoneroInterface {
           ?.map(
             (e) => lib_monero.Output(
               address: e.address!,
+              accountIndex: accountIndex,
+              addressIndex:
+                  (jsonDecode(e.utxo.otherData!)
+                          as Map<String, dynamic>)['addressIndex']
+                      as int,
               hash: e.utxo.txid,
               keyImage: e.utxo.keyImage!,
               value: e.value,
@@ -486,6 +564,7 @@ class _CsMoneroInterfaceImpl extends CsMoneroInterface {
       pending.amount,
       pending.fee,
       pending.txids,
+      accountIndex: pending.accountIndex,
     );
   }
 
@@ -508,6 +587,8 @@ class _CsMoneroInterfaceImpl extends CsMoneroInterface {
     return outputs
         .map(
           (e) => CsOutput(
+            accountIndex: e.accountIndex,
+            addressIndex: e.addressIndex,
             address: e.address,
             hash: e.hash,
             keyImage: e.keyImage,

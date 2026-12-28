@@ -1,19 +1,28 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:mutex/mutex.dart';
 
 import '../utilities/logger.dart';
+import '../wallets/wallet/intermediate/cryptonote_accounts.dart';
 import '../wallets/wallet/intermediate/cryptonote_wallet.dart';
+import '../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import '../wl_gen/interfaces/cs_monero_interface.dart'
     show CsRecipient, CsOutput;
 
 enum ChurnStatus { waiting, running, failed, success }
 
 class ChurningService extends ChangeNotifier {
-  // stack only uses account 0 at this point in time
-  static const kAccount = 0;
+  AccountSource? _source;
+  int _account = 0;
+  bool get _sourceCurrent {
+    final w = wallet;
+    return w is! CryptonoteAccounts ||
+        (_source != null &&
+            identical(_source, w.accountSession.source) &&
+            w.accountOperations.contains(AccountOperation.spend));
+  }
 
   ChurningService({required this.wallet});
 
@@ -34,7 +43,7 @@ class ChurningService extends ChangeNotifier {
 
   Future<bool> _canChurn() async {
     if (wallet.wallet != null &&
-        await wallet.internalGetUnlockedBalance(accountIndex: kAccount) >
+        await wallet.internalGetUnlockedBalance(accountIndex: _account) >
             BigInt.zero) {
       return true;
     } else {
@@ -56,7 +65,12 @@ class ChurningService extends ChangeNotifier {
 
     int lowestNumberOfConfirms = required;
 
-    for (final output in outputs.where((e) => !e.isFrozen && !e.spent)) {
+    for (final output in outputs.where(
+      (e) =>
+          !e.isFrozen &&
+          !e.spent &&
+          (_source == null || e.accountIndex == _account),
+    )) {
       final confirms = currentHeight - output.height;
 
       lowestNumberOfConfirms = min(lowestNumberOfConfirms, confirms);
@@ -106,6 +120,11 @@ class ChurningService extends ChangeNotifier {
       return;
     }
 
+    final w = wallet;
+    if (w is CryptonoteAccounts) {
+      _source = w.accountSession.source;
+      _account = w.requireSpendAccount(_source);
+    }
     _running = true;
     waitingForUnlockedBalance = ChurnStatus.running;
     makingChurnTransaction = ChurnStatus.waiting;
@@ -121,6 +140,13 @@ class ChurningService extends ChangeNotifier {
     bool complete() => !continuous && roundsCompleted >= roundsToDo;
 
     while (!complete() && _running) {
+      if (!_sourceCurrent) {
+        _stopConfirmsTimer();
+        completedStatus = ChurnStatus.failed;
+        lastSeenError = StateError('Source account changed');
+        stopChurning();
+        return;
+      }
       if (await _canChurn()) {
         waitingForUnlockedBalance = ChurnStatus.success;
         makingChurnTransaction = ChurnStatus.running;
@@ -187,24 +213,31 @@ class ChurningService extends ChangeNotifier {
 
   Future<void> _churnTxSimple() async {
     final address = await wallet.internalGetAddress(
-      accountIndex: kAccount,
+      accountIndex: _account,
       addressIndex: 0,
     );
 
     final height = await wallet.chainHeight;
 
+    if (!_sourceCurrent || !_running) throw StateError('Churn cancelled');
     final pending = await wallet.internalCreateTx(
       output: CsRecipient(
         address,
         BigInt.zero, // Doesn't matter if `sweep` is true
       ),
       priority: wallet.getTxPriorityNormal(),
-      accountIndex: kAccount,
+      accountIndex: _account,
       sweep: true,
       minConfirms: wallet.cryptoCurrency.minConfirms,
       currentHeight: height,
     );
 
+    final w = wallet;
+    if (w is CryptonoteAccounts &&
+        (!_running || !_sourceCurrent || pending.accountIndex != _account)) {
+      await w.accountApi.discardTx(w.wallet!, pending);
+      throw StateError('Churn cancelled');
+    }
     await wallet.internalCommitTx(pending);
   }
 }

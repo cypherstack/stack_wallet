@@ -1,17 +1,80 @@
+import 'dart:async';
+
 import '../../models/input.dart';
 import 'cs_salvium_interface.dart' show WrappedWallet;
 
 export '../generated/cs_monero_interface_impl.dart';
 
-abstract class CsMoneroInterface {
-  const CsMoneroInterface();
+typedef CsAccount = ({
+  int index,
+  String label,
+  int addressCount,
+  BigInt balance,
+  BigInt unlockedBalance,
+});
 
-  void setUseCsMoneroLoggerInternal(bool enable);
-
-  // tx prio forwarding
+abstract interface class CsAccountApi {
   int getTxPriorityHigh();
   int getTxPriorityMedium();
   int getTxPriorityNormal();
+  FutureOr<BigInt?> getUnlockedBalance(
+    WrappedWallet wallet, {
+    int accountIndex = 0,
+  });
+
+  Future<CsPendingTransaction> createTx(
+    WrappedWallet wallet, {
+    required CsRecipient output,
+    required int priority,
+    required bool sweep,
+    List<StandardInput>? preferredInputs,
+    required int accountIndex,
+    required int minConfirms,
+    required int currentHeight,
+  });
+
+  Future<CsPendingTransaction> createTxMultiDest(
+    WrappedWallet wallet, {
+    required List<CsRecipient> outputs,
+    required int priority,
+    required bool sweep,
+    List<StandardInput>? preferredInputs,
+    required int accountIndex,
+    required int minConfirms,
+    required int currentHeight,
+  });
+
+  Future<void> commitTx(WrappedWallet wallet, CsPendingTransaction tx);
+
+  Future<List<CsAccount>> getAccounts(WrappedWallet wallet);
+  Future<int> createAccount(WrappedWallet wallet, String label);
+  Future<void> renameAccount(WrappedWallet wallet, int index, String label);
+  Future<int> createSubaddress(WrappedWallet wallet, int account, String label);
+  Future<String> addressLabel(WrappedWallet wallet, int account, int index);
+  Future<void> setAddressLabel(
+    WrappedWallet wallet,
+    int account,
+    int index,
+    String label,
+  );
+  Future<void> discardTx(WrappedWallet wallet, CsPendingTransaction tx);
+
+  Future<List<CsTransaction>> getAllTxs(
+    WrappedWallet wallet, {
+    bool refresh = false,
+  });
+  Future<List<CsOutput>> getOutputs(
+    WrappedWallet wallet, {
+    bool refresh = false,
+    bool includeSpent = false,
+  });
+  Future<bool> isSynced(WrappedWallet wallet);
+}
+
+abstract class CsMoneroInterface implements CsAccountApi {
+  const CsMoneroInterface();
+
+  void setUseCsMoneroLoggerInternal(bool enable);
 
   bool walletExists(String path);
 
@@ -84,7 +147,6 @@ abstract class CsMoneroInterface {
   Future<String> getPublicSpendKey(WrappedWallet wallet);
   Future<String> getPrivateSpendKey(WrappedWallet wallet);
 
-  Future<bool> isSynced(WrappedWallet wallet);
   Future<({int syncHeight, int nodeHeight})> getSyncHeights(
     WrappedWallet wallet,
   );
@@ -122,50 +184,16 @@ abstract class CsMoneroInterface {
   });
 
   Future<BigInt> getBalance(WrappedWallet wallet, {int accountIndex = 0});
+  @override
   Future<BigInt> getUnlockedBalance(
     WrappedWallet wallet, {
     int accountIndex = 0,
-  });
-
-  Future<List<CsTransaction>> getAllTxs(
-    WrappedWallet wallet, {
-    bool refresh = false,
   });
 
   Future<List<CsTransaction>> getTxs(
     WrappedWallet wallet, {
     required Set<String> txids,
     bool refresh = false,
-  });
-
-  Future<CsPendingTransaction> createTx(
-    WrappedWallet wallet, {
-    required CsRecipient output,
-    required int priority,
-    required bool sweep,
-    List<StandardInput>? preferredInputs,
-    required int accountIndex,
-    required int minConfirms,
-    required int currentHeight,
-  });
-
-  Future<CsPendingTransaction> createTxMultiDest(
-    WrappedWallet wallet, {
-    required List<CsRecipient> outputs,
-    required int priority,
-    required bool sweep,
-    List<StandardInput>? preferredInputs,
-    required int accountIndex,
-    required int minConfirms,
-    required int currentHeight,
-  });
-
-  Future<void> commitTx(WrappedWallet wallet, CsPendingTransaction tx);
-
-  Future<List<CsOutput>> getOutputs(
-    WrappedWallet wallet, {
-    bool refresh = false,
-    bool includeSpent = false,
   });
 
   Future<void> freezeOutput(WrappedWallet wallet, String keyImage);
@@ -242,13 +270,26 @@ final class CsPendingTransaction {
   /// One hash per transaction in the pending payment.
   final List<String> txids;
 
-  CsPendingTransaction(this.value, this.amount, this.fee, List<String> txids)
-    : txids = List.unmodifiable(txids);
+  final int accountIndex;
+  CsPendingTransaction(
+    this.value,
+    this.amount,
+    this.fee,
+    List<String> txids, {
+    this.accountIndex = -1,
+  }) : txids = List.unmodifiable(txids);
 }
 
 // forwarding class
 final class CsTransaction {
+  final bool isFailed;
+  final bool isPoolPending;
+  final List<CsRecipient> transfers;
+
   CsTransaction({
+    this.isFailed = false,
+    this.isPoolPending = false,
+    this.transfers = const [],
     required this.displayLabel,
     required this.description,
     required this.fee,
@@ -348,7 +389,12 @@ final class CsOutput {
   /// [vout] represents the output index within the transaction.
   /// [spent] indicates if the output has been spent.
   /// [coinbase] identifies if the output is from a coinbase transaction.
+  final int accountIndex;
+  final int addressIndex;
+
   CsOutput({
+    this.accountIndex = -1,
+    this.addressIndex = -1,
     required this.address,
     required this.hash,
     required this.keyImage,
@@ -399,6 +445,8 @@ final class CsOutput {
   /// Returns a copy of this [Output] instance, with the [isFrozen] status
   /// updated.
   CsOutput copyWithFrozen(bool isFrozen) => CsOutput(
+    accountIndex: accountIndex,
+    addressIndex: addressIndex,
     address: address,
     hash: hash,
     keyImage: keyImage,

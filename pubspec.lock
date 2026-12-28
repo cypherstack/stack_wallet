@@ -446,10 +446,11 @@ packages:
   cs_monero:
     dependency: "direct main"
     description:
-      name: cs_monero
-      sha256: b59aa01fee0d963184ecb94e0d1febccc7ea64aa219c804553ba9a82c97a9059
-      url: "https://pub.dev"
-    source: hosted
+      path: cs_monero
+      ref: e273083bb914c37a40bd3495574e37644403d9dc
+      resolved-ref: e273083bb914c37a40bd3495574e37644403d9dc
+      url: "https://github.com/cypherstack/cs_monero"
+    source: git
     version: "4.0.0"
   cs_monero_flutter_libs:
     dependency: "direct main"
