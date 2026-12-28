@@ -641,9 +641,11 @@ class _ConfirmTransactionViewState
                   iconSize: 24,
                   onPressed: () => Navigator.of(context).pop(),
                 ),
-                Text(
-                  "Confirm $unit transaction",
-                  style: STextStyles.desktopH3(context),
+                Expanded(
+                  child: Text(
+                    "Confirm $unit transaction",
+                    style: STextStyles.desktopH3(context),
+                  ),
                 ),
               ],
             ),
@@ -890,9 +892,11 @@ class _ConfirmTransactionViewState
                                 height: 32,
                               ),
                               const SizedBox(width: 16),
-                              Text(
-                                "Send $unit",
-                                style: STextStyles.desktopTextMedium(context),
+                              Expanded(
+                                child: Text(
+                                  "Send $unit",
+                                  style: STextStyles.desktopTextMedium(context),
+                                ),
                               ),
                             ],
                           ),
@@ -1448,23 +1452,26 @@ class _ConfirmTransactionViewState
                                     .textConfirmTotalAmount,
                               ),
                       ),
-                      SelectableText(
-                        ref
-                            .watch(pAmountFormatter(coin))
-                            .format(amountWithoutChange + fee!),
-                        style: isDesktop
-                            ? STextStyles.desktopTextExtraExtraSmall(context)
-                                  .copyWith(
-                                    color: Theme.of(context)
-                                        .extension<StackColors>()!
-                                        .textConfirmTotalAmount,
-                                  )
-                            : STextStyles.itemSubtitle12(context).copyWith(
-                                color: Theme.of(context)
-                                    .extension<StackColors>()!
-                                    .textConfirmTotalAmount,
-                              ),
-                        textAlign: TextAlign.right,
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: SelectableText(
+                          ref
+                              .watch(pAmountFormatter(coin))
+                              .format(amountWithoutChange + fee!),
+                          style: isDesktop
+                              ? STextStyles.desktopTextExtraExtraSmall(context)
+                                    .copyWith(
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textConfirmTotalAmount,
+                                    )
+                              : STextStyles.itemSubtitle12(context).copyWith(
+                                  color: Theme.of(context)
+                                      .extension<StackColors>()!
+                                      .textConfirmTotalAmount,
+                                ),
+                          textAlign: TextAlign.right,
+                        ),
                       ),
                     ],
                   ),
