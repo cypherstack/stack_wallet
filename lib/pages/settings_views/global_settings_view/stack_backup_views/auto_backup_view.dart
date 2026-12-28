@@ -73,9 +73,7 @@ class _AutoBackupViewState extends ConsumerState<AutoBackupView> {
       postfix = "days";
     } else {
       // if greater than a week return the actual date
-      return DateFormat.yMMMMd(
-        ref.read(localeServiceChangeNotifierProvider).locale,
-      ).format(time);
+      return DateFormat.yMMMMd('en_US').format(time);
     }
 
     if (value == 1) {

@@ -29,17 +29,17 @@ import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/derive_path_type_enum.dart';
 import '../../utilities/show_loading.dart';
+import '../../utilities/slatepack_terms.dart';
 import '../../utilities/text_styles.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/wallet/impl/bitcoin_wallet.dart';
-import '../../wallets/wallet/impl/epiccash_wallet.dart';
-import '../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../wallets/wallet/intermediate/bip39_hd_wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/bcash_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/extended_keys_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/multi_address_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/spark_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/view_only_option_interface.dart';
 import '../../widgets/background.dart';
@@ -49,15 +49,12 @@ import '../../widgets/custom_buttons/blue_text_button.dart';
 import '../../widgets/custom_loading_overlay.dart';
 import '../../widgets/desktop/primary_button.dart';
 import '../../widgets/desktop/secondary_button.dart';
-import '../../widgets/dialogs/s_dialog.dart';
 import '../../widgets/qr.dart';
 import '../../widgets/rounded_white_container.dart';
-import '../../widgets/stack_dialog.dart';
 import 'addresses/wallet_addresses_view.dart';
 import 'generate_receiving_uri_qr_code_view.dart';
-import 'sub_widgets/epic_slatepack_entry_dialog.dart';
-import 'sub_widgets/epic_slatepack_import_dialog.dart';
-import 'sub_widgets/mwc_slatepack_import_dialog.dart';
+import '../slatepack/request_invoice_view.dart';
+import '../slatepack/slatepack_import_flow.dart';
 import 'sub_widgets/slatepack_entry_dialog.dart';
 
 class ReceiveView extends ConsumerStatefulWidget {
@@ -85,6 +82,9 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
   late final bool _supportsSpark;
   late final bool _showMultiType;
   late bool supportsMweb;
+  SlatepackTerms? _slatepackTerms;
+  bool _importingSlatepack = false;
+  SlatepackInterface? _slatepackWallet;
 
   int _currentIndex = 0;
 
@@ -93,123 +93,27 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
   final Map<AddressType, StreamSubscription<Address?>> _addressSubMap = {};
 
   Future<void> _importSlatepack() async {
-    final slatepackString = await showDialog<String>(
-      context: context,
-      builder: (context) => const SlatepackEntryDialog(),
-    );
-
-    if (slatepackString == null) return;
-    if (mounted) {
+    if (_importingSlatepack) return;
+    _importingSlatepack = true;
+    try {
       final wallet =
-          ref.read(pWallets).getWallet(walletId) as MimblewimblecoinWallet;
+          ref.read(pWallets).getWallet(walletId) as SlatepackInterface;
 
-      Exception? ex;
-      final result = await showLoading(
-        whileFuture: wallet.fullDecodeSlatepack(slatepackString),
+      final text = await showSlatepackEntryDialog(
         context: context,
-        message: "Decoding slatepack...",
-        onException: (e) => ex = e,
+        terms: wallet.slatepackTerms,
+        clipboard: widget.clipboard,
       );
+      if (text == null || text.trim().isEmpty || !mounted) return;
+      FocusScope.of(context).unfocus();
 
-      if (result == null || ex != null) {
-        if (mounted) {
-          await showDialog<void>(
-            context: context,
-            builder: (context) => StackOkDialog(
-              title: "Slatepack receive error",
-              message: ex?.toString() ?? "Unexpected result without exception",
-            ),
-          );
-        }
-        return;
-      }
-
-      if (mounted) {
-        final response =
-            await showDialog<({String responseSlatepack, bool wasEncrypted})>(
-              context: context,
-              builder: (context) => SDialog(
-                child: MwcSlatepackImportDialog(
-                  walletId: widget.walletId,
-                  clipboard: widget.clipboard,
-                  rawSlatepack: result.raw,
-                  decoded: result.result,
-                  slatepackType: result.type,
-                ),
-              ),
-            );
-
-        if (mounted && response != null) {
-          await showDialog<void>(
-            context: context,
-            barrierDismissible: false,
-            builder: (context) => SlatepackResponseDialog(
-              responseSlatepack: response.responseSlatepack,
-              wasEncrypted: response.wasEncrypted,
-            ),
-          );
-        }
-      }
-    }
-  }
-
-  Future<void> _importEpicSlatepack() async {
-    final slatepackString = await showDialog<String>(
-      context: context,
-      builder: (context) => const EpicSlatepackEntryDialog(),
-    );
-
-    if (slatepackString == null) return;
-    if (mounted) {
-      final wallet = ref.read(pWallets).getWallet(walletId) as EpiccashWallet;
-
-      Exception? ex;
-      final result = await showLoading(
-        whileFuture: wallet.fullDecodeSlatepack(slatepackString),
+      await SlatepackImportFlow.run(
         context: context,
-        message: "Decoding slate...",
-        onException: (e) => ex = e,
+        wallet: wallet,
+        text: text,
       );
-
-      if (result == null || ex != null) {
-        if (mounted) {
-          await showDialog<void>(
-            context: context,
-            builder: (context) => StackOkDialog(
-              title: "Slate receive error",
-              message: ex?.toString() ?? "Unexpected result without exception",
-            ),
-          );
-        }
-        return;
-      }
-
-      if (mounted) {
-        final response =
-            await showDialog<({String responseSlatepack, bool wasEncrypted})>(
-              context: context,
-              builder: (context) => SDialog(
-                child: EpicSlatepackImportDialog(
-                  walletId: widget.walletId,
-                  clipboard: widget.clipboard,
-                  rawSlatepack: result.raw,
-                  decoded: result.result,
-                  slatepackType: result.type,
-                ),
-              ),
-            );
-
-        if (mounted && response != null) {
-          await showDialog<void>(
-            context: context,
-            barrierDismissible: false,
-            builder: (context) => EpicSlatepackResponseDialog(
-              responseSlatepack: response.responseSlatepack,
-              wasEncrypted: response.wasEncrypted,
-            ),
-          );
-        }
-      }
+    } finally {
+      _importingSlatepack = false;
     }
   }
 
@@ -392,6 +296,10 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
     clipboard = widget.clipboard;
     final wallet = ref.read(pWallets).getWallet(walletId);
     _supportsSpark = wallet is SparkInterface;
+    if (wallet is SlatepackInterface) {
+      _slatepackTerms = wallet.slatepackTerms;
+      _slatepackWallet = wallet;
+    }
     supportsMweb =
         wallet is MwebInterface &&
         !wallet.info.isViewOnly &&
@@ -456,6 +364,13 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
       subscription.cancel();
     }
     super.dispose();
+  }
+
+  PaymentUriToken? get _token {
+    final contract = widget.tokenContract;
+    return contract == null
+        ? null
+        : (address: contract.address, decimals: contract.decimals);
   }
 
   @override
@@ -790,6 +705,13 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
                         ),
                       ),
                     ),
+                    if (_slatepackWallet?.receiveAddressNote != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        _slatepackWallet!.receiveAddressNote!,
+                        style: STextStyles.label(context),
+                      ),
+                    ],
                     const SizedBox(height: 12),
                     PrimaryButton(
                       label: "Copy address",
@@ -819,20 +741,18 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
                             ? generateNewSparkAddress
                             : generateNewAddress,
                       ),
-                    // MWC Slatepack import button.
-                    if (coin is Mimblewimblecoin) ...[
+                    if (_slatepackTerms != null) ...[
                       const SizedBox(height: 12),
                       SecondaryButton(
-                        label: "Import Slatepack",
+                        label: "Import ${_slatepackTerms!.title}",
                         onPressed: _importSlatepack,
                       ),
                     ],
-                    // Epic Cash Slate import button.
-                    if (coin is Epiccash) ...[
+                    if (_slatepackWallet?.supportsInvoices ?? false) ...[
                       const SizedBox(height: 12),
                       SecondaryButton(
-                        label: "Import Slate",
-                        onPressed: _importEpicSlatepack,
+                        label: "Request payment",
+                        onPressed: () => showRequestInvoice(context, walletId),
                       ),
                     ],
                     const SizedBox(height: 30),
@@ -843,34 +763,45 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
                           child: Column(
                             children: [
                               QR(
-                                data: AddressUtils.buildUriString(
-                                  coin.uriScheme,
-                                  address,
-                                  {},
-                                ),
+                                data:
+                                    _slatepackWallet?.receiveQrIsRawAddress ??
+                                        false
+                                    ? address
+                                    : AddressUtils.buildUriString(
+                                        coin.uriScheme,
+                                        address,
+                                        {},
+                                      ),
                                 size: MediaQuery.of(context).size.width / 2,
                               ),
-                              const SizedBox(height: 20),
-                              CustomTextButton(
-                                text: "Advanced options",
-                                onTap: () async {
-                                  unawaited(
-                                    Navigator.of(context).push(
-                                      RouteGenerator.getRoute(
-                                        shouldUseMaterialRoute:
-                                            RouteGenerator.useMaterialPageRoute,
-                                        builder: (_) => GenerateUriQrCodeView(
-                                          coin: coin,
-                                          receivingAddress: address,
-                                        ),
-                                        settings: const RouteSettings(
-                                          name: GenerateUriQrCodeView.routeName,
+                              // Its QR codes are payment URIs, which a coin
+                              // with a bare address QR does not use.
+                              if (!(_slatepackWallet?.receiveQrIsRawAddress ??
+                                  false)) ...[
+                                const SizedBox(height: 20),
+                                CustomTextButton(
+                                  text: "Advanced options",
+                                  onTap: () async {
+                                    unawaited(
+                                      Navigator.of(context).push(
+                                        RouteGenerator.getRoute(
+                                          shouldUseMaterialRoute: RouteGenerator
+                                              .useMaterialPageRoute,
+                                          builder: (_) => GenerateUriQrCodeView(
+                                            coin: coin,
+                                            receivingAddress: address,
+                                            token: _token,
+                                          ),
+                                          settings: const RouteSettings(
+                                            name:
+                                                GenerateUriQrCodeView.routeName,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  );
-                                },
-                              ),
+                                    );
+                                  },
+                                ),
+                              ],
                             ],
                           ),
                         ),
