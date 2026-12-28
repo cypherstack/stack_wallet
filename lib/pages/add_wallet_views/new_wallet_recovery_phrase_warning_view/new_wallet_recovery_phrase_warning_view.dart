@@ -200,8 +200,13 @@ class _NewWalletRecoveryPhraseWarningViewState
                 .mnemonicPassphrase;
           } else {
             // this may not be epiccash and sol specific?
+            // tezos as well (and probably other coins with
+            // `bool get hasMnemonicPassphraseSupport => false;` when they have
+            // multiple values in `possibleMnemonicLengths`.
             if (coin is Epiccash ||
                 coin is Mimblewimblecoin ||
+                coin is Tezos ||
+                coin is Grin ||
                 coin is Solana) {
               mnemonicPassphrase = "";
             }

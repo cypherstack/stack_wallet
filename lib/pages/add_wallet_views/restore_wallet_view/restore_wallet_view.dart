@@ -27,10 +27,10 @@ import '../../../pages_desktop_specific/desktop_home_view.dart';
 import '../../../pages_desktop_specific/my_stack_view/exit_to_my_stack_button.dart';
 import '../../../providers/global/secure_store_provider.dart';
 import '../../../providers/providers.dart';
+import '../../../services/wallets.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/address_utils.dart';
 import '../../../utilities/assets.dart';
-import '../../../utilities/barcode_scanner_interface.dart';
 import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/custom_text_selection_controls.dart';
@@ -39,10 +39,9 @@ import '../../../utilities/logger.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
-import '../../../wallets/crypto_currency/coins/ethereum.dart';
-import '../../../wallets/crypto_currency/coins/solana.dart';
 import '../../../wallets/isar/models/wallet_info.dart';
 import '../../../wallets/wallet/impl/epiccash_wallet.dart';
+import '../../../wallets/wallet/impl/grin_wallet.dart';
 import '../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../wallets/wallet/impl/xelis_wallet.dart';
 import '../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
@@ -50,6 +49,7 @@ import '../../../wallets/wallet/intermediate/external_wallet.dart';
 import '../../../wallets/wallet/supporting/epiccash_wallet_info_extension.dart';
 import '../../../wallets/wallet/supporting/mimblewimblecoin_wallet_info_extension.dart';
 import '../../../wallets/wallet/wallet.dart';
+import '../../../wallets/wallet/wallet_mixin_interfaces/electrumx_interface.dart';
 import '../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../widgets/desktop/desktop_app_bar.dart';
 import '../../../widgets/desktop/desktop_scaffold.dart';
@@ -64,6 +64,7 @@ import '../../../wl_gen/interfaces/cs_wownero_interface.dart';
 import '../../../wl_gen/interfaces/lib_xelis_interface.dart';
 import '../../home_view/home_view.dart';
 import '../add_token_view/edit_wallet_tokens_view.dart';
+import '../select_wallet_for_sol_token_view.dart';
 import '../select_wallet_for_token_view.dart';
 import '../verify_recovery_phrase_view/verify_recovery_phrase_view.dart';
 import 'confirm_recovery_dialog.dart';
@@ -290,6 +291,7 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
         );
 
         bool isRestoring = true;
+        Wallet? restored;
         // show restoring in progress
 
         if (mounted) {
@@ -308,6 +310,13 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
                     await ref
                         .read(pWallets)
                         .deleteWallet(info, ref.read(secureStoreProvider));
+
+                    // Stop the cancelled restore's network work now: its
+                    // recover() fails and the wallet is never added.
+                    final cancelled = restored;
+                    if (cancelled is ElectrumXInterface) {
+                      await cancelled.electrumXClient.closeAdapter();
+                    }
                   },
                 );
               },
@@ -327,7 +336,7 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
         }
 
         try {
-          final wallet = await Wallet.create(
+          final wallet = restored = await Wallet.create(
             walletInfo: info,
             mainDB: ref.read(mainDBProvider),
             secureStorageInterface: ref.read(secureStoreProvider),
@@ -352,6 +361,10 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
               break;
 
             case XelisWallet():
+              await wallet.init(isRestore: true);
+              break;
+
+            case GrinWallet():
               await wallet.init(isRestore: true);
               break;
 
@@ -390,6 +403,15 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
                   .state = !ref
                   .read(newEthWalletTriggerTempUntilHiveCompletelyDeleted.state)
                   .state;
+            }
+
+            // The Solana token wallet picker skips wallets that are not in
+            // pWallets yet, so tell it to rebuild now that this one is.
+            if (info.coin is Solana) {
+              final trigger = ref.read(
+                newSolWalletTriggerTempUntilHiveCompletelyDeleted.notifier,
+              );
+              trigger.state = !trigger.state;
             }
 
             if (mounted) {
@@ -465,6 +487,14 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
             );
 
             if (mounted) setState(() => _hideSeedWords = false);
+          }
+        } finally {
+          // A cancelled or failed restore never adds the wallet, so nothing
+          // else will close its Electrum connection.
+          final unused = restored;
+          if (unused is ElectrumXInterface &&
+              !Wallets.sharedInstance.wallets.contains(unused)) {
+            await unused.electrumXClient.closeAdapter();
           }
         }
 
@@ -604,43 +634,20 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
   }
 
   Future<void> scanMnemonicQr() async {
-    try {
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
 
-      final results = AddressUtils.decodeQRSeedData(qrResult.rawContent ?? "");
+    if (!mounted || qrResult.rawContent == null) return;
+    final results = AddressUtils.decodeQRSeedData(qrResult.rawContent!);
 
-      if (results["mnemonic"] != null) {
-        final list = (results["mnemonic"] as List)
-            .map((value) => value as String)
-            .toList(growable: false);
-        if (list.isNotEmpty) {
-          _clearAndPopulateMnemonic(list);
-          Logging.instance.i("mnemonic populated");
-        } else {
-          Logging.instance.i("mnemonic failed to populate");
-        }
-      }
-    } on PlatformException catch (e, s) {
-      // likely failed to get camera permissions
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
+    if (results["mnemonic"] != null) {
+      final list = (results["mnemonic"] as List)
+          .map((value) => value as String)
+          .toList(growable: false);
+      if (list.isNotEmpty) {
+        _clearAndPopulateMnemonic(list);
+        Logging.instance.i("mnemonic populated");
       } else {
-        Logging.instance.e(
-          "Restore wallet qr scan failed: $e",
-          error: e,
-          stackTrace: s,
-        );
+        Logging.instance.i("mnemonic failed to populate");
       }
     }
   }
