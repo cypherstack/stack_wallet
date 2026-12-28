@@ -302,6 +302,34 @@ void main() {
     );
   });
 
+  test("edits and parses a multi-character system separator", () {
+    final locale = Util.deviceNumberFormat(
+      locale: "en_US",
+      decimalSeparator: "..",
+    );
+    final formatter = AmountInputFormatter(
+      controller: testController(),
+      decimals: 2,
+      locale: locale,
+    );
+    TextEditingValue edit(String old, String next) =>
+        formatter.formatEditUpdate(
+          TextEditingValue(text: old),
+          TextEditingValue(text: next),
+        );
+
+    expect(edit("1", "1.").text, "1.");
+    expect(Amount.tryParseEditableDecimal("1.", locale: locale), isNull);
+    expect(edit("1.", "1..").text, "1..");
+    expect(edit("1..", "1..5").text, "1..5");
+    expect(
+      Amount.tryParseEditableDecimal("1..5", locale: locale),
+      Decimal.parse("1.5"),
+    );
+    expect(Amount.tryParseEditableDecimal("1.5", locale: locale), isNull);
+    expect(edit("1..5x", "1..5x").text, "1..5");
+  });
+
   test("formatter rejects non-decimal separators", () {
     TextEditingValue edit(
       AmountInputFormatter formatter,

@@ -14,6 +14,7 @@ import 'dart:core';
 import 'dart:isolate';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:logger/logger.dart';
 
 import 'util.dart';
@@ -136,9 +137,27 @@ class Logging {
       return;
     }
 
-    if (Util.isTestEnv || Util.isArmLinux) {
-      toFile = false;
-    }
+    logToIsolate(
+      level,
+      message,
+      time: time,
+      error: error,
+      stackTrace: stackTrace,
+      toFile: toFile && !Util.isArmLinux,
+    );
+  }
+
+  /// Exercise the production dispatch path even when the test harness
+  /// normally routes log calls directly to the console.
+  @visibleForTesting
+  void logToIsolate(
+    Level level,
+    dynamic message, {
+    DateTime? time,
+    Object? error,
+    StackTrace? stackTrace,
+    required bool toFile,
+  }) {
     try {
       _sendPort.send((
         LogEvent(

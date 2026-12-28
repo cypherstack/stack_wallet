@@ -21,17 +21,16 @@ import '../../models/send_view_auto_fill_data.dart';
 import '../../providers/providers.dart';
 import '../../providers/ui/fee_rate_type_state_provider.dart';
 import '../../providers/ui/preview_tx_button_state_provider.dart';
+import '../../providers/wallet/send_fee_providers.dart';
 import '../../route_generator.dart';
 import '../../themes/stack_colors.dart';
-import '../../utilities/address_utils.dart';
 import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_field_relocalization.dart';
 import '../../utilities/amount/amount_formatter.dart';
-import '../../utilities/amount/amount_parser.dart';
 import '../../utilities/amount/amount_input_formatter.dart';
+import '../../utilities/amount/amount_parser.dart';
 import '../../utilities/amount/amount_unit.dart';
 import '../../utilities/assets.dart';
-import '../../utilities/barcode_scanner_interface.dart';
 import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/fee_rate_type_enum.dart';
@@ -45,8 +44,9 @@ import '../../wallets/isar/providers/eth/current_token_wallet_provider.dart';
 import '../../wallets/isar/providers/eth/token_balance_provider.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
-import '../../widgets/animated_text.dart';
+import '../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../widgets/background.dart';
+import '../../widgets/calculating_future_builder.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../widgets/eth_fee_form.dart';
 import '../../widgets/icon_widgets/addressbook_icon.dart';
@@ -54,12 +54,14 @@ import '../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../widgets/icon_widgets/eth_token_icon.dart';
 import '../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../widgets/icon_widgets/x_icon.dart';
+import '../../widgets/invalid_address_text.dart';
 import '../../widgets/stack_dialog.dart';
 import '../../widgets/stack_text_field.dart';
 import '../../widgets/textfield_icon_button.dart';
 import '../address_book_views/address_book_view.dart';
 import '../token_view/token_view.dart';
 import 'confirm_transaction_view.dart';
+import 'send_form/address.dart';
 import 'sub_widgets/building_transaction_dialog.dart';
 import 'sub_widgets/transaction_fee_selection_sheet.dart';
 
@@ -85,19 +87,22 @@ class TokenSendView extends ConsumerStatefulWidget {
   ConsumerState<TokenSendView> createState() => _TokenSendViewState();
 }
 
-class _TokenSendViewState extends ConsumerState<TokenSendView> {
+class _TokenSendViewState extends ConsumerState<TokenSendView>
+    with SendFeeForm, TokenSendAddress {
   late final String walletId;
+  @override
   late final CryptoCurrency coin;
   late final EthContract tokenContract;
+  @override
   late final ClipboardInterface clipboard;
 
+  @override
   late TextEditingController sendToController;
+  @override
   late TextEditingController cryptoAmountController;
   late TextEditingController baseAmountController;
   late TextEditingController noteController;
   late TextEditingController feeController;
-
-  late final SendViewAutoFillData? _data;
 
   final _addressFocusNode = FocusNode();
   final _noteFocusNode = FocusNode();
@@ -106,144 +111,42 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
 
   Amount? _amountToSend;
   Amount? _cachedAmountToSend;
-  String? _address;
-
-  bool _addressToggleFlag = false;
 
   bool _cryptoAmountChangeLock = false;
   late VoidCallback onCryptoAmountChanged;
 
-  final updateFeesTimerDuration = const Duration(milliseconds: 500);
-
-  Timer? _cryptoAmountChangedFeeUpdateTimer;
-  Timer? _baseAmountChangedFeeUpdateTimer;
-  late Future<Amount> _calculateFeesFuture;
-
   final _ethFee = ValueNotifier<EthEIP1559Fee?>(null);
 
-  void _onTokenSendViewPasteAddressFieldButtonPressed() async {
-    final ClipboardData? data = await clipboard.getData(Clipboard.kTextPlain);
-    if (data?.text != null && data!.text!.isNotEmpty) {
-      String content = data.text!.trim();
-      if (content.contains("\n")) {
-        content = content.substring(0, content.indexOf("\n"));
-      }
-      sendToController.text = content.trim();
-      _address = content.trim();
+  @override
+  Amount? get amountToSend => _amountToSend;
 
-      _updatePreviewButtonState(_address, _amountToSend);
-      setState(() {
-        _addressToggleFlag = sendToController.text.isNotEmpty;
-      });
+  @override
+  int get tokenDecimals => tokenContract.decimals;
+
+  @override
+  String get tokenAddress => tokenContract.address;
+
+  @override
+  String get tokenSymbol => tokenContract.symbol;
+
+  @override
+  void showRequestAmount(Amount? amount) {
+    if (amount != null) {
+      cryptoAmountController.text = ref
+          .read(pAmountFormatter(coin))
+          .formatEditable(amount);
+      _amountToSend = amount;
+    } else {
+      cryptoAmountController.clear();
+      _amountToSend = null;
+      _cachedAmountToSend = null;
     }
   }
 
-  void _onTokenSendViewScanQrButtonPressed() async {
-    try {
-      // ref
-      //     .read(
-      //         shouldShowLockscreenOnResumeStateProvider
-      //             .state)
-      //     .state = false;
-      if (FocusScope.of(context).hasFocus) {
-        FocusScope.of(context).unfocus();
-        await Future<void>.delayed(const Duration(milliseconds: 75));
-      }
-
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-
-      // Future<void>.delayed(
-      //   const Duration(seconds: 2),
-      //   () => ref
-      //       .read(
-      //           shouldShowLockscreenOnResumeStateProvider
-      //               .state)
-      //       .state = true,
-      // );
-
-      Logging.instance.d("qrResult content: ${qrResult.rawContent}");
-      if (qrResult.rawContent == null) return;
-
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult.rawContent!,
-        logging: Logging.instance,
-      );
-
-      Logging.instance.d("qrResult parsed: $paymentData");
-
-      if (paymentData != null &&
-          paymentData.coin?.uriScheme == coin.uriScheme) {
-        // auto fill address
-        _address = paymentData.address.trim();
-        sendToController.text = _address!;
-
-        // autofill notes field
-        if (paymentData.message != null) {
-          noteController.text = paymentData.message!;
-        } else if (paymentData.label != null) {
-          noteController.text = paymentData.label!;
-        }
-
-        // autofill amount field
-        if (paymentData.amount != null) {
-          final amount = Amount.tryParseCanonicalAmount(
-            paymentData.amount!,
-            fractionDigits: tokenContract.decimals,
-            truncateOverprecision: true,
-          );
-          if (amount != null) {
-            cryptoAmountController.text = ref
-                .read(pAmountFormatter(coin))
-                .formatEditable(amount);
-            _amountToSend = amount;
-          } else {
-            cryptoAmountController.clear();
-            _amountToSend = null;
-            _cachedAmountToSend = null;
-          }
-        }
-
-        _updatePreviewButtonState(_address, _amountToSend);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
-
-        // now check for non standard encoded basic address
-      } else {
-        _address = qrResult.rawContent!.split("\n").first.trim();
-        sendToController.text = _address ?? "";
-
-        _updatePreviewButtonState(_address, _amountToSend);
-        setState(() {
-          _addressToggleFlag = sendToController.text.isNotEmpty;
-        });
-      }
-    } on PlatformException catch (e, s) {
-      // ref
-      //     .read(
-      //         shouldShowLockscreenOnResumeStateProvider
-      //             .state)
-      //     .state = true;
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.w(
-          "Failed to get camera permissions while trying to scan qr code in SendView: ",
-          error: e,
-          stackTrace: s,
-        );
-      }
+  @override
+  void applyRequestNote(String? note) {
+    if (note != null) {
+      noteController.text = note;
     }
   }
 
@@ -287,12 +190,8 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
       cryptoAmountController.text = "";
       _cryptoAmountChangeLock = false;
     }
-    // setState(() {
-    //   _calculateFeesFuture = calculateFees(
-    //       Format.decimalAmountToSatoshis(
-    //           _amountToSend!));
-    // });
-    _updatePreviewButtonState(_address, _amountToSend);
+    updatePreviewButtonState();
+    followFeeAmount(_amountToSend);
   }
 
   // Controller assignments used for display must not edit the stored amount.
@@ -343,77 +242,9 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
         baseAmountController.text = "";
       }
 
-      _updatePreviewButtonState(_address, _amountToSend);
-
-      _cryptoAmountChangedFeeUpdateTimer?.cancel();
-      _cryptoAmountChangedFeeUpdateTimer = Timer(updateFeesTimerDuration, () {
-        if (mounted && coin is! Epiccash && !_baseFocus.hasFocus) {
-          setState(() {
-            _calculateFeesFuture = calculateFees();
-          });
-        }
-      });
+      updatePreviewButtonState();
+      followFeeAmount(_amountToSend);
     }
-  }
-
-  void _baseAmountChanged() {
-    _baseAmountChangedFeeUpdateTimer?.cancel();
-    _baseAmountChangedFeeUpdateTimer = Timer(updateFeesTimerDuration, () {
-      if (mounted && coin is! Epiccash && !_cryptoFocus.hasFocus) {
-        setState(() {
-          _calculateFeesFuture = calculateFees();
-        });
-      }
-    });
-  }
-
-  String? _updateInvalidAddressText(String address) {
-    if (_data != null && _data.contactLabel == address) {
-      return null;
-    }
-    if (address.isNotEmpty &&
-        !ref
-            .read(pWallets)
-            .getWallet(walletId)
-            .cryptoCurrency
-            .validateAddress(address)) {
-      return "Invalid address";
-    }
-    return null;
-  }
-
-  void _updatePreviewButtonState(String? address, Amount? amount) {
-    final isValidAddress = ref
-        .read(pWallets)
-        .getWallet(walletId)
-        .cryptoCurrency
-        .validateAddress(address ?? "");
-    ref.read(previewTokenTxButtonStateProvider.state).state =
-        (isValidAddress && amount != null && amount > Amount.zero);
-  }
-
-  Future<Amount> calculateFees() async {
-    final wallet = ref.read(pCurrentTokenWallet)!;
-    final feeObject = await wallet.fees;
-
-    late final BigInt feeRate;
-
-    switch (ref.read(feeRateTypeMobileStateProvider.state).state) {
-      case FeeRateType.fast:
-        feeRate = feeObject.fast;
-        break;
-      case FeeRateType.average:
-        feeRate = feeObject.medium;
-        break;
-      case FeeRateType.slow:
-        feeRate = feeObject.slow;
-        break;
-      default:
-        feeRate = BigInt.from(-1);
-    }
-
-    final Amount fee = await wallet.estimateFeeFor(Amount.zero, feeRate);
-    return fee;
   }
 
   Future<void> _previewTransaction() async {
@@ -508,15 +339,13 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
         txData: TxData(
           recipients: [
             TxRecipient(
-              address: _address!,
+              address: address!,
               amount: amount,
               isChange: false,
-              addressType: tokenWallet.cryptoCurrency.getAddressType(
-                _address!,
-              )!,
+              addressType: tokenWallet.cryptoCurrency.getAddressType(address!)!,
             ),
           ],
-          feeRateType: ref.read(feeRateTypeMobileStateProvider),
+          feeRateType: ref.read(pFeeRateType),
           note: noteController.text,
           ethEIP1559Fee: _ethFee.value,
         ),
@@ -593,8 +422,8 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
     baseAmountController.text = "";
     noteController.text = "";
     feeController.text = "";
-    _address = "";
-    _addressToggleFlag = false;
+    address = "";
+    addressToggleFlag = false;
     if (mounted) {
       setState(() {});
     }
@@ -602,11 +431,10 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
 
   @override
   void initState() {
-    ref.refresh(feeSheetSessionCacheProvider);
-
-    _calculateFeesFuture = calculateFees();
-    _data = widget.autoFillData;
+    final data = widget.autoFillData;
     walletId = widget.walletId;
+    fees = SendFeeRates(ref.read, walletId: walletId, isToken: true);
+    retryFeeOnFocusLoss([_cryptoFocus, _baseFocus]);
     coin = widget.coin;
     tokenContract = widget.tokenContract;
     clipboard = widget.clipboard;
@@ -619,19 +447,18 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
 
     onCryptoAmountChanged = _cryptoAmountChanged;
     cryptoAmountController.addListener(onCryptoAmountChanged);
-    baseAmountController.addListener(_baseAmountChanged);
 
-    if (_data != null) {
-      if (_data.amount != null) {
+    if (data != null) {
+      if (data.amount != null) {
         cryptoAmountController.text = ref
             .read(pAmountFormatter(coin))
             .formatEditable(
-              _data.amount!.toAmount(fractionDigits: tokenContract.decimals),
+              data.amount!.toAmount(fractionDigits: tokenContract.decimals),
             );
       }
-      sendToController.text = _data.contactLabel;
-      _address = _data.address.trim();
-      _addressToggleFlag = true;
+      sendToController.text = data.contactLabel;
+      address = data.address.trim();
+      addressToggleFlag = true;
     }
 
     super.initState();
@@ -639,12 +466,9 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
 
   @override
   void dispose() {
-    _cryptoAmountChangedFeeUpdateTimer?.cancel();
-    _baseAmountChangedFeeUpdateTimer?.cancel();
     _ethFee.dispose();
 
     cryptoAmountController.removeListener(onCryptoAmountChanged);
-    baseAmountController.removeListener(_baseAmountChanged);
 
     sendToController.dispose();
     cryptoAmountController.dispose();
@@ -662,7 +486,8 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
   @override
   Widget build(BuildContext context) {
     debugPrint("BUILD: $runtimeType");
-    final isCustomFee = ref.watch(feeRateTypeMobileStateProvider).isCustom;
+    final isCustomFee = ref.watch(pFeeRateType).isCustom;
+    listenForCustomFeeLevel(ref, coin, () => _ethFee.value = null);
     final String locale = ref.watch(
       localeServiceChangeNotifierProvider.select((value) => value.locale),
     );
@@ -842,6 +667,11 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
                               ),
                               child: TextField(
                                 key: const Key("tokenSendViewAddressFieldKey"),
+                                // A paste keeps its line breaks: its first line is read.
+                                minLines: 1,
+                                maxLines: 5,
+                                keyboardType: TextInputType.text,
+                                textInputAction: TextInputAction.done,
                                 controller: sendToController,
                                 readOnly: false,
                                 autocorrect: false,
@@ -852,17 +682,7 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
                                   paste: true,
                                   selectAll: false,
                                 ),
-                                onChanged: (newValue) {
-                                  _address = newValue.trim();
-                                  _updatePreviewButtonState(
-                                    _address,
-                                    _amountToSend,
-                                  );
-
-                                  setState(() {
-                                    _addressToggleFlag = newValue.isNotEmpty;
-                                  });
-                                },
+                                onChanged: onAddressChanged,
                                 focusNode: _addressFocusNode,
                                 style: STextStyles.field(context),
                                 decoration:
@@ -886,32 +706,19 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
                                             mainAxisAlignment:
                                                 MainAxisAlignment.spaceAround,
                                             children: [
-                                              _addressToggleFlag
+                                              addressToggleFlag
                                                   ? TextFieldIconButton(
                                                       key: const Key(
                                                         "tokenSendViewClearAddressFieldButtonKey",
                                                       ),
-                                                      onTap: () {
-                                                        sendToController.text =
-                                                            "";
-                                                        _address = "";
-                                                        _updatePreviewButtonState(
-                                                          _address,
-                                                          _amountToSend,
-                                                        );
-                                                        setState(() {
-                                                          _addressToggleFlag =
-                                                              false;
-                                                        });
-                                                      },
+                                                      onTap: clearAddress,
                                                       child: const XIcon(),
                                                     )
                                                   : TextFieldIconButton(
                                                       key: const Key(
                                                         "tokenSendViewPasteAddressFieldButtonKey",
                                                       ),
-                                                      onTap:
-                                                          _onTokenSendViewPasteAddressFieldButtonPressed,
+                                                      onTap: pasteAddress,
                                                       child:
                                                           sendToController
                                                               .text
@@ -940,8 +747,7 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
                                                   key: const Key(
                                                     "sendViewScanQrButtonKey",
                                                   ),
-                                                  onTap:
-                                                      _onTokenSendViewScanQrButtonPressed,
+                                                  onTap: scanAddress,
                                                   child: const QrCodeIcon(),
                                                 ),
                                             ],
@@ -951,37 +757,8 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
                                     ),
                               ),
                             ),
-                            Builder(
-                              builder: (_) {
-                                final error = _updateInvalidAddressText(
-                                  _address ?? "",
-                                );
-
-                                if (error == null || error.isEmpty) {
-                                  return Container();
-                                } else {
-                                  return Align(
-                                    alignment: Alignment.topLeft,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(
-                                        left: 12.0,
-                                        top: 4.0,
-                                      ),
-                                      child: Text(
-                                        error,
-                                        textAlign: TextAlign.left,
-                                        style: STextStyles.label(context)
-                                            .copyWith(
-                                              color: Theme.of(context)
-                                                  .extension<StackColors>()!
-                                                  .textError,
-                                            ),
-                                      ),
-                                    ),
-                                  );
-                                }
-                              },
-                            ),
+                            if (isAddressInvalid)
+                              InvalidAddressText(reason: requestRefusal),
                             const SizedBox(height: 12),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1019,12 +796,7 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
                               ),
                               controller: cryptoAmountController,
                               focusNode: _cryptoFocus,
-                              keyboardType: Util.isDesktop
-                                  ? null
-                                  : const TextInputType.numberWithOptions(
-                                      signed: false,
-                                      decimal: true,
-                                    ),
+                              keyboardType: AmountKeypadHost.keyboardType,
                               textAlign: TextAlign.right,
                               inputFormatters: [
                                 AmountInputFormatter(
@@ -1086,12 +858,7 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
                                 ),
                                 controller: baseAmountController,
                                 focusNode: _baseFocus,
-                                keyboardType: Util.isDesktop
-                                    ? null
-                                    : const TextInputType.numberWithOptions(
-                                        signed: false,
-                                        decimal: true,
-                                      ),
+                                keyboardType: AmountKeypadHost.keyboardType,
                                 textAlign: TextAlign.right,
                                 inputFormatters: [
                                   AmountInputFormatter(
@@ -1219,44 +986,7 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
                                         Constants.size.circularBorderRadius,
                                       ),
                                     ),
-                                    onPressed: () {
-                                      showModalBottomSheet<dynamic>(
-                                        backgroundColor: Colors.transparent,
-                                        context: context,
-                                        shape: const RoundedRectangleBorder(
-                                          borderRadius: BorderRadius.vertical(
-                                            top: Radius.circular(20),
-                                          ),
-                                        ),
-                                        builder: (_) =>
-                                            TransactionFeeSelectionSheet(
-                                              walletId: walletId,
-                                              isToken: true,
-                                              amount:
-                                                  _amountToSend ??
-                                                  Amount.zeroWith(
-                                                    fractionDigits:
-                                                        tokenContract.decimals,
-                                                  ),
-                                              updateChosen: (feeRateType, fee) {
-                                                if (feeRateType.isCustom) {
-                                                  return;
-                                                }
-
-                                                setState(() {
-                                                  if (fee != null) {
-                                                    _calculateFeesFuture =
-                                                        Future.value(fee);
-                                                  } else {
-                                                    _calculateFeesFuture =
-                                                        calculateFees();
-                                                  }
-                                                  _ethFee.value = null;
-                                                });
-                                              },
-                                            ),
-                                      );
-                                    },
+                                    onPressed: () => showFeeSheet(this),
                                     child: Row(
                                       mainAxisAlignment:
                                           MainAxisAlignment.spaceBetween,
@@ -1265,10 +995,7 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
                                           children: [
                                             Text(
                                               ref
-                                                  .watch(
-                                                    feeRateTypeMobileStateProvider
-                                                        .state,
-                                                  )
+                                                  .watch(pFeeRateType.state)
                                                   .state
                                                   .prettyName,
                                               style: STextStyles.itemSubtitle12(
@@ -1276,46 +1003,31 @@ class _TokenSendViewState extends ConsumerState<TokenSendView> {
                                               ),
                                             ),
                                             const SizedBox(width: 10),
-                                            FutureBuilder(
-                                              future: _calculateFeesFuture,
-                                              builder: (context, snapshot) {
-                                                if (snapshot.connectionState ==
-                                                        ConnectionState.done &&
-                                                    snapshot.hasData) {
-                                                  final formattedFee = ref
-                                                      .watch(
-                                                        pAmountFormatter(coin),
-                                                      )
-                                                      .format(
-                                                        snapshot.data!,
-                                                        withUnitName: true,
-                                                        indicatePrecisionLoss:
-                                                            false,
-                                                      );
-                                                  return Text(
-                                                    isCustomFee
-                                                        ? ""
-                                                        : "~$formattedFee",
-                                                    style:
-                                                        STextStyles.itemSubtitle(
-                                                          context,
-                                                        ),
-                                                  );
-                                                } else {
-                                                  return AnimatedText(
-                                                    stringsToLoopThrough:
-                                                        const [
-                                                          "Calculating",
-                                                          "Calculating.",
-                                                          "Calculating..",
-                                                          "Calculating...",
-                                                        ],
-                                                    style:
-                                                        STextStyles.itemSubtitle(
-                                                          context,
-                                                        ),
-                                                  );
-                                                }
+                                            CalculatingFutureBuilder(
+                                              future: watchFee(),
+                                              style: STextStyles.itemSubtitle(
+                                                context,
+                                              ),
+                                              builder: (fee) {
+                                                final formattedFee = ref
+                                                    .watch(
+                                                      pAmountFormatter(coin),
+                                                    )
+                                                    .format(
+                                                      fee,
+                                                      withUnitName: true,
+                                                      indicatePrecisionLoss:
+                                                          false,
+                                                    );
+                                                return Text(
+                                                  isCustomFee
+                                                      ? ""
+                                                      : "~$formattedFee",
+                                                  style:
+                                                      STextStyles.itemSubtitle(
+                                                        context,
+                                                      ),
+                                                );
                                               },
                                             ),
                                           ],

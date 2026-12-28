@@ -57,7 +57,7 @@ class InscriptionData {
     Map<String, dynamic> json,
     String contentUrl,
   ) {
-    final inscriptionId = json['inscription_id'] as String;
+    final inscriptionId = (json['id'] ?? json['inscription_id']) as String;
     final satpoint = json['satpoint'] as String? ?? '';
     // satpoint format: "txid:vout:offset"
     final satpointParts = satpoint.split(':');
@@ -73,7 +73,7 @@ class InscriptionData {
 
     return InscriptionData(
       inscriptionId: inscriptionId,
-      inscriptionNumber: json['inscription_number'] as int,
+      inscriptionNumber: (json['number'] ?? json['inscription_number']) as int,
       address: json['address'] as String? ?? '',
       preview: contentUrl,
       content: contentUrl,
@@ -84,7 +84,7 @@ class InscriptionData {
       genesisTransaction: inscriptionId.split('i').first,
       location: satpoint,
       output: output,
-      outputValue: json['output_value'] as int? ?? 0,
+      outputValue: (json['value'] ?? json['output_value']) as int? ?? 0,
       offset: offset,
     );
   }
