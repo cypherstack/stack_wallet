@@ -262,6 +262,7 @@ import 'services/event_bus/events/global/node_connection_status_changed_event.da
 import 'services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import 'services/shopinbit/src/models/car_research.dart';
 import 'services/shopinbit/src/models/payment.dart';
+import 'utilities/address_utils.dart';
 import 'utilities/amount/amount.dart';
 import 'utilities/enums/add_wallet_type_enum.dart';
 import 'wallets/crypto_currency/crypto_currency.dart';
@@ -2400,12 +2401,13 @@ class RouteGenerator {
         return _routeError("${settings.name} invalid args: ${args.toString()}");
 
       case GenerateUriQrCodeView.routeName:
-        if (args is Tuple2<CryptoCurrency, String>) {
+        if (args is (CryptoCurrency, String, PaymentUriToken?)) {
           return getRoute(
             shouldUseMaterialRoute: useMaterialPageRoute,
             builder: (_) => GenerateUriQrCodeView(
-              coin: args.item1,
-              receivingAddress: args.item2,
+              coin: args.$1,
+              receivingAddress: args.$2,
+              token: args.$3,
             ),
             settings: RouteSettings(name: settings.name),
           );

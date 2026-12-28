@@ -13,12 +13,14 @@ import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import 'slatepack_dialog.dart';
 import 'slatepack_popup.dart';
 
-/// Creates a manual Epic or MWC slate directly from either send screen.
+/// Creates a manual Mimblewimble slate directly from either send screen.
 ///
 /// A manual slate is the first step of an interactive transaction, not a
 /// transaction ready to approve and broadcast. It therefore bypasses the
 /// normal fee estimate, confirmation and PIN flow and shows the wallet's
-/// actual amount and fee after creation.
+/// actual amount and fee after creation. A send of the whole balance, where
+/// the wallet supports it, is first approved at the amount after the fee,
+/// and approved again if the balance changes before it is created.
 abstract final class SlatepackSendFlow {
   static String _cancelOutcomeMessage(String cancelError) => cancelError.isEmpty
       ? "The transaction was cancelled."
@@ -30,13 +32,58 @@ abstract final class SlatepackSendFlow {
     required BuildContext context,
     required SlatepackInterface wallet,
     required Amount amount,
+    String? recipientAddress,
     required String message,
     required String localNote,
     required MainDB db,
     required String Function(Amount) format,
+    bool sendAll = false,
   }) async {
     final terms = wallet.slatepackTerms;
     final root = Navigator.of(context, rootNavigator: true);
+
+    // The whole balance goes with the fee taken out of what the recipient
+    // gets, so that amount is approved before anything is locked.
+    ({Amount amount, Amount fee})? sendAllTerms;
+    if (sendAll && wallet.supportsSlatepackSendAll) {
+      final estimate =
+          await runWithSlatepackLoadingOverlay<({Amount amount, Amount fee})>(
+            context: context,
+            message: "Estimating fee...",
+            action: wallet.estimateSlatepackSendAll,
+          );
+      if (estimate.aborted) return false;
+      final estimated = estimate.value;
+      if (estimate.error != null || estimated == null) {
+        Logging.instance.w(
+          "Could not estimate the send-all fee",
+          error: estimate.error,
+          stackTrace: estimate.stackTrace,
+        );
+        if (estimate.canPresentResult && root.mounted) {
+          await showSlatepackOkDialog(
+            context: root.context,
+            title: "Could not estimate the fee",
+            message: stripExceptionPrefixes(
+              estimate.error ?? "Failed to estimate the fee",
+            ),
+          );
+        }
+        return false;
+      }
+      if (!estimate.canPresentResult || !root.mounted) return false;
+      final approved = await showSlatepackConfirmDialog(
+        context: root.context,
+        title: "Confirm send all",
+        message:
+            "You are about to send your entire balance. The recipient gets "
+            "${format(estimated.amount)} and the fee is "
+            "${format(estimated.fee)}.",
+      );
+      if (!approved || !context.mounted) return false;
+      sendAllTerms = estimated;
+    }
+    final requested = sendAllTerms?.amount ?? amount;
 
     var noteSaved = localNote.isEmpty;
     var shouldRefresh = false;
@@ -45,12 +92,19 @@ abstract final class SlatepackSendFlow {
       context: context,
       message: "Building ${terms.noun}...",
       action: () async {
-        final created = await wallet.createSlatepack(
-          amount: amount,
-          message: wallet.supportsOnChainNote && message.isNotEmpty
-              ? message
-              : null,
-        );
+        final created = sendAllTerms == null
+            ? await wallet.createSlatepack(
+                amount: amount,
+                recipientAddress: recipientAddress,
+                message: wallet.supportsOnChainNote && message.isNotEmpty
+                    ? message
+                    : null,
+              )
+            : await wallet.createSlatepackSendAll(
+                amount: sendAllTerms.amount,
+                fee: sendAllTerms.fee,
+                recipientAddress: recipientAddress,
+              );
         if (!created.success) {
           if (created.slateId != null && created.slateId!.isNotEmpty) {
             shouldRefresh = true;
@@ -89,14 +143,14 @@ abstract final class SlatepackSendFlow {
           );
         }
 
-        if (createdAmount != amount) {
+        if (createdAmount != requested) {
           final cancelError = await wallet.cancelPendingTransactionAndPost(
             slateId,
           );
           shouldRefresh = cancelError.isNotEmpty;
           throw Exception(
             "The ${terms.noun} was created for ${format(createdAmount)} "
-            "instead of the requested ${format(amount)}. "
+            "instead of the requested ${format(requested)}. "
             "${_cancelOutcomeMessage(cancelError)}",
           );
         }
@@ -125,6 +179,32 @@ abstract final class SlatepackSendFlow {
     );
 
     if (outcome.aborted) return false;
+
+    // Nothing was created: the whole balance is now a different amount, so
+    // it is estimated and approved again.
+    if (outcome.error is SlatepackSendAllChangedException) {
+      if (!outcome.canPresentResult || !root.mounted) return false;
+      await showSlatepackOkDialog(
+        context: root.context,
+        title: "Balance changed",
+        message:
+            "Your spendable balance changed, so nothing was sent or locked. "
+            "Review the new amount and fee.",
+        waitForDismissalAnimation: true,
+      );
+      if (!context.mounted) return false;
+      return run(
+        context: context,
+        wallet: wallet,
+        amount: amount,
+        recipientAddress: recipientAddress,
+        message: message,
+        localNote: localNote,
+        db: db,
+        format: format,
+        sendAll: sendAll,
+      );
+    }
 
     final result = outcome.value;
     if (outcome.error != null || result == null) {

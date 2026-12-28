@@ -35,6 +35,7 @@ class SlatepackInputField extends ConsumerStatefulWidget {
     required this.controller,
     required this.hint,
     required this.terms,
+    this.inputName,
     this.onChanged,
     this.focusNode,
     this.clipboard = const ClipboardWrapper(),
@@ -43,9 +44,12 @@ class SlatepackInputField extends ConsumerStatefulWidget {
   final TextEditingController controller;
   final String hint;
   final SlatepackTerms terms;
+  final String? inputName;
   final void Function(String)? onChanged;
   final FocusNode? focusNode;
   final ClipboardInterface clipboard;
+
+  String get inputNoun => inputName ?? terms.noun;
 
   @override
   ConsumerState<SlatepackInputField> createState() =>
@@ -90,7 +94,7 @@ class _SlatepackInputFieldState extends ConsumerState<SlatepackInputField> {
       }
     } catch (e, s) {
       Logging.instance.w(
-        "Pasting ${widget.terms.noun} from clipboard failed",
+        "Pasting ${widget.inputNoun} from clipboard failed",
         error: e,
         stackTrace: s,
       );
@@ -117,7 +121,7 @@ class _SlatepackInputFieldState extends ConsumerState<SlatepackInputField> {
       }
     } catch (e, s) {
       Logging.instance.w(
-        "Scanning ${widget.terms.noun} QR failed",
+        "Scanning ${widget.inputNoun} QR failed",
         error: e,
         stackTrace: s,
       );
@@ -132,7 +136,7 @@ class _SlatepackInputFieldState extends ConsumerState<SlatepackInputField> {
     _busy = true;
     try {
       final result = await FilePicker.platform.pickFiles(
-        dialogTitle: "Open ${widget.terms.noun} file",
+        dialogTitle: "Open ${widget.inputNoun} file",
         lockParentWindow: true,
       );
       final picked = result?.files.singleOrNull;
@@ -141,7 +145,7 @@ class _SlatepackInputFieldState extends ConsumerState<SlatepackInputField> {
       if (picked.size > kSlatepackFileMaxBytes) {
         throw Exception(
           "File is too large (${picked.size} bytes). "
-          "A ${widget.terms.noun} file is at most "
+          "A ${widget.inputNoun} file is at most "
           "$kSlatepackFileMaxBytes bytes.",
         );
       }
@@ -150,14 +154,14 @@ class _SlatepackInputFieldState extends ConsumerState<SlatepackInputField> {
       if (picked.bytes != null) {
         bytes = picked.bytes!;
         if (bytes.length > kSlatepackFileMaxBytes) {
-          throw Exception("File is too large to be a ${widget.terms.noun}.");
+          throw Exception("File is too large to be a ${widget.inputNoun}.");
         }
       } else if (picked.path != null) {
         final builder = BytesBuilder(copy: false);
         await for (final chunk in File(picked.path!).openRead()) {
           builder.add(chunk);
           if (builder.length > kSlatepackFileMaxBytes) {
-            throw Exception("File is too large to be a ${widget.terms.noun}.");
+            throw Exception("File is too large to be a ${widget.inputNoun}.");
           }
         }
         bytes = builder.takeBytes();
@@ -174,7 +178,7 @@ class _SlatepackInputFieldState extends ConsumerState<SlatepackInputField> {
       _showError("That file is not a text file.");
     } catch (e, s) {
       Logging.instance.w(
-        "Opening ${widget.terms.noun} file failed",
+        "Opening ${widget.inputNoun} file failed",
         error: e,
         stackTrace: s,
       );

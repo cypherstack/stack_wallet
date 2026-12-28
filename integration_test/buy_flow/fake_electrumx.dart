@@ -28,6 +28,8 @@ class FakeElectrumX {
 
   int get port => _server.port;
 
+  int get connections => _sockets.length;
+
   /// Adds a confirmed payment of [sats] to [address].
   void pay(String address, {int sats = 10000}) {
     final number = _payments.length + 1;

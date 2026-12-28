@@ -37,6 +37,21 @@ Map<String, String> _buildHeaders(String url) {
   return result;
 }
 
+/// Adds the history already fetched from newer `account_history` pages to
+/// [page], so the last page reached while paging holds the full history.
+Map<String, dynamic> mergeNanoHistoryPage(
+  Map<String, dynamic> page,
+  Map<String, dynamic>? fetched,
+) {
+  if (fetched?["history"] is List) {
+    page["history"] = [
+      ...fetched!["history"] as List,
+      if (page["history"] is List) ...page["history"] as List,
+    ];
+  }
+  return page;
+}
+
 ({String frontier, String representative, BigInt balanceAfterSend})
 parseNanoSendState(Map<String, dynamic> accountInfo, BigInt sendAmount) {
   if (accountInfo["error"] != null) {
@@ -53,6 +68,32 @@ parseNanoSendState(Map<String, dynamic> accountInfo, BigInt sendAmount) {
     frontier: accountInfo["frontier"].toString(),
     representative: accountInfo["representative"].toString(),
     balanceAfterSend: liveBalance - sendAmount,
+  );
+}
+
+/// The state a receive block builds on, read from a single `account_info`
+/// response so the new balance belongs to the same block as the frontier it
+/// links to. `account_balance` only counts confirmed blocks by default while
+/// `account_info` returns the latest, possibly unconfirmed, frontier.
+/// An error means the account is not opened yet: the receive is the open
+/// block and [frontier] is null.
+({String? frontier, String? representative, BigInt balanceAfterReceive})
+parseNanoReceiveState(Map<String, dynamic> accountInfo, BigInt receiveAmount) {
+  if (accountInfo["error"] != null) {
+    return (
+      frontier: null,
+      representative: null,
+      balanceAfterReceive: receiveAmount,
+    );
+  }
+  final liveBalance = BigInt.tryParse(accountInfo["balance"].toString());
+  if (liveBalance == null) {
+    throw Exception("Invalid account_info balance");
+  }
+  return (
+    frontier: accountInfo["frontier"].toString(),
+    representative: accountInfo["representative"].toString(),
+    balanceAfterReceive: liveBalance + receiveAmount,
   );
 }
 
@@ -125,11 +166,9 @@ mixin NanoInterface<T extends NanoCurrency> on Bip39Wallet<T> {
     String publicAddress,
   ) async {
     _hackedCheckTorNodePrefs();
-    // TODO: the opening block of an account is a special case
-    bool openBlock = false;
-
     // first check if the account is open:
-    // get the account info (we need the frontier and representative):
+    // get the account info (we need the frontier, representative and
+    // balance of the same block):
     final infoBody = jsonEncode({
       "action": "account_info",
       "representative": "true",
@@ -144,42 +183,18 @@ mixin NanoInterface<T extends NanoCurrency> on Bip39Wallet<T> {
           ? TorService.sharedInstance.getProxyInfo()
           : null,
     );
-    final infoData = jsonDecode(infoResponse.body);
-
-    if (infoData["error"] != null) {
-      // account is not open yet, we need to create an open block:
-      openBlock = true;
-    }
-
-    // first get the account balance:
-    final balanceBody = jsonEncode({
-      "action": "account_balance",
-      "account": publicAddress,
-    });
-
-    final balanceResponse = await _httpClient.post(
-      url: Uri.parse(node.host),
-      headers: _buildHeaders(node.host),
-      body: balanceBody,
-      proxyInfo: AppConfig.hasFeature(AppFeature.tor) && prefs.useTor
-          ? TorService.sharedInstance.getProxyInfo()
-          : null,
+    final receiveState = parseNanoReceiveState(
+      Map<String, dynamic>.from(jsonDecode(infoResponse.body) as Map),
+      BigInt.parse(amountRaw),
     );
 
-    final balanceData = jsonDecode(balanceResponse.body);
-    final BigInt currentBalance = BigInt.parse(
-      balanceData["balance"].toString(),
-    );
-    final BigInt txAmount = BigInt.parse(amountRaw);
-    final BigInt balanceAfterTx = currentBalance + txAmount;
-
-    final String frontier = infoData["frontier"].toString();
-    String representative = infoData["representative"].toString();
-
-    if (openBlock) {
-      // we don't have a representative set yet:
-      representative = cryptoCurrency.defaultRepresentative;
-    }
+    // account is not open yet, we need to create an open block:
+    final bool openBlock = receiveState.frontier == null;
+    final BigInt balanceAfterTx = receiveState.balanceAfterReceive;
+    final String frontier = receiveState.frontier ?? "";
+    // an open block has no representative set yet:
+    final String representative =
+        receiveState.representative ?? cryptoCurrency.defaultRepresentative;
 
     // link = send block hash:
     final String link = blockHash;
@@ -563,14 +578,12 @@ mixin NanoInterface<T extends NanoCurrency> on Bip39Wallet<T> {
     );
 
     // this should really have proper type checking and error propagation but I'm out of time
-    final newData = Map<String, dynamic>.from(
-      (await jsonDecode(response.body)) as Map,
+    final newData = mergeNanoHistoryPage(
+      Map<String, dynamic>.from((await jsonDecode(response.body)) as Map),
+      data,
     );
 
     if (newData["previous"] is String) {
-      if (data?["history"] is List) {
-        (newData["history"] as List).addAll(data!["history"] as List);
-      }
       return await _fetchAll(
         publicAddress,
         newData["previous"] as String,

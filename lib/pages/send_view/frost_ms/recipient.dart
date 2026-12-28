@@ -12,14 +12,15 @@ import '../../../utilities/amount/amount_input_formatter.dart';
 import '../../../utilities/amount/amount_parser.dart';
 import '../../../utilities/amount/amount_unit.dart';
 import '../../../utilities/constants.dart';
-import '../../../utilities/logger.dart';
+import '../../../utilities/text_formatters.dart';
 import '../../../utilities/text_styles.dart';
-import '../../../utilities/util.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
+import '../../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../../widgets/custom_buttons/blue_text_button.dart';
 import '../../../widgets/icon_widgets/clipboard_icon.dart';
 import '../../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../../widgets/icon_widgets/x_icon.dart';
+import '../../../widgets/invalid_address_text.dart';
 import '../../../widgets/rounded_container.dart';
 import '../../../widgets/stack_text_field.dart';
 import '../../../widgets/textfield_icon_button.dart';
@@ -83,8 +84,12 @@ class _RecipientState extends ConsumerState<Recipient> {
   late final TextEditingController addressController, amountController;
   late final FocusNode addressFocusNode, amountFocusNode;
 
+  /// Why the payment request in the address field is not used.
+  String? _requestRefusal;
+
   bool _addressIsEmpty = true;
   bool _cryptoAmountChangeLock = false;
+  final _addressKeyPresses = KeyPressFormatter();
 
   bool get isSingle => widget.remove == null;
 
@@ -108,7 +113,7 @@ class _RecipientState extends ConsumerState<Recipient> {
   }
 
   void _updateRecipientData({String? label, bool replaceLabel = false}) {
-    final address = addressController.text;
+    final address = addressController.text.trim();
     final amount = _parseAmount();
     final previous = ref.read(pRecipient(_id));
 
@@ -126,15 +131,25 @@ class _RecipientState extends ConsumerState<Recipient> {
 
   /// Fills in the address, and any amount and name, from scanned, pasted, or
   /// typed [input], which may be a payment request.
-  void _applyAddressInput(String input) {
-    final paymentData = AddressUtils.parsePaymentUri(
+  void _applyAddressInput(String input, {bool isTyped = false}) {
+    final read = AddressUtils.readPaymentRequest(
+      widget.coin,
       input,
-      logging: Logging.instance,
+      decimals: widget.coin.fractionDigits,
       allowMultipleRecipients: widget.onMultiRecipientUri != null,
+      isTyped: isTyped,
     );
+    _requestRefusal = read.refusal;
+    var paymentData = read.request;
+    // A recipient of several, or of a FROST payment, sends no OP_RETURN data.
+    if (paymentData?.additionalParams["op_return"] != null) {
+      _requestRefusal =
+          "The OP_RETURN data of this payment request cannot be sent from "
+          "here";
+      paymentData = null;
+    }
 
-    if (paymentData != null &&
-        paymentData.coin?.uriScheme == widget.coin.uriScheme) {
+    if (paymentData != null) {
       if (paymentData.isMultiRecipient) {
         // Keep this recipient as it was, and let the screen offer to replace
         // every recipient with the request's.
@@ -148,12 +163,8 @@ class _RecipientState extends ConsumerState<Recipient> {
 
       addressController.text = paymentData.address.trim();
 
-      if (paymentData.amount != null) {
-        final amount = Amount.tryParseCanonicalAmount(
-          paymentData.amount!,
-          fractionDigits: widget.coin.fractionDigits,
-          truncateOverprecision: true,
-        );
+      if (paymentData.hasAmount) {
+        final amount = paymentData.amountFor(widget.coin.fractionDigits);
         if (amount != null) {
           amountController.text = ref
               .read(pAmountFormatter(widget.coin))
@@ -175,8 +186,9 @@ class _RecipientState extends ConsumerState<Recipient> {
         widget.onMessage?.call(paymentData.message!);
       }
     } else {
-      if (addressController.text != input) {
-        addressController.text = input;
+      final address = AddressUtils.firstLine(input);
+      if (addressController.text != address) {
+        addressController.text = address;
       }
 
       setState(() {
@@ -226,7 +238,7 @@ class _RecipientState extends ConsumerState<Recipient> {
 
     if (qrResult.rawContent == null || !mounted) return;
 
-    _applyAddressInput(qrResult.rawContent!.trim());
+    _applyAddressInput(qrResult.rawContent!);
   }
 
   @override
@@ -332,18 +344,28 @@ class _RecipientState extends ConsumerState<Recipient> {
             ),
             child: TextField(
               key: const Key("sendViewAddressFieldKey"),
+              // A paste keeps its line breaks: its first line is read.
+              minLines: 1,
+              maxLines: 5,
+              keyboardType: TextInputType.text,
+              textInputAction: TextInputAction.done,
               controller: addressController,
               readOnly: false,
               autocorrect: false,
               enableSuggestions: false,
               focusNode: addressFocusNode,
               style: STextStyles.field(context),
+              inputFormatters: [_addressKeyPresses],
               onChanged: (newValue) {
-                final previous = ref.read(pRecipient(_id))?.address ?? "";
-                if (AddressUtils.mayBePaymentUri(newValue, previous)) {
-                  _applyAddressInput(newValue.trim());
+                final input = newValue.trim();
+                final isKeyPress = _addressKeyPresses.isLastEditKeyPress;
+                // Applying trims the field, so a key press is applied once a
+                // `:` makes a request possible.
+                if (!isKeyPress || input.contains(':')) {
+                  _applyAddressInput(input, isTyped: isKeyPress);
                   return;
                 }
+                _requestRefusal = null;
                 _updateRecipientData();
                 setState(() {
                   _addressIsEmpty = addressController.text.isEmpty;
@@ -398,15 +420,7 @@ class _RecipientState extends ConsumerState<Recipient> {
                                       if (!mounted) return;
                                       if (data?.text != null &&
                                           data!.text!.isNotEmpty) {
-                                        String content = data.text!.trim();
-                                        if (content.contains("\n")) {
-                                          content = content.substring(
-                                            0,
-                                            content.indexOf("\n"),
-                                          );
-                                        }
-
-                                        _applyAddressInput(content.trim());
+                                        _applyAddressInput(data.text!);
                                       }
                                     },
                                     child: _addressIsEmpty
@@ -430,15 +444,7 @@ class _RecipientState extends ConsumerState<Recipient> {
             ),
           ),
           if (address.isNotEmpty && !widget.coin.validateAddress(address))
-            Padding(
-              padding: const EdgeInsets.only(left: 12, top: 4),
-              child: Text(
-                "Invalid address",
-                style: STextStyles.label(context).copyWith(
-                  color: Theme.of(context).extension<StackColors>()!.textError,
-                ),
-              ),
-            ),
+            InvalidAddressText(reason: _requestRefusal),
           SizedBox(height: isSingle ? 12 : 8),
           if (isSingle)
             Row(
@@ -473,12 +479,7 @@ class _RecipientState extends ConsumerState<Recipient> {
             onChanged: (_) {
               _updateRecipientData();
             },
-            keyboardType: Util.isDesktop
-                ? null
-                : const TextInputType.numberWithOptions(
-                    signed: false,
-                    decimal: true,
-                  ),
+            keyboardType: AmountKeypadHost.keyboardType,
             textAlign: TextAlign.right,
             inputFormatters: [
               AmountInputFormatter(

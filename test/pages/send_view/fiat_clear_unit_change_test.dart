@@ -39,6 +39,7 @@ import 'package:stackwallet/wallets/wallet/wallet.dart';
 
 import '../../sample_data/theme_json.dart';
 import '../../wallets/support/xelis_test_fakes.dart';
+import 'support/send_view_cases.dart' show coinSendAmount;
 
 class _Locale extends LocaleService {
   @override
@@ -235,7 +236,7 @@ void main() {
         fractionDigits: coin.fractionDigits,
       );
       final zero = Amount.zeroWith(fractionDigits: coin.fractionDigits);
-      final container = await mount(
+      await mount(
         tester,
         desktop: desktop,
         overrides: [
@@ -257,7 +258,7 @@ void main() {
       await clearFiatThenChangeUnit(
         tester,
         prefs,
-        expectCleared: () => expect(container.read(pSendAmount), isNull),
+        expectCleared: () => expect(coinSendAmount(tester), isNull),
       );
     });
 

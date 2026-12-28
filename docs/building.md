@@ -1,7 +1,7 @@
 # Building
 
 Stack Wallet, Stack Duo and Campfire are built from this repository with
-Flutter **3.47.2**. Follow the guide for the computer you build on:
+Flutter **3.50.1**. Follow the guide for the computer you build on:
 
 | Your computer | What it builds | Guide |
 |---|---|---|
@@ -11,6 +11,9 @@ Flutter **3.47.2**. Follow the guide for the computer you build on:
 
 Allow at least 100 GB of free disk space. Source builds fill a Nix store as
 well as Flutter and native compiler caches.
+
+For a Nix-based setup with one command per target, see
+[Building with make](building/make.md).
 
 ## How a build works
 
@@ -26,11 +29,11 @@ Each guide gives the exact commands.
 
 ## Source builds and prebuilts
 
-Four native packages are built with [dnix](https://github.com/cypherstack/dnix):
+Stack Wallet uses [dnix](https://github.com/cypherstack/dnix) for five native packages.
 
 | App | dnix packages |
 |---|---|
-| Stack Wallet | `frostdart`, `tor_ffi_plugin`, `flutter_libepiccash`, `flutter_libmwc` |
+| Stack Wallet | `frostdart`, `tor_ffi_plugin`, `flutter_libepiccash`, `flutter_libmwc`, `grin_native` |
 | Stack Duo | `frostdart`, `tor_ffi_plugin` |
 | Campfire | `tor_ffi_plugin` |
 
@@ -38,7 +41,7 @@ By default, configuration selects **source** builds: each package is built
 from its pinned Nix recipe and checked against the release hashes in its
 `dnix.lock`. Add **`-d`** to use the verified prebuilt libraries instead; they
 are checked against the same hashes, and you don't need Nix. `-d` applies only
-to these four packages; the app's other native libraries build the same way in
+to the packages listed above. Other native libraries build the same way in
 either mode.
 
 To switch modes, rerun `build_app.sh`. It regenerates `pubspec.yaml`, so keep

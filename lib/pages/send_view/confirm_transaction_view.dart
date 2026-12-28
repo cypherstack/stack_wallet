@@ -21,6 +21,7 @@ import '../../models/input.dart';
 import '../../models/isar/models/isar_models.dart';
 import '../../models/isar/models/transaction_note.dart';
 import '../../models/isar/ordinal.dart';
+import '../../models/slatepack_models.dart';
 import '../../notifications/show_flush_bar.dart';
 import '../../pages_desktop_specific/coin_control/desktop_coin_control_use_dialog.dart';
 import '../../pages_desktop_specific/my_stack_view/wallet_view/desktop_wallet_view.dart';
@@ -28,12 +29,16 @@ import '../../pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/deskt
 import '../../providers/providers.dart';
 import '../../providers/wallet/public_private_balance_state_provider.dart';
 import '../../route_generator.dart';
+import '../../services/event_bus/events/global/tor_connection_status_changed_event.dart';
+import '../../services/event_bus/events/global/tor_status_changed_event.dart';
+import '../../services/event_bus/global_event_bus.dart';
 import '../../themes/stack_colors.dart';
 import '../../themes/theme_providers.dart';
 import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/amount/fee_rate_formatter.dart';
 import '../../utilities/constants.dart';
+import '../../utilities/enums/slatepack_method.dart';
 import '../../utilities/logger.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
@@ -45,6 +50,7 @@ import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
 import '../../wallets/wallet/impl/solana_wallet.dart';
+import '../../wallets/wallet/supporting/grin/grin_errors.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/ordinals_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
@@ -62,9 +68,11 @@ import '../../widgets/stack_text_field.dart';
 import '../../widgets/textfield_icon_button.dart';
 import '../../wl_gen/interfaces/libepiccash_interface.dart';
 import '../pinpad_views/lock_screen_view.dart';
+import '../slatepack/slatepack_import_flow.dart';
 import '../wallet_view/wallet_view.dart';
 import 'sub_widgets/multi_recipient.dart';
 import 'sub_widgets/sending_transaction_dialog.dart';
+import 'sub_widgets/slatepack_transport_warnings.dart';
 import 'sub_widgets/split_transaction_warning.dart';
 
 class ConfirmTransactionView extends ConsumerStatefulWidget {
@@ -105,6 +113,13 @@ class ConfirmTransactionView extends ConsumerStatefulWidget {
 
 class _ConfirmTransactionViewState
     extends ConsumerState<ConfirmTransactionView> {
+  // Direct (http) slatepack sends: transport warnings the user accepted.
+  bool _clearnetAck = false;
+  bool _plaintextAck = false;
+  // The transport policy depends on Tor, so the screen follows its changes.
+  StreamSubscription<TorConnectionStatusChangedEvent>? _torStatusSub;
+  StreamSubscription<TorPreferenceChangedEvent>? _torPrefSub;
+
   late final String walletId;
   late final String routeOnSuccessName;
   late final bool isDesktop;
@@ -235,6 +250,8 @@ class _ConfirmTransactionViewState
                 noteOnChain: wallet.supportsOnChainNote
                     ? onChainNoteController.text
                     : null,
+                grinClearnetAcknowledged: _clearnetAck,
+                grinPlaintextAcknowledged: _plaintextAck,
               ),
             );
           } else {
@@ -306,6 +323,44 @@ class _ConfirmTransactionViewState
         return;
       }
     } catch (e, s) {
+      if (e is GrinWalletException &&
+          e.finalizedNotBroadcast &&
+          wallet is SlatepackInterface) {
+        final slateId = e.slateId!;
+        Logging.instance.w(
+          "Send finalized but not broadcast. Slate id: $slateId",
+        );
+        if (note.isNotEmpty) {
+          try {
+            await ref
+                .read(mainDBProvider)
+                .putTransactionNote(
+                  TransactionNote(
+                    walletId: walletId,
+                    txid: slateId,
+                    value: note,
+                  ),
+                );
+          } catch (_) {
+            // The finalized transaction remains available in wallet history.
+          }
+        }
+        closeSendingDialog();
+        if (context.mounted) {
+          await SlatepackImportFlow.notPosted(context, wallet, slateId);
+        }
+        widget.onSuccess.call();
+        if (context.mounted) {
+          if (widget.onSuccessInsteadOfRouteOnSuccess == null) {
+            Navigator.of(context)
+                .popUntil(ModalRoute.withName(routeOnSuccessName));
+          } else {
+            widget.onSuccessInsteadOfRouteOnSuccess!.call();
+          }
+        }
+        return;
+      }
+
       const message = "Broadcast transaction failed";
       Logging.instance.e(message, error: e, stackTrace: s);
       // pop sending dialog
@@ -377,6 +432,11 @@ class _ConfirmTransactionViewState
             }
           },
         );
+        // The fee or amount on this screen is no longer what a send would
+        // be, so it goes back to the send form to be reviewed again.
+        if (e is GrinWalletException && e.termsChanged && context.mounted) {
+          Navigator.of(context).pop();
+        }
       }
     }
   }
@@ -401,10 +461,25 @@ class _ConfirmTransactionViewState
     onChainNoteController.text = widget.txData.noteOnChain ?? "";
 
     _checkForOrdinalSpend(true);
+
+    if (widget.txData.slatepackMethod == SlatepackMethod.http) {
+      void rebuild(_) {
+        if (mounted) setState(() {});
+      }
+
+      _torStatusSub = GlobalEventBus.instance
+          .on<TorConnectionStatusChangedEvent>()
+          .listen(rebuild);
+      _torPrefSub = GlobalEventBus.instance
+          .on<TorPreferenceChangedEvent>()
+          .listen(rebuild);
+    }
   }
 
   @override
   void dispose() {
+    unawaited(_torStatusSub?.cancel());
+    unawaited(_torPrefSub?.cancel());
     unawaited(
       _cancelPreparation().catchError((Object error, StackTrace stack) {
         Logging.instance.e(
@@ -490,6 +565,19 @@ class _ConfirmTransactionViewState
 
     final slatepackWallet = wallet is SlatepackInterface ? wallet : null;
     final showOnChainNote = slatepackWallet?.supportsOnChainNote ?? false;
+    final SlatepackHttpPolicy? httpPolicy =
+        slatepackWallet != null &&
+            widget.txData.slatepackMethod == SlatepackMethod.http &&
+            widget.txData.recipients?.firstOrNull != null
+        ? slatepackWallet.httpSendPolicy(
+            widget.txData.recipients!.first.address,
+          )
+        : null;
+    final sendAllowed = SlatepackTransportWarnings.allows(
+      httpPolicy,
+      clearnetAck: _clearnetAck,
+      plaintextAck: _plaintextAck,
+    );
 
     return ConditionalParent(
       condition: !isDesktop,
@@ -1425,6 +1513,21 @@ class _ConfirmTransactionViewState
                   ),
                 ),
               ),
+            if (httpPolicy != null)
+              Padding(
+                padding: isDesktop
+                    ? const EdgeInsets.symmetric(horizontal: 32, vertical: 8)
+                    : const EdgeInsets.symmetric(vertical: 8),
+                child: SlatepackTransportWarnings(
+                  policy: httpPolicy,
+                  clearnetAck: _clearnetAck,
+                  plaintextAck: _plaintextAck,
+                  onClearnetAck: (value) =>
+                      setState(() => _clearnetAck = value),
+                  onPlaintextAck: (value) =>
+                      setState(() => _plaintextAck = value),
+                ),
+              ),
             SizedBox(height: isDesktop ? 28 : 16),
             Padding(
               padding: isDesktop
@@ -1433,6 +1536,7 @@ class _ConfirmTransactionViewState
               child: PrimaryButton(
                 label: "Send",
                 buttonHeight: isDesktop ? ButtonHeight.l : null,
+                enabled: sendAllowed,
                 onPressed: () async {
                   if (isDesktop) {
                     final unlocked = await showDialog<bool?>(

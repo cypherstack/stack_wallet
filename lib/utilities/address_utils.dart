@@ -12,237 +12,29 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
-import '../app_config.dart';
 import '../wallets/crypto_currency/crypto_currency.dart';
 import 'logger.dart';
+import 'payment_uri/payment_uri.dart';
 
-/// Parsed parameters as a map, plus the values of the amount and label
-/// parameters as lists: one per recipient for a Monero URI's `;` lists, else
-/// a single value; null when the parameter is absent. From `_parseUri`, the
-/// map also holds the scheme and address.
-typedef _ParsedParams = ({
-  Map<String, String> params,
-  List<String>? amounts,
-  List<String>? labels,
+export 'payment_uri/payment_uri.dart'
+    show
+        PaymentRequestRead,
+        PaymentUriData,
+        PaymentUriRecipient,
+        PaymentUriToken;
+
+/// The address a text gives, the payment request it comes from, if any, and
+/// the reason a payment request in the text is refused.
+typedef AddressRead = ({
+  String address,
+  PaymentUriData? request,
+  String? refusal,
 });
 
 class AddressUtils {
-  static final Set<String> recognizedParams = {
-    'amount',
-    'label',
-    'message',
-    'tx_amount', // For Monero/Wownero.
-    'tx_payment_id',
-    'recipient_name',
-    'tx_description',
-    'op_return', // For Rosen Bridge and other OP_RETURN protocols.
-    'memo', // Stellar SEP-0007.
-    'dt', // XRP destination tag.
-    'destination_tag',
-    // TODO [prio=med]: Add more recognized params for other coins.
-  };
-
   static String condenseAddress(String address) {
     return '${address.substring(0, 5)}...${address.substring(address.length - 5)}';
   }
-
-  /// Return only recognized parameters.
-  static Map<String, String> _filterParams(Map<String, String> params) {
-    return Map.fromEntries(
-      params.entries.where(
-        (entry) => recognizedParams.contains(entry.key.toLowerCase()),
-      ),
-    );
-  }
-
-  /// Parses a URI string into its components.
-  static _ParsedParams _parseUri(String uri) {
-    final Map<String, String> result = {};
-    List<String>? amounts;
-    List<String>? labels;
-    try {
-      final u = Uri.parse(uri);
-      if (u.hasScheme) {
-        result["scheme"] = u.scheme.toLowerCase();
-
-        // Handle different URI formats.
-        if (result["scheme"] == "bitcoin" ||
-            result["scheme"] == "bitcoincash") {
-          result["address"] = u.path;
-        } else if (result["scheme"] == "monero") {
-          // Monero addresses can contain '?' which Uri.parse interprets as query start.
-          final addressEnd = uri.indexOf(
-            '?',
-            7,
-          ); // 7 is the length of "monero:".
-          if (addressEnd != -1) {
-            result["address"] = uri.substring(7, addressEnd);
-          } else {
-            result["address"] = uri.substring(7);
-          }
-        } else {
-          // Default case, treat path as address.
-          result["address"] = u.path;
-        }
-
-        // Parse query parameters.
-        final Map<String, List<String>> values;
-        if (result["scheme"] == "monero") {
-          // Monero URIs may list a value per recipient, separated by `;`.
-          // Split the still percent-encoded query before decoding each value,
-          // so that a `%3B` within a name is a `;` in it, not a separator.
-          values = _splitQueryLists(u.query);
-        } else {
-          values = u.queryParameters.map(
-            (key, value) => MapEntry(key, [value]),
-          );
-        }
-        final parsed = _parseQueryParameters(values);
-        result.addAll(parsed.params);
-        amounts = parsed.amounts;
-        labels = parsed.labels;
-
-        // Handle Monero-specific fragment (tx_description).
-        if (u.fragment.isNotEmpty && result["scheme"] == "monero") {
-          result["tx_description"] = Uri.decodeComponent(u.fragment);
-        }
-      }
-    } on FormatException {
-      rethrow;
-    } catch (e, s) {
-      if (kDebugMode) {
-        Logging.instance.d(
-          "Exception caught in parseUri($uri): $e",
-          error: e,
-          stackTrace: s,
-        );
-      }
-    }
-    return (params: result, amounts: amounts, labels: labels);
-  }
-
-  /// Splits a still percent-encoded [query] (as `Uri.query` returns it) into
-  /// its parameters, each with its `;` separated values decoded one by one.
-  static Map<String, List<String>> _splitQueryLists(String query) {
-    final Map<String, List<String>> result = {};
-    for (final pair in query.split('&')) {
-      final split = pair.indexOf('=');
-      final key = split < 0 ? pair : pair.substring(0, split);
-      if (key.isEmpty) {
-        continue;
-      }
-      final value = split < 0 ? '' : pair.substring(split + 1);
-      result[Uri.decodeQueryComponent(key)] = [
-        for (final e in value.split(';')) Uri.decodeQueryComponent(e),
-      ];
-    }
-    return result;
-  }
-
-  /// Helper method to parse and normalize query parameters, each given as its
-  /// list of values: one per recipient for a Monero URI's lists, else one.
-  static _ParsedParams _parseQueryParameters(Map<String, List<String>> params) {
-    final Map<String, String> result = {};
-    List<String>? amounts;
-    List<String>? labels;
-    for (final MapEntry(:key, value: values) in params.entries) {
-      final lowerKey = key.toLowerCase();
-      final value = values.join(';');
-      if (recognizedParams.contains(lowerKey)) {
-        switch (lowerKey) {
-          case 'amount':
-          case 'tx_amount':
-            amounts = [
-              for (final e in values)
-                _normalizeAmount(e) ??
-                    (throw FormatException(
-                      "Invalid payment URI amount: $value",
-                    )),
-            ];
-            result['amount'] = amounts.join(';');
-            break;
-          case 'label':
-          case 'recipient_name':
-            labels = values;
-            result['label'] = value;
-            break;
-          case 'message':
-          case 'tx_description':
-            result['message'] = value;
-            break;
-          case 'tx_payment_id':
-            result['tx_payment_id'] = value;
-            break;
-          default:
-            result[lowerKey] = value;
-        }
-      } else {
-        // Include unrecognized parameters as-is.
-        result[key] = value;
-      }
-    }
-    return (params: result, amounts: amounts, labels: labels);
-  }
-
-  static String? _normalizeAmount(String amount) {
-    final trimmed = amount.trim();
-    return RegExp(r'^(\d+(\.\d+)?|\.\d+)$').hasMatch(trimmed) ? trimmed : null;
-  }
-
-  /// Splits a Monero URI's `;` separated addresses into individual
-  /// recipients, each with its amount and name from [amounts] and [labels].
-  static List<PaymentUriRecipient> _parseMoneroRecipients({
-    required String address,
-    required List<String>? amounts,
-    required List<String>? labels,
-  }) {
-    final addresses = address.split(';').map((e) => e.trim()).toList();
-    if (addresses.length == 1) {
-      if (amounts != null && amounts.length > 1) {
-        throw FormatException(
-          "Invalid payment URI amount: ${amounts.join(';')}",
-        );
-      }
-      return [
-        PaymentUriRecipient(
-          address: address,
-          amount: amounts?.single,
-          label: labels?.join(';'),
-        ),
-      ];
-    }
-
-    if (addresses.contains("")) {
-      throw FormatException("Empty address in payment URI: $address");
-    }
-
-    if (amounts == null || amounts.length != addresses.length) {
-      throw const FormatException(
-        "Payment URI must have one amount per recipient",
-      );
-    }
-
-    if (labels != null && labels.length != addresses.length) {
-      throw const FormatException(
-        "Payment URI must have one name per recipient",
-      );
-    }
-
-    return [
-      for (int i = 0; i < addresses.length; i++)
-        PaymentUriRecipient(
-          address: addresses[i],
-          amount: amounts[i],
-          label: labels?[i].isNotEmpty == true ? labels![i] : null,
-        ),
-    ];
-  }
-
-  /// Whether [input], the new text of an address field whose text was
-  /// [previous], may be a payment URI worth parsing: several characters
-  /// changed at once, as when pasted, or it contains a scheme separator.
-  static bool mayBePaymentUri(String input, String previous) =>
-      (input.length - previous.length).abs() > 1 || input.contains(':');
 
   /// Centralized method to handle various cryptocurrency URIs and return a common object.
   ///
@@ -254,70 +46,145 @@ class AddressUtils {
     String uri, {
     Logging? logging,
     bool allowMultipleRecipients = false,
+  }) => PaymentUriFormat.read(
+    uri,
+    logging: logging,
+    allowMultipleRecipients: allowMultipleRecipients,
+  );
+
+  static String firstLine(String text) => text.trim().split("\n").first.trim();
+
+  /// Reads the payment request on the first line of [text]. A request is one
+  /// line: a line break in a value is written `%0A`, so later lines are other
+  /// text.
+  ///
+  /// [isTyped] marks text that each key press parses again.
+  static PaymentUriData? paymentRequestFor(
+    CryptoCurrency coin,
+    String text, {
+    bool allowMultipleRecipients = false,
+    bool isTyped = false,
+  }) => readPaymentRequest(
+    coin,
+    text,
+    allowMultipleRecipients: allowMultipleRecipients,
+    isTyped: isTyped,
+  ).request;
+
+  /// As [paymentRequestFor], with the reason a request is refused when it is
+  /// one [coin] cannot pay. [token] is the contract or mint of the token to
+  /// pay, of symbol [tokenSymbol], or null for the coin itself. [decimals]
+  /// are those of the asset to pay, which a request's amount cannot exceed.
+  static PaymentRequestRead readPaymentRequest(
+    CryptoCurrency coin,
+    String text, {
+    String? token,
+    String? tokenSymbol,
+    int? decimals,
+    bool allowMultipleRecipients = false,
+    bool isTyped = false,
   }) {
-    // hacky check its not just a bcash, ecash, or xel address
-    const cashAddrSchemes = {"bitcoincash", "bchtest", "ecash", "ectest"};
-    final parsedUri = Uri.tryParse(uri);
-    final scheme = parsedUri?.scheme.toLowerCase();
-    if (parsedUri != null &&
-        (scheme == "xel" ||
-            (!parsedUri.hasQuery && cashAddrSchemes.contains(scheme)))) {
-      return null;
+    final logging = isTyped ? null : Logging.instance;
+    final read = PaymentUriFormat.readOrRefuse(
+      firstLine(text),
+      logging: logging,
+      allowMultipleRecipients: allowMultipleRecipients,
+    );
+    final request = read.request;
+    if (request == null) {
+      return read;
     }
-
-    try {
-      final parsedUri = _parseUri(uri);
-      final Map<String, String> parsedData = parsedUri.params;
-
-      // Normalize the URI scheme.
-      final String scheme = parsedData['scheme'] ?? '';
-      parsedData.remove('scheme');
-      final address = parsedData['address']!.trim();
-
-      // Filter out unrecognized parameters.
-      final filteredParams = _filterParams(parsedData);
-
-      final amount = filteredParams['amount'] ?? filteredParams['tx_amount'];
-      final label = filteredParams['label'] ?? filteredParams['recipient_name'];
-
-      final List<PaymentUriRecipient> recipients;
-      if (scheme == "monero") {
-        recipients = _parseMoneroRecipients(
-          address: address,
-          amounts: parsedUri.amounts,
-          labels: parsedUri.labels,
-        );
-        if (recipients.length > 1 && !allowMultipleRecipients) {
-          throw const FormatException(
-            "Multiple recipients are not supported here",
-          );
-        }
-      } else {
-        recipients = [
-          PaymentUriRecipient(
-            address: cashAddrSchemes.contains(scheme)
-                ? "$scheme:$address".toLowerCase()
-                : address,
-            amount: amount,
-            label: label,
-          ),
-        ];
-      }
-
-      return PaymentUriData(
-        scheme: scheme,
-        recipients: recipients,
-        message: filteredParams['message'] ?? filteredParams['tx_description'],
-        paymentId: filteredParams['tx_payment_id'],
-        // Specific to Monero
-        additionalParams: filteredParams,
-      );
-    } catch (e, s) {
+    // A scheme of no coin of the app, as `https`, is no payment request.
+    final isOfApp = request.scheme == coin.uriScheme || request.coin != null;
+    final refusal = isOfApp
+        ? _refusal(
+            coin,
+            request,
+            token: token,
+            tokenSymbol: tokenSymbol,
+            decimals: decimals,
+          )
+        : null;
+    if (!isOfApp || refusal != null) {
       if (kDebugMode) {
-        logging?.i("Invalid payment URI: $uri", error: e, stackTrace: s);
+        logging?.d("Payment request left unapplied: $request");
       }
-      return null;
+      return (request: null, refusal: refusal);
     }
+    return read;
+  }
+
+  /// Why [coin], or its [token], cannot pay [request] for a coin of the app,
+  /// or null when it can.
+  static String? _refusal(
+    CryptoCurrency coin,
+    PaymentUriData request, {
+    required String? token,
+    required String? tokenSymbol,
+    required int? decimals,
+  }) {
+    if (request.scheme != coin.uriScheme) {
+      return "This payment request is for ${request.coin!.prettyName}";
+    }
+    final network = request.network;
+    if (network != null && network != coin.network) {
+      return "This payment request is for another network";
+    }
+    final asset = tokenSymbol ?? coin.ticker;
+    if (request.scheme != null &&
+        PaymentUriFormat.forScheme(request.scheme!).namesTokens) {
+      final requested = request.token;
+      final isSameAsset = requested == null
+          ? token == null
+          : token != null && _isSameToken(coin, requested, token);
+      // A request with only an address, and no token, can be paid with any
+      // asset of its chain. One with an amount, a memo or a reference is a
+      // payment of the chain's coin.
+      final paysCoin =
+          request.hasAmount ||
+          request.memo != null ||
+          request.references.isNotEmpty;
+      if (!isSameAsset && (requested != null || paysCoin)) {
+        if (token == null) {
+          return "This payment request is for a token, not ${coin.ticker}";
+        }
+        if (requested == null) {
+          return "This payment request is for ${coin.ticker}, not $asset";
+        }
+        return "This payment request is for another token, not $asset";
+      }
+    }
+    if (decimals != null &&
+        request.recipients.any(
+          (e) => e.hasAmount && e.amountFor(decimals) == null,
+        )) {
+      return "The amount of this payment request has more decimals than "
+          "$asset allows";
+    }
+    return null;
+  }
+
+  /// Ethereum addresses mix cases only as a checksum.
+  static bool _isSameToken(CryptoCurrency coin, String a, String b) =>
+      coin is Ethereum ? a.toLowerCase() == b.toLowerCase() : a == b;
+
+  /// The address [text] gives for [coin], or for any coin when it is null:
+  /// that of the payment request on its first line, else the first line, as
+  /// an Epic Cash or MimbleWimbleCoin address without the link it may be
+  /// written in.
+  static AddressRead addressIn(String text, {CryptoCurrency? coin}) {
+    final line = firstLine(text);
+    final read = coin == null
+        ? PaymentUriFormat.readOrRefuse(line, logging: Logging.instance)
+        : readPaymentRequest(coin, line);
+    final address = read.request?.address ?? line;
+    return (
+      address: coin is Epiccash || coin is Mimblewimblecoin
+          ? AddressUtils().formatEpicCashAddress(address)
+          : address,
+      request: read.request,
+      refusal: read.refusal,
+    );
   }
 
   /// Builds a uri string with the given address and query parameters (if any)
@@ -325,43 +192,30 @@ class AddressUtils {
     String scheme,
     String address,
     Map<String, String> params,
-  ) {
-    // Filter unrecognized parameters.
-    final filteredParams = _filterParams(params);
-    String uriString;
-
-    // cashaddrs strike again
-    if (address.startsWith("$scheme:")) {
-      uriString = address;
-    } else {
-      uriString = "$scheme:$address";
-    }
-
-    if (filteredParams.isNotEmpty) {
-      uriString += Uri(queryParameters: filteredParams).toString();
-    }
-
-    return uriString;
-  }
+  ) => PaymentUriFormat.forScheme(scheme).build(scheme, address, params);
 
   static String buildPaymentUriString({
     required String scheme,
     required String address,
     String? amount,
     String? message,
-  }) {
-    final normalizedScheme = scheme.toLowerCase();
-    final usesMoneroParameters =
-        normalizedScheme == "monero" || normalizedScheme == "wownero";
-    final params = <String, String>{
-      if (amount != null && amount.isNotEmpty)
-        usesMoneroParameters ? "tx_amount" : "amount": amount,
-      if (message != null && message.isNotEmpty)
-        usesMoneroParameters ? "tx_description" : "message": message,
-    };
+    CryptoCurrencyNetwork network = CryptoCurrencyNetwork.main,
+  }) => PaymentUriFormat.forScheme(scheme).buildPayment(
+    scheme,
+    address,
+    amount: amount,
+    message: message,
+    network: network,
+  );
 
-    return buildUriString(scheme, address, params);
-  }
+  static String buildTokenPaymentUriString({
+    required String scheme,
+    required String address,
+    required PaymentUriToken token,
+    String? amount,
+  }) =>
+      PaymentUriFormat.forScheme(scheme)
+          .buildTokenPayment(scheme, address, token: token, amount: amount);
 
   /// returns empty if bad data
   static Map<String, dynamic> decodeQRSeedData(String data) {
@@ -385,16 +239,6 @@ class AddressUtils {
     return jsonEncode({"mnemonic": words});
   }
 
-  /// Method to get CryptoCurrency based on URI scheme.
-  static CryptoCurrency? _getCryptoCurrencyByScheme(String scheme) {
-    if (AppConfig.coins.map((e) => e.uriScheme).toSet().contains(scheme)) {
-      return AppConfig.coins.firstWhere((e) => e.uriScheme == scheme);
-    } else {
-      return null;
-      // throw UnsupportedError('Unsupported URI scheme: $scheme');
-    }
-  }
-
   /// Formats an address string to remove any unnecessary prefixes or suffixes.
   String formatEpicCashAddress(String epicAddress) {
     // strip http:// or https:// prefixes if the address contains an @ symbol (and is thus an epicbox address)
@@ -409,43 +253,10 @@ class AddressUtils {
       epicAddress = epicAddress.replaceAll("mailto:", "");
     }
     // strip / suffix if the address contains an @ symbol (and is thus an epicbox address)
-    if (epicAddress.endsWith("/") && epicAddress.contains("@")) {
+    while (epicAddress.endsWith("/") && epicAddress.contains("@")) {
       epicAddress = epicAddress.substring(0, epicAddress.length - 1);
     }
     return epicAddress;
-  }
-
-  /// Formats an address string to remove any unnecessary prefixes or suffixes.
-  String formatAddressMwc(String mimblewimblecoinAddress) {
-    // strip http:// or https:// prefixes if the address contains an @ symbol (and is thus an mwcmqs address)
-    if ((mimblewimblecoinAddress.startsWith("http://") ||
-            mimblewimblecoinAddress.startsWith("https://")) &&
-        mimblewimblecoinAddress.contains("@")) {
-      mimblewimblecoinAddress = mimblewimblecoinAddress.replaceAll(
-        "http://",
-        "",
-      );
-      mimblewimblecoinAddress = mimblewimblecoinAddress.replaceAll(
-        "https://",
-        "",
-      );
-    }
-    // strip mailto: prefix
-    if (mimblewimblecoinAddress.startsWith("mailto:")) {
-      mimblewimblecoinAddress = mimblewimblecoinAddress.replaceAll(
-        "mailto:",
-        "",
-      );
-    }
-    // strip / suffix if the address contains an @ symbol (and is thus an mwcmqs address)
-    if (mimblewimblecoinAddress.endsWith("/") &&
-        mimblewimblecoinAddress.contains("@")) {
-      mimblewimblecoinAddress = mimblewimblecoinAddress.substring(
-        0,
-        mimblewimblecoinAddress.length - 1,
-      );
-    }
-    return mimblewimblecoinAddress;
   }
 
   /// Formats OP_RETURN hex data for display in tooltip.
@@ -522,73 +333,4 @@ class AddressUtils {
     // value(8) + compact script length(1, since max script is 83 bytes) + script
     return 8 + 1 + scriptBytes;
   }
-}
-
-class PaymentUriRecipient {
-  final String address;
-  final String? amount;
-  final String? label;
-
-  const PaymentUriRecipient({required this.address, this.amount, this.label});
-
-  @override
-  String toString() =>
-      "PaymentUriRecipient { "
-      "address: $address, "
-      "amount: $amount, "
-      "label: $label"
-      " }";
-}
-
-class PaymentUriData {
-  final String? scheme;
-
-  /// Always contains at least one recipient.
-  final List<PaymentUriRecipient> recipients;
-  final String? message;
-  final String? paymentId; // Specific to Monero.
-  final Map<String, String> additionalParams;
-
-  String get address => recipients.first.address;
-  String? get amount => recipients.first.amount;
-  String? get label => recipients.first.label;
-
-  bool get isMultiRecipient => recipients.length > 1;
-
-  CryptoCurrency? get coin => AddressUtils._getCryptoCurrencyByScheme(
-    scheme ?? "", // empty will just return null
-  );
-
-  String? get memo {
-    for (final value in [
-      paymentId,
-      additionalParams["memo"],
-      additionalParams["dt"],
-      additionalParams["destination_tag"],
-    ]) {
-      if (value?.isNotEmpty == true) {
-        return value;
-      }
-    }
-    return null;
-  }
-
-  PaymentUriData({
-    required this.recipients,
-    this.scheme,
-    this.message,
-    this.paymentId,
-    required this.additionalParams,
-  });
-
-  @override
-  String toString() =>
-      "PaymentUriData { "
-      "coin: $coin, "
-      "recipients: $recipients, "
-      "scheme: $scheme, "
-      "message: $message, "
-      "paymentId: $paymentId, "
-      "additionalParams: $additionalParams"
-      " }";
 }
