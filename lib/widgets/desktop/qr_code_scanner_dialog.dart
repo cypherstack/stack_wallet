@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:image/image.dart' as img;
 
+import '../../models/scan_result.dart';
 import '../../notifications/show_flush_bar.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
@@ -487,7 +488,7 @@ class _QrCodeScannerDialogState extends State<QrCodeScannerDialog> {
           await _stopCamera();
 
           if (mounted) {
-            Navigator.of(context).pop(scanResult);
+            Navigator.of(context).pop(ScanResult(rawContent: scanResult));
           }
           break;
         } else {
@@ -662,7 +663,8 @@ class _QrCodeScannerDialogState extends State<QrCodeScannerDialog> {
                           final String? scanResult = await _scanImage(image);
                           if (context.mounted) {
                             if (scanResult != null && scanResult.isNotEmpty) {
-                              Navigator.of(context).pop(scanResult);
+                              Navigator.of(context)
+                                  .pop(ScanResult(rawContent: scanResult));
                             } else {
                               await showFloatingFlushBar(
                                 type: FlushBarType.info,
