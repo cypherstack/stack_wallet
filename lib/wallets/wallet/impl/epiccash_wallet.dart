@@ -1318,7 +1318,10 @@ class EpiccashWallet extends Bip39Wallet with SlatepackInterface {
   }
 
   @override
-  Future<void> updateTransactions() async {
+  Future<void> updateTransactions() =>
+      updateTransactionsWithNotifications(_updateTransactions);
+
+  Future<void> _updateTransactions() async {
     try {
       _hackedCheckTorNodePrefs();
       const refreshFromNode = 1;

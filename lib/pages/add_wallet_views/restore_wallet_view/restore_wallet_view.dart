@@ -27,7 +27,6 @@ import '../../../pages_desktop_specific/desktop_home_view.dart';
 import '../../../pages_desktop_specific/my_stack_view/exit_to_my_stack_button.dart';
 import '../../../providers/global/secure_store_provider.dart';
 import '../../../providers/providers.dart';
-import '../../../services/transaction_notification_tracker.dart';
 import '../../../services/wallets.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/address_utils.dart';
@@ -335,10 +334,6 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
               .read(nodeServiceChangeNotifierProvider)
               .save(node, null, false);
         }
-
-        final txTracker = TransactionNotificationTracker(
-          walletId: info.walletId,
-        );
 
         try {
           final wallet = restored = await Wallet.create(

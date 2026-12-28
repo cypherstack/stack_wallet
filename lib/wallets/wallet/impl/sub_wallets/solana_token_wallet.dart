@@ -739,7 +739,7 @@ class SolanaTokenWallet extends Wallet {
         try {
           await parentSolanaWallet.refresh();
           await updateBalance();
-          await updateTransactions();
+          await updateTransactionsWithNotifications(updateTransactions);
         } catch (e, s) {
           failed = true;
           Logging.instance.e(
