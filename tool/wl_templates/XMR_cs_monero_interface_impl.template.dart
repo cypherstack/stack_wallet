@@ -205,6 +205,25 @@ class _CsMoneroInterfaceImpl extends CsMoneroInterface {
       wallet.get<lib_monero.Wallet>().getTxKey(txid);
 
   @override
+  Future<String> signMessage(
+    WrappedWallet wallet, {
+    required String message,
+    required String address,
+  }) => wallet.get<lib_monero.Wallet>().signMessage(message, address);
+
+  @override
+  Future<bool> verifyMessage(
+    WrappedWallet wallet, {
+    required String message,
+    required String address,
+    required String signature,
+  }) => wallet.get<lib_monero.Wallet>().verifyMessage(
+    message,
+    address,
+    signature,
+  );
+
+  @override
   Future<void> save(WrappedWallet wallet) =>
       wallet.get<lib_monero.Wallet>().save();
 
@@ -227,6 +246,15 @@ class _CsMoneroInterfaceImpl extends CsMoneroInterface {
   @override
   Future<bool> isSynced(WrappedWallet wallet) =>
       wallet.get<lib_monero.Wallet>().isSynced();
+
+  @override
+  Future<({int syncHeight, int nodeHeight})> getSyncHeights(
+    WrappedWallet wallet,
+  ) async {
+    final native = wallet.get<lib_monero.Wallet>();
+    final syncHeight = await native.getCurrentWalletSyncingHeight();
+    return (syncHeight: syncHeight, nodeHeight: await native.getDaemonHeight());
+  }
 
   @override
   Future<void> startSyncing(WrappedWallet wallet) =>

@@ -20,8 +20,6 @@ import '../../../../models/keys/cw_key_data.dart';
 import '../../../../models/keys/key_data_interface.dart';
 import '../../../../models/keys/wallet_recovery_material.dart';
 import '../../../../notifications/show_flush_bar.dart';
-import '../../../../providers/global/secure_store_provider.dart';
-import '../../../../providers/global/wallets_provider.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/assets.dart';
 import '../../../../utilities/clipboard_interface.dart';
@@ -35,12 +33,11 @@ import '../../../../widgets/custom_buttons/simple_copy_button.dart';
 import '../../../../widgets/desktop/primary_button.dart';
 import '../../../../widgets/detail_item.dart';
 import '../../../../widgets/rounded_white_container.dart';
-import '../../../../widgets/stack_dialog.dart';
 import '../../../add_wallet_views/new_wallet_recovery_phrase_view/sub_widgets/mnemonic_table.dart';
-import '../../../home_view/home_view.dart';
 import '../../../wallet_view/transaction_views/tx_v2/transaction_v2_details_view.dart'
     as tdv;
 import '../wallet_backup_views/cn_wallet_keys.dart';
+import 'delete_wallet.dart';
 
 class DeleteWalletRecoveryPhraseView extends ConsumerStatefulWidget {
   const DeleteWalletRecoveryPhraseView({
@@ -80,55 +77,12 @@ class _DeleteWalletRecoveryPhraseViewState
   late ClipboardInterface _clipboardInterface;
 
   bool _lock = false;
-  void _continuePressed() {
-    if (_lock) {
-      return;
-    }
+
+  Future<void> _continuePressed() async {
+    if (_lock) return;
     _lock = true;
     try {
-      showDialog<dynamic>(
-        barrierDismissible: true,
-        context: context,
-        builder: (_) => StackDialog(
-          title: "Thanks! Your wallet will be deleted.",
-          leftButton: TextButton(
-            style: Theme.of(
-              context,
-            ).extension<StackColors>()!.getSecondaryEnabledButtonStyle(context),
-            onPressed: () {
-              Navigator.pop(context);
-            },
-            child: Text(
-              "Cancel",
-              style: STextStyles.button(context).copyWith(
-                color: Theme.of(
-                  context,
-                ).extension<StackColors>()!.accentColorDark,
-              ),
-            ),
-          ),
-          rightButton: TextButton(
-            style: Theme.of(
-              context,
-            ).extension<StackColors>()!.getPrimaryEnabledButtonStyle(context),
-            onPressed: () async {
-              await ref
-                  .read(pWallets)
-                  .deleteWallet(
-                    ref.read(pWalletInfo(widget.walletId)),
-                    ref.read(secureStoreProvider),
-                  );
-
-              if (mounted) {
-                Navigator.of(
-                  context,
-                ).popUntil(ModalRoute.withName(HomeView.routeName));
-              }
-            },
-            child: Text("Ok", style: STextStyles.button(context)),
-          ),
-        ),
-      );
+      await confirmMobileWalletDeletion(context, ref, widget.walletId);
     } finally {
       _lock = false;
     }
@@ -168,17 +122,17 @@ class _DeleteWalletRecoveryPhraseViewState
                 child: AspectRatio(
                   aspectRatio: 1,
                   child: AppBarIconButton(
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.background,
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .background,
                     shadows: const [],
                     icon: SvgPicture.asset(
                       Assets.svg.copy,
                       width: 20,
                       height: 20,
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.topNavIconPrimary,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .topNavIconPrimary,
                     ),
                     onPressed: () async {
                       await _clipboardInterface.setData(
@@ -344,9 +298,8 @@ class _DeleteWalletRecoveryPhraseViewState
                                 Text(
                                   ref.watch(pWalletName(widget.walletId)),
                                   textAlign: TextAlign.center,
-                                  style: STextStyles.label(
-                                    context,
-                                  ).copyWith(fontSize: 12),
+                                  style: STextStyles.label(context)
+                                      .copyWith(fontSize: 12),
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
@@ -395,9 +348,8 @@ class _DeleteWalletRecoveryPhraseViewState
                       Text(
                         ref.watch(pWalletName(widget.walletId)),
                         textAlign: TextAlign.center,
-                        style: STextStyles.label(
-                          context,
-                        ).copyWith(fontSize: 12),
+                        style: STextStyles.label(context)
+                            .copyWith(fontSize: 12),
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -408,9 +360,9 @@ class _DeleteWalletRecoveryPhraseViewState
                       const SizedBox(height: 16),
                       Container(
                         decoration: BoxDecoration(
-                          color: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.popupBG,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .popupBG,
                           borderRadius: BorderRadius.circular(
                             Constants.size.circularBorderRadius,
                           ),
@@ -420,9 +372,9 @@ class _DeleteWalletRecoveryPhraseViewState
                           child: Text(
                             "Please write down your recovery phrase in the correct order and save it to keep your funds secure. You will also be asked to verify the words on the next screen.",
                             style: STextStyles.label(context).copyWith(
-                              color: Theme.of(
-                                context,
-                              ).extension<StackColors>()!.accentColorDark,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .accentColorDark,
                             ),
                           ),
                         ),

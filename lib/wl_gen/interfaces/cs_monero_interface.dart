@@ -71,6 +71,19 @@ abstract class CsMoneroInterface {
 
   Future<String> getTxKey(WrappedWallet wallet, String txid);
 
+  Future<String> signMessage(
+    WrappedWallet wallet, {
+    required String message,
+    required String address,
+  });
+
+  Future<bool> verifyMessage(
+    WrappedWallet wallet, {
+    required String message,
+    required String address,
+    required String signature,
+  });
+
   Future<void> save(WrappedWallet wallet);
 
   Future<String> getPublicViewKey(WrappedWallet wallet);
@@ -79,6 +92,9 @@ abstract class CsMoneroInterface {
   Future<String> getPrivateSpendKey(WrappedWallet wallet);
 
   Future<bool> isSynced(WrappedWallet wallet);
+  Future<({int syncHeight, int nodeHeight})> getSyncHeights(
+    WrappedWallet wallet,
+  );
   Future<void> startSyncing(WrappedWallet wallet);
   Future<void> stopSyncing(WrappedWallet wallet);
 

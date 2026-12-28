@@ -296,9 +296,9 @@ class _Mnemonic extends ConsumerWidget {
                             child: Text(
                               "Cancel",
                               style: STextStyles.button(context).copyWith(
-                                color: Theme.of(
-                                  context,
-                                ).extension<StackColors>()!.accentColorDark,
+                                color: Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .accentColorDark,
                               ),
                             ),
                           ),
