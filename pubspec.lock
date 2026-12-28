@@ -543,10 +543,11 @@ packages:
   cs_salvium:
     dependency: "direct main"
     description:
-      name: cs_salvium
-      sha256: e040a407bb485b177130a86dd6cd817b8cea933bbfae149a73c57a681deaa4a5
-      url: "https://pub.dev"
-    source: hosted
+      path: "packages/cs_salvium"
+      ref: "6405a61ac18036536d578cc9fda8d109d375c21e"
+      resolved-ref: "6405a61ac18036536d578cc9fda8d109d375c21e"
+      url: "https://github.com/cypherstack/cs_salvium"
+    source: git
     version: "2.0.0"
   cs_salvium_flutter_libs:
     dependency: "direct main"

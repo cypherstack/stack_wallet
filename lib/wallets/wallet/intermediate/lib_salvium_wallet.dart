@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -8,14 +7,9 @@ import 'package:mutex/mutex.dart';
 import 'package:stack_wallet_backup/generate_password.dart';
 
 import '../../../app_config.dart';
-import '../../../models/balance.dart';
 import '../../../models/input.dart';
 import '../../../models/isar/models/blockchain_data/address.dart';
-import '../../../models/isar/models/blockchain_data/transaction.dart';
 import '../../../models/isar/models/blockchain_data/utxo.dart';
-import '../../../models/isar/models/blockchain_data/v2/input_v2.dart';
-import '../../../models/isar/models/blockchain_data/v2/output_v2.dart';
-import '../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../../models/keys/cw_key_data.dart';
 import '../../../models/keys/view_only_wallet_data.dart';
 import '../../../models/node_model.dart';
@@ -28,29 +22,42 @@ import '../../../services/event_bus/events/global/updated_in_background_event.da
 import '../../../services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import '../../../services/event_bus/global_event_bus.dart';
 import '../../../services/tor_service.dart';
-import '../../../utilities/amount/amount.dart';
-import '../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/stack_file_system.dart';
 import '../../../wl_gen/interfaces/cs_monero_interface.dart'
-    show CsWalletListener, CsOutput, CsRecipient, CsPendingTransaction;
+    show
+        CsAccountApi,
+        CsWalletListener,
+        CsOutput,
+        CsRecipient,
+        CsPendingTransaction;
 import '../../../wl_gen/interfaces/cs_salvium_interface.dart';
 import '../../crypto_currency/intermediate/cryptonote_currency.dart';
 import '../../isar/models/wallet_info.dart';
 import '../../models/tx_data.dart';
 import '../wallet.dart';
+import '../wallet_mixin_interfaces/accounts_interface.dart';
 import '../wallet_mixin_interfaces/multi_address_interface.dart';
 import '../wallet_mixin_interfaces/view_only_option_interface.dart';
+import 'cryptonote_accounts.dart';
 import 'cryptonote_wallet.dart';
 
 abstract class LibSalviumWallet<T extends CryptonoteCurrency>
     extends CryptonoteWallet<T>
-    with ViewOnlyOptionInterface<T>
-    implements MultiAddressInterface<T> {
+    with ViewOnlyOptionInterface<T>, CryptonoteAccounts<T>
+    implements MultiAddressInterface<T>, AccountRecovery {
   @override
   int get isarTransactionVersion => 2;
 
+  @override
+  CsAccountApi get accountApi => csSalvium;
+
   LibSalviumWallet(super.currency) {
+    _listenForTor();
+  }
+
+  void _listenForTor() {
+    if (_torStatusListener != null) return;
     final bus = GlobalEventBus.instance;
 
     // Listen for tor status changes.
@@ -81,29 +88,26 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
     ) async {
       await updateNode();
     });
-
-    // Potentially dangerous hack. See comments in _startInit()
-    _startInit();
   }
-  // cw based wallet listener to handle synchronization of utxo frozen states
-  late final StreamSubscription<List<UTXO>> _streamSub;
-  Future<void> _startInit() async {
-    // Delay required as `mainDB` is not initialized in constructor.
-    // This is a hack and could lead to a race condition.
-    Future.delayed(const Duration(seconds: 2), () {
-      _streamSub = mainDB.isar.utxos
-          .where()
-          .walletIdEqualTo(walletId)
-          .watch(fireImmediately: true)
-          .listen((utxos) async {
-            try {
-              await onUTXOsChanged(utxos);
+
+  StreamSubscription<List<UTXO>>? _streamSub;
+  void _watchOutputs() {
+    _streamSub ??= mainDB.isar.utxos
+        .where()
+        .walletIdEqualTo(walletId)
+        .watch(fireImmediately: true)
+        .listen((utxos) async {
+          final native = wallet;
+          if (native == null) return;
+          try {
+            await onUTXOsChanged(utxos);
+            if (identical(wallet, native)) {
               await updateBalance(shouldUpdateUtxos: false);
-            } catch (e, s) {
-              Logging.instance.e("_startInit", error: e, stackTrace: s);
             }
-          });
-    });
+          } catch (e, s) {
+            Logging.instance.e('Updating outputs', error: e, stackTrace: s);
+          }
+        });
   }
 
   SyncStatus? get syncStatus => _syncStatus;
@@ -124,7 +128,6 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
     }
   }
 
-  final prepareSendMutex = Mutex();
   final estimateFeeMutex = Mutex();
 
   bool _txRefreshLock = false;
@@ -189,6 +192,8 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
 
   @override
   Future<void> open() async {
+    _listenForTor();
+    _watchOutputs();
     bool wasNull = false;
 
     if (wallet == null) {
@@ -212,17 +217,7 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
       await updateNode();
     }
 
-    Address? currentAddress = await getCurrentReceivingAddress();
-    if (currentAddress == null) {
-      currentAddress = addressFor(index: 0);
-      await mainDB.updateOrPutAddresses([currentAddress]);
-    }
-    if (info.cachedReceivingAddress != currentAddress.value) {
-      await info.updateReceivingAddress(
-        newAddress: currentAddress.value,
-        isar: mainDB.isar,
-      );
-    }
+    await refreshAccounts();
 
     if (wasNull) {
       try {
@@ -248,6 +243,7 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
     await csSalvium.save(wallet!);
   }
 
+  @override
   Address addressFor({required int index, int account = 0}) {
     final address = csSalvium.getAddress(
       wallet!,
@@ -255,8 +251,8 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
       addressIndex: index,
     );
 
-    if (address.contains("111")) {
-      throw Exception("111 address found!");
+    if (!cryptoCurrency.validateAddress(address)) {
+      throw StateError('Invalid Salvium receiving address');
     }
 
     final newReceivingAddress = Address(
@@ -334,29 +330,31 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
           wordCount: wordCount,
           seedOffset: "", // default for non restored wallets for now
         );
+        // Creation only persists recovery material. Connecting, starting
+        // listeners and immediately closing this temporary handle can race
+        // wallet2 refresh. The long-lived wallet connects in open().
+        try {
+          await info.updateRestoreHeight(
+            newRestoreHeight: csSalvium.getRefreshFromBlockHeight(wallet),
+            isar: mainDB.isar,
+          );
 
-        await info.updateRestoreHeight(
-          newRestoreHeight: csSalvium.getRefreshFromBlockHeight(wallet),
-          isar: mainDB.isar,
-        );
-
-        // special case for xmr/wow. Normally mnemonic + passphrase is saved
-        // before wallet.init() is called
-        await secureStorageInterface.write(
-          key: Wallet.mnemonicKey(walletId: walletId),
-          value: csSalvium.getSeed(wallet),
-        );
-        await secureStorageInterface.write(
-          key: Wallet.mnemonicPassphraseKey(walletId: walletId),
-          value: "",
-        );
-
-        this.wallet = wallet;
-        await updateNode();
-        await csSalvium.close(wallet, save: true);
-        this.wallet = null;
-      } catch (e, s) {
-        Logging.instance.f("", error: e, stackTrace: s);
+          // special case for xmr/wow. Normally mnemonic + passphrase is saved
+          // before wallet.init() is called
+          await secureStorageInterface.write(
+            key: Wallet.mnemonicKey(walletId: walletId),
+            value: csSalvium.getSeed(wallet),
+          );
+          await secureStorageInterface.write(
+            key: Wallet.mnemonicPassphraseKey(walletId: walletId),
+            value: "",
+          );
+        } finally {
+          await csSalvium.close(wallet, save: true);
+        }
+      } catch (error) {
+        Logging.instance.e('Wallet creation failed (${error.runtimeType})');
+        rethrow;
       }
     }
 
@@ -364,14 +362,26 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
   }
 
   @override
+  Future<void> recoverAccount({required int account, required int address}) =>
+      refreshMutex.protect(() async {
+        final native = wallet!;
+        await discardAccountDraft();
+        accountSession.select(null);
+        await extendAccountScan(account, address);
+        if (!identical(wallet, native)) throw StateError('Wallet closed');
+        await csSalvium.rescanBlockchain(native);
+        csSalvium.startSyncing(native);
+      });
+
+  @override
   Future<void> recover({required bool isRescan}) async {
     if (isRescan) {
+      accountSession.invalidateDrafts();
       await refreshMutex.protect(() async {
-        // clear blockchain info
-        await mainDB.deleteWalletBlockchainData(walletId);
+        // Reconcile the refreshed snapshot without dropping local metadata.
 
         highestPercentCached = 0;
-        unawaited(csSalvium.rescanBlockchain(wallet!));
+        await csSalvium.rescanBlockchain(wallet!);
         csSalvium.startSyncing(wallet!);
         // unawaited(save());
       });
@@ -426,23 +436,7 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
 
           _setListener();
 
-          final newReceivingAddress =
-              await getCurrentReceivingAddress() ??
-              Address(
-                walletId: walletId,
-                derivationIndex: 0,
-                derivationPath: null,
-                value: csSalvium.getAddress(this.wallet!),
-                publicKey: [],
-                type: AddressType.cryptonote,
-                subType: AddressSubType.receiving,
-              );
-
-          await mainDB.updateOrPutAddresses([newReceivingAddress]);
-          await info.updateReceivingAddress(
-            newAddress: newReceivingAddress.value,
-            isar: mainDB.isar,
-          );
+          await refreshAccounts();
         } catch (e, s) {
           Logging.instance.f("", error: e, stackTrace: s);
           rethrow;
@@ -451,7 +445,7 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
         _setListener();
 
         // libSalviumWallet?.setRecoveringFromSeed(isRecovery: true);
-        unawaited(csSalvium.rescanBlockchain(wallet!));
+        await csSalvium.rescanBlockchain(wallet!);
         csSalvium.startSyncing(wallet!);
 
         // await save();
@@ -481,6 +475,7 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
 
   @override
   Future<void> updateNode() async {
+    accountSession.invalidateDrafts();
     final node = getCurrentNode();
 
     if (_torNodeMismatchGuard(node)) {
@@ -546,186 +541,15 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
   }
 
   @override
-  Future<void> updateTransactions() async {
-    if (wallet == null) {
-      return;
-    }
-
-    final localTxids = await mainDB.isar.transactionV2s
-        .where()
-        .walletIdEqualTo(walletId)
-        .filter()
-        .heightGreaterThan(0)
-        .txidProperty()
-        .findAll();
-
-    final allTxids = await csSalvium.getAllTxids(wallet!, refresh: true);
-
-    final txidsToFetch = allTxids.toSet().difference(localTxids.toSet());
-
-    if (txidsToFetch.isEmpty) {
-      return;
-    }
-
-    final transactions = await csSalvium.getTxs(
-      wallet!,
-      txids: txidsToFetch,
-      refresh: false,
-    );
-
-    final allOutputs = await csSalvium.getOutputs(
-      wallet!,
-      includeSpent: true,
-      refresh: true,
-    );
-
-    // final cachedTransactions =
-    // DB.instance.get<dynamic>(boxName: walletId, key: 'latest_tx_model')
-    // as TransactionData?;
-    // int latestTxnBlockHeight =
-    //     DB.instance.get<dynamic>(boxName: walletId, key: "storedTxnDataHeight")
-    //     as int? ??
-    //         0;
-    //
-    // final txidsList = DB.instance
-    //     .get<dynamic>(boxName: walletId, key: "cachedTxids") as List? ??
-    //     [];
-    //
-    // final Set<String> cachedTxids = Set<String>.from(txidsList);
-
-    // TODO: filter to skip cached + confirmed txn processing in next step
-    // final unconfirmedCachedTransactions =
-    //     cachedTransactions?.getAllTransactions() ?? {};
-    // unconfirmedCachedTransactions
-    //     .removeWhere((key, value) => value.confirmedStatus);
-    //
-    // if (cachedTransactions != null) {
-    //   for (final tx in allTxHashes.toList(growable: false)) {
-    //     final txHeight = tx["height"] as int;
-    //     if (txHeight > 0 &&
-    //         txHeight < latestTxnBlockHeight - MINIMUM_CONFIRMATIONS) {
-    //       if (unconfirmedCachedTransactions[tx["tx_hash"] as String] == null) {
-    //         allTxHashes.remove(tx);
-    //       }
-    //     }
-    //   }
-    // }
-
-    final List<TransactionV2> txns = [];
-
-    for (final tx in transactions) {
-      final associatedOutputs = allOutputs.where((e) => e.hash == tx.hash);
-      final List<InputV2> inputs = [];
-      final List<OutputV2> outputs = [];
-      TransactionType type;
-      if (!tx.isSpend) {
-        type = TransactionType.incoming;
-        for (final output in associatedOutputs) {
-          outputs.add(
-            OutputV2.isarCantDoRequiredInDefaultConstructor(
-              scriptPubKeyHex: "",
-              valueStringSats: output.value.toString(),
-              addresses: [output.address],
-              walletOwns: true,
-            ),
-          );
-        }
-      } else {
-        type = TransactionType.outgoing;
-        for (final output in associatedOutputs) {
-          inputs.add(
-            InputV2.isarCantDoRequiredInDefaultConstructor(
-              scriptSigHex: null,
-              scriptSigAsm: null,
-              sequence: null,
-              outpoint: null,
-              addresses: [output.address],
-              valueStringSats: output.value.toString(),
-              witness: null,
-              innerRedeemScriptAsm: null,
-              coinbase: null,
-              walletOwns: true,
-            ),
-          );
-        }
-      }
-
-      final txn = TransactionV2(
-        walletId: walletId,
-        blockHash: null, // not exposed via current cs_salvium
-        hash: tx.hash,
-        txid: tx.hash,
-        timestamp: (tx.timeStamp.millisecondsSinceEpoch ~/ 1000),
-        height: tx.blockHeight,
-        inputs: inputs,
-        outputs: outputs,
-        version: -1, // not exposed via current cs_salvium
-        type: type,
-        subType: TransactionSubType.none,
-        otherData: jsonEncode({
-          TxV2OdKeys.overrideFee: Amount(
-            rawValue: tx.fee,
-            fractionDigits: cryptoCurrency.fractionDigits,
-          ).toJsonString(),
-          TxV2OdKeys.moneroAmount: Amount(
-            rawValue: tx.amount,
-            fractionDigits: cryptoCurrency.fractionDigits,
-          ).toJsonString(),
-          TxV2OdKeys.moneroAccountIndex: tx.accountIndex,
-          TxV2OdKeys.isMoneroTransaction: true,
-          TxV2OdKeys.salviumTypeInt: tx.salviumData?.type,
-          TxV2OdKeys.salviumTypeString: tx.salviumData?.typeDisplay,
-        }),
-      );
-
-      txns.add(txn);
-    }
-
-    await mainDB.updateOrPutTransactionV2s(txns);
-  }
-
-  Future<Amount> get availableBalance async {
-    try {
-      return Amount(
-        rawValue: csSalvium.getUnlockedBalance(wallet!)!,
-        fractionDigits: cryptoCurrency.fractionDigits,
-      );
-    } catch (_) {
-      return info.cachedBalance.spendable;
-    }
-  }
-
-  Future<Amount> get totalBalance async {
-    try {
-      final full = csSalvium.getBalance(wallet!);
-      if (full != null) {
-        return Amount(
-          rawValue: full,
-          fractionDigits: cryptoCurrency.fractionDigits,
-        );
-      } else {
-        final transactions = await csSalvium.getAllTxs(wallet!, refresh: true);
-        BigInt transactionBalance = BigInt.zero;
-        for (final tx in transactions) {
-          if (!tx.isSpend) {
-            transactionBalance += tx.amount;
-          } else {
-            transactionBalance += -tx.amount - tx.fee;
-          }
-        }
-
-        return Amount(
-          rawValue: transactionBalance,
-          fractionDigits: cryptoCurrency.fractionDigits,
-        );
-      }
-    } catch (_) {
-      return info.cachedBalance.total;
-    }
-  }
-
-  @override
   Future<void> exit() async {
+    await discardAccountDraft();
+    accountSession.invalidate();
+    await _streamSub?.cancel();
+    _streamSub = null;
+    unawaited(_torStatusListener?.cancel());
+    _torStatusListener = null;
+    unawaited(_torPreferenceListener?.cancel());
+    _torPreferenceListener = null;
     await super.exit();
     Logging.instance.i("exit called on $walletId");
     if (wallet != null) {
@@ -828,11 +652,13 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
 
           if (u.isBlocked) {
             if (!cw.isFrozen) {
+              accountSession.invalidateDrafts();
               await csSalvium.freezeOutput(wallet!, cw.keyImage);
               // changed = true;
             }
           } else {
             if (cw.isFrozen) {
+              accountSession.invalidateDrafts();
               await csSalvium.thawOutput(wallet!, cw.keyImage);
               // changed = true;
             }
@@ -1005,82 +831,6 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
   FilterOperation? get receivingAddressFilterOperation => null;
 
   @override
-  Future<bool> updateUTXOs() async {
-    final List<UTXO> outputArray = [];
-    final utxos = wallet == null
-        ? <CsOutput>[]
-        : await csSalvium.getOutputs(wallet!, refresh: true);
-    for (final rawUTXO in utxos) {
-      if (!rawUTXO.spent) {
-        final current = await mainDB.isar.utxos
-            .where()
-            .walletIdEqualTo(walletId)
-            .filter()
-            .voutEqualTo(rawUTXO.vout)
-            .and()
-            .txidEqualTo(rawUTXO.hash)
-            .findFirst();
-        final tx = await mainDB.isar.transactionV2s
-            .where()
-            .walletIdEqualTo(walletId)
-            .filter()
-            .txidEqualTo(rawUTXO.hash)
-            .findFirst();
-
-        final otherDataMap = {
-          UTXOOtherDataKeys.keyImage: rawUTXO.keyImage,
-          UTXOOtherDataKeys.spent: rawUTXO.spent,
-        };
-
-        final utxo = UTXO(
-          address: rawUTXO.address,
-          walletId: walletId,
-          txid: rawUTXO.hash,
-          vout: rawUTXO.vout,
-          value: rawUTXO.value.toInt(),
-          name: current?.name ?? "",
-          isBlocked: current?.isBlocked ?? rawUTXO.isFrozen,
-          blockedReason: current?.blockedReason ?? "",
-          isCoinbase: rawUTXO.coinbase,
-          blockHash: "",
-          blockHeight:
-              tx?.height ?? (rawUTXO.height > 0 ? rawUTXO.height : null),
-          blockTime: tx?.timestamp,
-          otherData: jsonEncode(otherDataMap),
-        );
-
-        outputArray.add(utxo);
-      }
-    }
-
-    await mainDB.updateUTXOs(walletId, outputArray);
-
-    return true;
-  }
-
-  @override
-  Future<void> updateBalance({bool shouldUpdateUtxos = true}) async {
-    if (shouldUpdateUtxos) {
-      await updateUTXOs();
-    }
-
-    final total = await totalBalance;
-    final available = await availableBalance;
-
-    final balance = Balance(
-      total: total,
-      spendable: available,
-      blockedTotal: Amount(
-        rawValue: BigInt.zero,
-        fractionDigits: cryptoCurrency.fractionDigits,
-      ),
-      pendingSpendable: total - available,
-    );
-
-    await info.updateBalance(newBalance: balance, isar: mainDB.isar);
-  }
-
-  @override
   Future<void> refresh() async {
     // Awaiting this lock could be dangerous.
     // Since refresh is periodic (generally)
@@ -1116,107 +866,6 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
   }
 
   @override
-  Future<void> generateNewReceivingAddress() async {
-    try {
-      final currentReceiving = await getCurrentReceivingAddress();
-
-      final newReceivingIndex = currentReceiving == null
-          ? 0
-          : currentReceiving.derivationIndex + 1;
-
-      final newReceivingAddress = addressFor(index: newReceivingIndex);
-
-      // Add that new receiving address
-      await mainDB.putAddress(newReceivingAddress);
-      await info.updateReceivingAddress(
-        newAddress: newReceivingAddress.value,
-        isar: mainDB.isar,
-      );
-    } catch (e, s) {
-      Logging.instance.e(
-        "Exception in generateNewAddress(): ",
-        error: e,
-        stackTrace: s,
-      );
-    }
-  }
-
-  @override
-  Future<void> checkReceivingAddressForTransactions() async {
-    if (info.otherData[WalletInfoKeys.reuseAddress] == true) {
-      try {
-        throw Exception();
-      } catch (_, s) {
-        Logging.instance.e(
-          "checkReceivingAddressForTransactions called but reuse address flag set: $s",
-          error: e,
-          stackTrace: s,
-        );
-      }
-    }
-
-    try {
-      int highestIndex = -1;
-      final entries = await csSalvium.getAllTxs(wallet!, refresh: true);
-
-      for (final element in entries) {
-        if (!element.isSpend) {
-          final int curAddressIndex = element.addressIndexes.isEmpty
-              ? 0
-              : element.addressIndexes.reduce(max);
-          if (curAddressIndex > highestIndex) {
-            highestIndex = curAddressIndex;
-          }
-        }
-      }
-
-      // Check the new receiving index
-      final currentReceiving = await getCurrentReceivingAddress();
-      final curIndex = currentReceiving?.derivationIndex ?? -1;
-
-      if (highestIndex >= curIndex) {
-        // First increment the receiving index
-        final newReceivingIndex = curIndex + 1;
-
-        // Use new index to derive a new receiving address
-        final newReceivingAddress = addressFor(index: newReceivingIndex);
-
-        final existing = await mainDB
-            .getAddresses(walletId)
-            .filter()
-            .valueEqualTo(newReceivingAddress.value)
-            .findFirst();
-        if (existing == null) {
-          // Add that new change address
-          await mainDB.putAddress(newReceivingAddress);
-        } else {
-          // we need to update the address
-          await mainDB.updateAddress(existing, newReceivingAddress);
-        }
-        if (info.otherData[WalletInfoKeys.reuseAddress] != true) {
-          // keep checking until address with no tx history is set as current
-          await checkReceivingAddressForTransactions();
-        }
-      }
-    } on SocketException catch (se, s) {
-      Logging.instance.e(
-        "SocketException caught in _checkReceivingAddressForTransactions(): $se\n$s",
-        error: e,
-        stackTrace: s,
-      );
-      return;
-    } catch (e, s) {
-      Logging.instance.e(
-        "Exception rethrown from _checkReceivingAddressForTransactions(): ",
-        error: e,
-        stackTrace: s,
-      );
-      rethrow;
-    }
-  }
-
-  // TODO: this needs some work. Prio's may need to be changed as well as estimated blocks
-  @override
   Future<FeeObject> get fees async => FeeObject(
     numberOfBlocksFast: 10,
     numberOfBlocksAverage: 15,
@@ -1245,166 +894,37 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
   }
 
   @override
-  Future<TxData> prepareSend({required TxData txData}) async {
-    try {
-      final feeRate = txData.feeRateType;
-      if (feeRate is FeeRateType) {
-        final int feePriority;
-        switch (feeRate) {
-          case FeeRateType.fast:
-            feePriority = csSalvium.getTxPriorityHigh();
-            break;
-          case FeeRateType.average:
-            feePriority = csSalvium.getTxPriorityMedium();
-            break;
-          case FeeRateType.slow:
-            feePriority = csSalvium.getTxPriorityNormal();
-            break;
-          default:
-            throw ArgumentError("Invalid use of custom fee");
-        }
-
-        try {
-          final bool sweep;
-
-          if (txData.utxos == null) {
-            final balance = await availableBalance;
-            sweep = txData.amount! == balance;
-          } else {
-            final totalInputsValue = txData.utxos!
-                .map((e) => e.value)
-                .fold(BigInt.zero, (p, e) => p + e);
-            sweep = txData.amount!.raw == totalInputsValue;
-          }
-
-          // TODO: test this one day
-          // cs_salvium may not support this yet properly
-          if (sweep && txData.recipients!.length > 1) {
-            throw Exception("Send all not supported with multiple recipients");
-          }
-
-          if (txData.salviumStakeTx) {
-            if (sweep) {
-              throw Exception("Send all not supported for stake transactions");
-            }
-            if (txData.recipients!.length != 1) {
-              throw Exception("Stake transactions require one output only");
-            }
-
-            final mainAddress = csSalvium.getAddress(wallet!);
-            if (txData.recipients!.first.address != mainAddress) {
-              throw Exception("Stake transactions should use your own address");
-            }
-          }
-
-          final List<CsRecipient> outputs = [];
-          for (final recipient in txData.recipients!) {
-            final output = CsRecipient(recipient.address, recipient.amount.raw);
-
-            outputs.add(output);
-          }
-
-          if (outputs.isEmpty) {
-            throw Exception("No recipients provided");
-          }
-
-          final height = await chainHeight;
-          final inputs = txData.utxos?.whereType<StandardInput>().toList();
-
-          return await prepareSendMutex.protect(() async {
-            final CsPendingTransaction pendingTransaction;
-
-            if (txData.salviumStakeTx) {
-              pendingTransaction = await csSalvium.createStakeTx(
-                wallet!,
-                output: outputs.first,
-                priority: feePriority,
-                accountIndex: 0, // sw only uses account 0 at this time
-                minConfirms: cryptoCurrency.minConfirms,
-                currentHeight: height,
-              );
-            } else if (outputs.length == 1) {
-              pendingTransaction = await csSalvium.createTx(
-                wallet!,
-                output: outputs.first,
-                minConfirms: cryptoCurrency.minConfirms,
-                currentHeight: height,
-                sweep: sweep,
-                priority: feePriority,
-                preferredInputs: inputs,
-                accountIndex: 0, // sw only uses account 0 at this time
-              );
-            } else {
-              pendingTransaction = await csSalvium.createTxMultiDest(
-                wallet!,
-                outputs: outputs,
-                minConfirms: cryptoCurrency.minConfirms,
-                currentHeight: height,
-                priority: feePriority,
-                preferredInputs: inputs,
-                sweep: sweep,
-                accountIndex: 0, // sw only uses account 0 at this time
-              );
-            }
-
-            final realFee = Amount(
-              rawValue: pendingTransaction.fee,
-              fractionDigits: cryptoCurrency.fractionDigits,
-            );
-
-            return txData.copyWith(
-              fee: realFee,
-              pendingSalviumTransaction: pendingTransaction,
-              txids: pendingTransaction.txids,
-            );
-          });
-        } catch (e) {
-          rethrow;
-        }
-      } else {
-        throw ArgumentError("Invalid fee rate argument provided!");
-      }
-    } catch (e, s) {
-      Logging.instance.i(
-        "Exception rethrown from prepare send(): ",
-        error: e,
-        stackTrace: s,
+  Future<CsPendingTransaction> createAccountStake(
+    WrappedWallet native, {
+    required CsRecipient output,
+    required int priority,
+    required int accountIndex,
+    required int currentHeight,
+    required List<StandardInput>? preferredInputs,
+  }) {
+    if (output.address !=
+        csSalvium.getAddress(native, accountIndex: accountIndex)) {
+      throw ArgumentError(
+        'Stake to the primary address of the selected account.',
       );
-
-      if (e.toString().contains("Incorrect unlocked balance")) {
-        throw Exception("Insufficient balance!");
-      } else {
-        throw Exception("Transaction failed with error: $e");
-      }
     }
+    return csSalvium.createStakeTx(
+      native,
+      output: output,
+      priority: priority,
+      accountIndex: accountIndex,
+      minConfirms: cryptoCurrency.minConfirms,
+      currentHeight: currentHeight,
+      preferredInputs: preferredInputs,
+    );
   }
 
   @override
-  Future<TxData> confirmSend({required TxData txData}) async {
-    try {
-      try {
-        await csSalvium.commitTx(wallet!, txData.pendingSalviumTransaction!);
-
-        Logging.instance.d(
-          "transactions ${txData.pendingSalviumTransaction!.txids} have been sent",
-        );
-        return txData.copyWith(txids: txData.pendingSalviumTransaction!.txids);
-      } catch (e, s) {
-        Logging.instance.e(
-          "${info.name} confirmSend: ",
-          error: e,
-          stackTrace: s,
-        );
-        rethrow;
-      }
-    } catch (e, s) {
-      Logging.instance.e(
-        "Exception rethrown from confirmSend(): ",
-        error: e,
-        stackTrace: s,
-      );
-      rethrow;
-    }
+  Future<TxData> prepareSend({required TxData txData}) async {
+    final prepared = await super.prepareSend(txData: txData);
+    return prepared.copyWith(
+      pendingSalviumTransaction: prepared.pendingTransaction,
+    );
   }
 
   @override
@@ -1539,23 +1059,7 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
 
         _setListener();
 
-        final newReceivingAddress =
-            await getCurrentReceivingAddress() ??
-            Address(
-              walletId: walletId,
-              derivationIndex: 0,
-              derivationPath: null,
-              value: csSalvium.getAddress(this.wallet!),
-              publicKey: [],
-              type: AddressType.cryptonote,
-              subType: AddressSubType.receiving,
-            );
-
-        await mainDB.updateOrPutAddresses([newReceivingAddress]);
-        await info.updateReceivingAddress(
-          newAddress: newReceivingAddress.value,
-          isar: mainDB.isar,
-        );
+        await refreshAccounts();
 
         await updateNode();
         _setListener();

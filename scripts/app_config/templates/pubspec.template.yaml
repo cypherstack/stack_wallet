@@ -97,7 +97,11 @@ dependencies:
 # %%END_ENABLE_WOW%%
 
 # %%ENABLE_SAL%%
-#  cs_salvium: ^2.0.0
+#  cs_salvium:
+#    git:
+#      url: https://github.com/cypherstack/cs_salvium
+#      path: packages/cs_salvium
+#      ref: 6405a61ac18036536d578cc9fda8d109d375c21e
 #  cs_salvium_flutter_libs: ^3.0.1
 # %%END_ENABLE_SAL%%
 

@@ -30,7 +30,7 @@ import '../../widgets/desktop/desktop_dialog_close_button.dart';
 import '../../widgets/desktop/primary_button.dart';
 import '../../widgets/desktop/secondary_button.dart';
 import '../../widgets/stack_dialog.dart';
-import '../../wl_gen/interfaces/cs_salvium_interface.dart';
+import '../../providers/wallet/wallet_accounts.dart';
 import '../send_view/confirm_transaction_view.dart';
 import '../send_view/sub_widgets/building_transaction_dialog.dart';
 
@@ -90,6 +90,8 @@ class _SalviumCreateStakeViewState
 
   bool _lock = false;
   Future<void> _previewPressed() async {
+    final accounts = ref.read(pWalletAccounts(widget.walletId));
+    if (accounts == null || !accounts.canSpend) return;
     if (_lock) return;
     _lock = true;
 
@@ -124,12 +126,16 @@ class _SalviumCreateStakeViewState
       final wallet =
           ref.read(pWallets).getWallet(widget.walletId) as SalviumWallet;
 
-      final address = csSalvium.getAddress(wallet.wallet!);
+      final address = (await wallet.addressFor(
+        index: 0,
+        account: wallet.accountIndex(accounts.selected!.ref),
+      )).value;
 
       final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
 
       final txDataFuture = wallet.prepareSend(
         txData: TxData(
+          accountSource: accounts.source,
           recipients: [
             TxRecipient(
               address: address,
