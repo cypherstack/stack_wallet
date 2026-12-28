@@ -323,12 +323,21 @@ mixin HDAccounts<T extends ElectrumXCurrencyInterface>
     }
   });
 
+  Future<void> _rotateWatchOnly(int chain) async {
+    if (viewOnlyType != ViewOnlyWalletType.xPub) return;
+    final id = (await _watchedAccount()).toString();
+    if (info.otherData[accountReuseKey(id)] == true) return;
+    return chain == 0
+        ? super.checkReceivingAddressForTransactions()
+        : super.checkChangeAddressForTransactions();
+  }
+
   @override
   Future<void> checkReceivingAddressForTransactions() =>
-      isViewOnly ? super.checkReceivingAddressForTransactions() : _rotate(0);
+      isViewOnly ? _rotateWatchOnly(0) : _rotate(0);
   @override
   Future<void> checkChangeAddressForTransactions() =>
-      isViewOnly ? super.checkChangeAddressForTransactions() : _rotate(1);
+      isViewOnly ? _rotateWatchOnly(1) : _rotate(1);
 
   @override
   Future<void> init() async {

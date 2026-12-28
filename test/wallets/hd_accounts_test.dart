@@ -513,6 +513,18 @@ void main() {
           watcher.accountOperations.contains(AccountOperation.spend),
           isFalse,
         );
+        watcher.used.add(
+          watcher.cryptoCurrency.addressToScriptHash(address: external.value),
+        );
+        await watcher.info.updateOtherData(
+          newEntries: {accountReuseKey(second.accountId): true},
+          isar: db,
+        );
+        await watcher.checkReceivingAddressForTransactions();
+        expect(
+          (await watcher.getCurrentReceivingAddress())!.derivationIndex,
+          0,
+        );
         await watcher.generateNewReceivingAddress();
         expect(
           (await watcher.getCurrentReceivingAddress())!.derivationIndex,
