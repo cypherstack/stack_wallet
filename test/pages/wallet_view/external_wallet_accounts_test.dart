@@ -196,7 +196,7 @@ void main() {
   testWidgets('wallet without accounts retains its direct payment action', (
     tester,
   ) async {
-    final wallet = FakeBitcoinWallet();
+    final wallet = FakeNamecoinWallet();
     await pumpSendView(
       tester,
       wallet: wallet,
