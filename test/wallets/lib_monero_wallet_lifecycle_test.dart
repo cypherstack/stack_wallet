@@ -76,6 +76,16 @@ class FakeCsWallet implements cs.Wallet {
   bool isClosed() => false;
 
   @override
+  Future<void> close({bool save = false}) async => calls.add("close");
+
+  @override
+  Future<cs.Address> getAddress({
+    int accountIndex = 0,
+    int addressIndex = 0,
+  }) async =>
+      cs.Address(value: kAddress, account: accountIndex, index: addressIndex);
+
+  @override
   Future<bool> connect({
     required String daemonAddress,
     required bool trusted,
@@ -111,7 +121,12 @@ class FakeCsWallet implements cs.Wallet {
 }
 
 class FakeSecureStorage implements SecureStorageInterface {
-  final Map<String, String?> _store = {};
+  FakeSecureStorage(String walletId)
+    : _store = {
+        lib_monero_compat.libMoneroWalletPasswordKey(walletId): "password",
+      };
+
+  final Map<String, String?> _store;
 
   @override
   dynamic get store => null;
@@ -126,8 +141,7 @@ class FakeSecureStorage implements SecureStorageInterface {
     mOptions,
     wOptions,
   }) async {
-    if (key.endsWith("_nodePW")) return null;
-    return _store[key] ?? "password";
+    return _store[key];
   }
 
   @override
@@ -212,6 +226,18 @@ class TestMoneroWallet extends MoneroWallet {
     int network = 0,
   }) async {
     calls.add("loadWallet");
+    return WrappedWallet(fakeNative);
+  }
+
+  @override
+  Future<WrappedWallet> getRestoredWallet({
+    required String path,
+    required String password,
+    required String mnemonic,
+    required String seedOffset,
+    int height = 0,
+  }) async {
+    calls.add("restoreFromSeed");
     return WrappedWallet(fakeNative);
   }
 
@@ -327,11 +353,31 @@ void main() {
       makeNode(torEnabled: true, clearnetEnabled: !torOnlyNode),
     );
     wallet.mainDB = MainDB.instance;
-    wallet.secureStorageInterface = FakeSecureStorage();
+    wallet.secureStorageInterface = FakeSecureStorage(wallet.walletId);
     wallet.prefs = Prefs.instance; // useTor defaults to false
     wallets.add(wallet);
     return wallet;
   }
+
+  test(
+    "seed URI rejects a different primary address before connecting",
+    () async {
+      final wallet = makeWallet();
+      await isar.writeTxn(() async => isar.walletInfo.put(wallet.info));
+      await wallet.secureStorageInterface.write(
+        key: Wallet.mnemonicKey(walletId: wallet.walletId),
+        value: List.filled(25, "fixture").join(" "),
+      );
+      await expectLater(
+        wallet.recover(isRescan: false, expectedSeedAddress: "different"),
+        throwsFormatException,
+      );
+      expect(wallet.wallet, isNull);
+      expect(wallet.calls, ["restoreFromSeed", "close"]);
+      await wallet.recover(isRescan: false, expectedSeedAddress: kAddress);
+      expect(wallet.connectCount, 1);
+    },
+  );
 
   test(
     "key recovery replaces an open wallet without closing its lifecycle",

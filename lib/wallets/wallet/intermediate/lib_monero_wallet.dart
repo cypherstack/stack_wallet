@@ -518,10 +518,18 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   }
 
   @override
-  Future<void> recover({required bool isRescan}) =>
-      _lifecycle.replaceNative(() => _recover(isRescan: isRescan));
+  Future<void> recover({required bool isRescan, String? expectedSeedAddress}) =>
+      _lifecycle.replaceNative(
+        () => _recover(
+          isRescan: isRescan,
+          expectedSeedAddress: expectedSeedAddress,
+        ),
+      );
 
-  Future<void> _recover({required bool isRescan}) async {
+  Future<void> _recover({
+    required bool isRescan,
+    String? expectedSeedAddress,
+  }) async {
     if (isRescan) {
       await refreshMutex.protect(() async {
         // clear blockchain info
@@ -582,6 +590,19 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
             height: height,
             seedOffset: seedOffset,
           );
+
+          // A seed URI may also identify its primary address. Verify it
+          // before replacing a handle, starting listeners or connecting.
+          if (expectedSeedAddress != null) {
+            try {
+              if (await csMonero.getAddress(wallet) != expectedSeedAddress) {
+                throw const FormatException("Seed and wallet address differ");
+              }
+            } catch (_) {
+              await csMonero.close(wallet);
+              rethrow;
+            }
+          }
 
           if (this.wallet != null) {
             await _exitNative();

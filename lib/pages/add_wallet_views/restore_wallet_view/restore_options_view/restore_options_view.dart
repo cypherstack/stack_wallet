@@ -40,7 +40,7 @@ import '../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../wallets/crypto_currency/interfaces/view_only_option_currency_interface.dart';
 import '../../../../wallets/crypto_currency/intermediate/cryptonote_currency.dart';
 import '../../../../wallets/isar/models/wallet_info.dart';
-import '../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
+import '../../../../wallets/wallet/impl/monero_wallet.dart';
 import '../../../../wallets/wallet/wallet.dart';
 import '../../../../widgets/conditional_parent.dart';
 import '../../../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -410,13 +410,14 @@ class _RestoreOptionsViewState extends ConsumerState<RestoreOptionsView> {
           );
         }
 
-        if (wallet is CryptonoteWallet) {
-          await wallet.init(isRestore: true);
-        } else {
-          await wallet.init();
+        if (wallet is! MoneroWallet) {
+          throw StateError("Wallet URI restore requires Monero");
         }
-
-        await wallet.recover(isRescan: false);
+        await wallet.init(isRestore: true);
+        await wallet.recover(
+          isRescan: false,
+          expectedSeedAddress: data.seed == null ? null : data.address,
+        );
 
         await wallet.info.setMnemonicVerified(
           isar: ref.read(mainDBProvider).isar,
