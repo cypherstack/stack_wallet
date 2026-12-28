@@ -543,7 +543,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 10.15;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = macosx;
@@ -569,7 +569,6 @@
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/connectivity_plus\"",
  					"\"${PODS_CONFIGURATION_BUILD_DIR}/desktop_drop\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/device_info_plus\"",
-					"\"${PODS_CONFIGURATION_BUILD_DIR}/devicelocale\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/flutter_local_notifications\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/flutter_secure_storage_macos\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/package_info_plus\"",
@@ -646,7 +645,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 10.15;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
 				MTL_ENABLE_DEBUG_INFO = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = macosx;
@@ -694,7 +693,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				MACOSX_DEPLOYMENT_TARGET = 10.15;
+				MACOSX_DEPLOYMENT_TARGET = 12.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = macosx;
@@ -720,7 +719,6 @@
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/connectivity_plus\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/desktop_drop\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/device_info_plus\"",
-					"\"${PODS_CONFIGURATION_BUILD_DIR}/devicelocale\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/flutter_local_notifications\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/flutter_secure_storage_macos\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/package_info_plus\"",
@@ -762,7 +760,6 @@
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/connectivity_plus\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/desktop_drop\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/device_info_plus\"",
-					"\"${PODS_CONFIGURATION_BUILD_DIR}/devicelocale\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/flutter_local_notifications\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/flutter_secure_storage_macos\"",
 					"\"${PODS_CONFIGURATION_BUILD_DIR}/package_info_plus\"",
