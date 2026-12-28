@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:platform/platform.dart';
 import 'package:stackwallet/models/keys/view_only_wallet_data.dart';
+import 'package:stackwallet/models/keys/wallet_recovery_material.dart';
 import 'package:stackwallet/models/transaction_filter.dart';
 import 'package:stackwallet/pages/settings_views/wallet_settings_view/wallet_settings_wallet_settings/delete_view_only_wallet_keys_view.dart';
 import 'package:stackwallet/pages/settings_views/wallet_settings_view/wallet_settings_wallet_settings/delete_wallet_recovery_phrase_view.dart';
@@ -22,8 +23,10 @@ void main() {
       "recovery phrase",
       true,
       (String id) => DeleteWalletRecoveryPhraseView(
-        walletId: id,
-        mnemonic: List.filled(12, "abandon"),
+        recoveryMaterial: MnemonicWalletRecoveryMaterial(
+          walletId: id,
+          words: List.filled(12, "abandon"),
+        ),
       ),
       ["Continue", "Ok"],
     ),

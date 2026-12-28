@@ -151,6 +151,8 @@ void main() {
           "coin", (f) async {
         final logged = await logs(() => f.scan("$_litecoin?amount=2"));
         expect(logged, contains(contains("scheme: litecoin")));
+        expect(logged, isNot(contains(contains(_litecoin.split(':').last))));
+        expect(logged, isNot(contains(contains("amount=2"))));
       });
 
       addressViews.test("holds no invalid payment request for a scanned "

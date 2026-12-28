@@ -109,7 +109,14 @@ class AddressUtils {
         : null;
     if (!isOfApp || refusal != null) {
       if (kDebugMode) {
-        logging?.d("Payment request left unapplied");
+        // Only use a known scheme from the coin registry. Never log the
+        // scanned text, destination, amount or recovery material.
+        final scheme = request.coin?.uriScheme;
+        logging?.d(
+          scheme == null
+              ? "Payment request left unapplied"
+              : "Payment request left unapplied (scheme: $scheme)",
+        );
       }
       return (request: null, refusal: refusal);
     }
