@@ -15,12 +15,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../db/isar/main_db.dart';
 import '../../models/isar/models/blockchain_data/utxo.dart';
 import '../../pages/coin_control/set_outputs_frozen.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import '../../widgets/desktop/primary_button.dart';
 import 'utxo_row.dart';
 
 class FreezeButton extends ConsumerStatefulWidget {
-  const FreezeButton({super.key, required this.selectedUTXOs});
+  const FreezeButton({
+    super.key,
+    required this.walletId,
+    required this.source,
+    required this.selectedUTXOs,
+  });
 
+  final String walletId;
+  final AccountSource? source;
   final Set<UtxoRowData> selectedUTXOs;
 
   @override
@@ -53,7 +61,14 @@ class _FreezeButtonState extends ConsumerState<FreezeButton> {
             when u.isBlocked != freeze)
           u,
     ];
-    await setOutputsFrozen(context, ref, rows, frozen: freeze);
+    await setOutputsFrozen(
+      context,
+      ref,
+      rows,
+      walletId: widget.walletId,
+      source: widget.source,
+      frozen: freeze,
+    );
   }
 
   late Stream<UTXO?> bigStream;

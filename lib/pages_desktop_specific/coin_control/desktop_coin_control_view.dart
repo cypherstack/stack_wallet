@@ -266,6 +266,8 @@ class _DesktopCoinControlViewState
                   ),
                   secondChild: FreezeButton(
                     key: Key("${_selectedUTXOs.length}"),
+                    walletId: widget.walletId,
+                    source: accounts?.source,
                     selectedUTXOs: _selectedUTXOs,
                   ),
                   crossFadeState: _selectedUTXOs.isEmpty

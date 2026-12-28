@@ -686,6 +686,8 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
                                 context,
                                 ref,
                                 selected,
+                                walletId: widget.walletId,
+                                source: accounts?.source,
                                 frozen: !_showBlocked,
                               ) &&
                               mounted) {
