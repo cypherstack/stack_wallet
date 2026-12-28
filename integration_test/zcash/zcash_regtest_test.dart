@@ -550,6 +550,21 @@ void main({bool accountsOnly = false}) {
           finalAmount - transfer.fee! - amount,
         );
 
+        // With both accounts funded, Send all may deduct the fee only from
+        // the selected account. Cancelling the proposal leaves both intact.
+        final spendable = session.lookup(sibling).balance.spendable;
+        expect(w.info.cachedBalance.spendable, spendable + amount);
+        final sweep = await w.prepareSend(
+          txData: payment(
+            toPrimary.value,
+            spendable,
+          ).copyWith(accountSource: session.source, zcashSendAll: true),
+        );
+        expect(sweep.accountSource, same(session.source));
+        expect(sweep.recipients!.single.amount + sweep.fee!, spendable);
+        await w.cancelSend(txData: sweep);
+        expect(session.lookup(root).balance.spendable, amount);
+
         await w.renameAccount(sibling, 'Reserve');
         final backup = await w.backupZcashAccounts();
         expect(backup, ['Primary', 'Reserve']);

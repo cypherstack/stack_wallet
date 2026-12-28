@@ -160,12 +160,31 @@ final class _ZcashAccounts {
       .subTypeEqualTo(AddressSubType.receiving)
       .findAll();
 
-  Future<void> open(String seed, String primary, String ua) async {
+  BigInt spendable(AccountSource? source) {
+    final ref = session.requireSource(source);
+    // The legacy send form reads WalletInfo, which may have refreshed since
+    // the primary snapshot was opened. Never use a portfolio for Send all.
+    if (legacy && !multiple && session.accounts.length == 1) {
+      return wallet.info.cachedBalance.spendable.raw;
+    }
+    return session.lookup(ref).balance.spendable.raw;
+  }
+
+  Future<void> open(
+    Object? opened,
+    String seed,
+    String primary,
+    String ua,
+  ) async {
+    // Exit can complete while the initial receiver rows wait on a writer.
+    // Do not invalidate a newer session or touch the closed store.
+    if (opened == null || !identical(opened, wallet._opened)) {
+      throw StateError('Zcash wallet closed');
+    }
     // Do not carry a previous legacy opt-out or reviewed payment across
     // an open which can fail authentication on an upgraded database.
     legacy = false;
-    session.invalidate();
-    final opened = wallet._opened;
+    invalidate();
     final store = wallet._stateStore!;
     final info = await store.readOperation('info');
     final count = info?['account_count'] as int?;
@@ -220,6 +239,9 @@ final class _ZcashAccounts {
     }
     await wallet._storeRows(opened, () async {
       if (rows.isNotEmpty) await wallet.mainDB.updateOrPutAddresses(rows);
+      if (!identical(opened, wallet._opened)) {
+        throw StateError('Zcash wallet closed');
+      }
       multiple = found.length > 1;
       legacy = count == null;
       fingerprints
@@ -353,7 +375,7 @@ final class _ZcashAccounts {
       wallet._refreshSnapshot = null;
       session.select(null);
       final first = session.accounts.first;
-      await open(seed, fingerprints[0]!, first.receivingAddress);
+      await open(opened, seed, fingerprints[0]!, first.receivingAddress);
       await rename(i, label);
       await wallet._initializeStateController(wallet._requireAccountSession());
       return WalletAccountRef(wallet.walletId, '$i');
