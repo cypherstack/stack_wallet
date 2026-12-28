@@ -27,13 +27,16 @@ class _Wallet extends FakeMoneroWallet {
   }
 
   bool allowSpending = true;
+  bool legacy = false;
   @override
   bool get isViewOnly => !allowSpending;
 
   @override
-  Set<AccountOperation> get accountOperations =>
-      super.accountOperations
-        ..removeWhere((op) => op == AccountOperation.spend && !allowSpending);
+  Set<AccountOperation> get accountOperations {
+    if (legacy) return const {};
+    return super.accountOperations
+      ..removeWhere((op) => op == AccountOperation.spend && !allowSpending);
+  }
 
   WalletAccount account(String id, [String label = 'Savings']) => WalletAccount(
     ref: WalletAccountRef(walletId, id),
@@ -71,6 +74,35 @@ class _TypedWallet extends _Wallet implements HDAccountsInterface {
 
 void main() {
   setUpAll(setUpSendViews);
+
+  test('a legacy backend opts out only with at most one account', () {
+    final wallet = _Wallet()..legacy = true;
+    final id = wallet.walletId;
+    final scope = ProviderContainer(
+      overrides: [
+        pWallets.overrideWithValue(ConfirmationWallets(wallet)),
+        pWalletCoin(id).overrideWithValue(wallet.cryptoCurrency),
+        pWalletBalance(id).overrideWithValue(testBalance('4', 12)),
+        pWalletReceivingAddress(id).overrideWithValue('wallet-default'),
+      ],
+    );
+    addTearDown(scope.dispose);
+    final session = wallet.accountSession;
+    session.replace([wallet.account('0')]);
+    expect(scope.read(pWalletAccounts(id)), isNull);
+    expect(scope.read(pAccountReceivingAddress(id)), 'wallet-default');
+    expect(
+      scope.read(pAccountSendBalance(id)).total,
+      testBalance('4', 12).total,
+    );
+    session.replace([wallet.account('0'), wallet.account('1')]);
+    expect(scope.read(pWalletAccounts(id)), isNotNull);
+    expect(scope.read(pAccountReceivingAddress(id)), isEmpty);
+    expect(scope.read(pAccountSendBalance(id)).spendable.raw, BigInt.zero);
+    wallet.legacy = false;
+    session.select(session.accounts.last.ref);
+    expect(scope.read(pAccountReceivingAddress(id)), 'address1');
+  });
 
   test(
     'overview cannot spend or receive, selection never changes portfolio',

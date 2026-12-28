@@ -43,14 +43,25 @@ String accountName(WalletAccount account) {
 }
 
 class AccountObserver extends StateNotifier<AccountSnapshot?> {
-  AccountObserver(this.wallet)
-    : super(wallet == null ? null : AccountSnapshot(wallet)) {
+  AccountObserver(this.wallet) : super(_snapshot(wallet)) {
     wallet?.accountSession.addListener(_update);
   }
 
   final AccountsInterface? wallet;
 
-  void _update() => state = AccountSnapshot(wallet!);
+  // A backend can establish on open that its installed library only
+  // supports the original single-wallet UI. Keep listening through a
+  // reconnect. Never substitute the portfolio for a multi-account source.
+  static AccountSnapshot? _snapshot(AccountsInterface? wallet) {
+    if (wallet == null) return null;
+    if (wallet.accountOperations.isEmpty &&
+        wallet.accountSession.accounts.length <= 1) {
+      return null;
+    }
+    return AccountSnapshot(wallet);
+  }
+
+  void _update() => state = _snapshot(wallet);
 
   @override
   void dispose() {
