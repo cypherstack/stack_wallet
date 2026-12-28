@@ -49,6 +49,7 @@ import '../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../wallets/wallet/intermediate/external_wallet.dart';
 import '../../../wallets/wallet/supporting/epiccash_wallet_info_extension.dart';
 import '../../../wallets/wallet/supporting/mimblewimblecoin_wallet_info_extension.dart';
+import '../../../wallets/wallet/supporting/mimblewimblecoin_wallet_math.dart';
 import '../../../wallets/wallet/wallet.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/electrumx_interface.dart';
 import '../../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -239,20 +240,7 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
           ),
         });
       } else if (widget.coin is Mimblewimblecoin) {
-        // final int secondsSinceEpoch =
-        //     widget.restoreFromDate!.millisecondsSinceEpoch ~/ 1000;
-        final int secondsSinceEpoch =
-            DateTime.now().millisecondsSinceEpoch ~/ 1000;
-        const int mimblewimblecoinFirstBlock = 1573462801;
-        const double overestimateSecondsPerBlock = 61;
-        final int chosenSeconds =
-            secondsSinceEpoch - mimblewimblecoinFirstBlock;
-        final int approximateHeight =
-            chosenSeconds ~/ overestimateSecondsPerBlock;
-        height = approximateHeight;
-        if (height < 0) {
-          height = 0;
-        }
+        height = estimateMwcRestoreHeight(DateTime.now());
         otherDataJsonString = jsonEncode({
           WalletInfoKeys.mimblewimblecoinData: jsonEncode(
             ExtraMimblewimblecoinWalletInfo(
