@@ -69,6 +69,9 @@ import '../../../../../wl_gen/interfaces/frost_interface.dart';
 class PreRestoreState {
   final Set<String> walletIds;
   final Map<String, dynamic> validJSON;
+  // A cancelled restore has not yet registered these with Wallets.
+  final createdWallets = <String, CryptonoteWallet>{};
+  final attemptedWalletIds = <String>{};
 
   PreRestoreState(this.walletIds, this.validJSON);
 }
@@ -391,12 +394,14 @@ abstract class SWB {
 
   static Future<bool> _asyncRestore(
     Tuple2<dynamic, WalletInfo> tuple,
+    PreRestoreState preRestoreState,
     Prefs prefs,
     NodeService nodeService,
     SecureStorageInterface secureStorageInterface,
     StackRestoringUIState? uiState,
   ) async {
     final info = tuple.item2;
+    preRestoreState.attemptedWalletIds.add(info.walletId);
     final walletbackup = tuple.item1;
 
     String? mnemonic, mnemonicPassphrase, privateKey;
@@ -481,6 +486,10 @@ abstract class SWB {
         viewOnlyData: viewOnlyData,
       );
 
+      if (wallet is CryptonoteWallet) {
+        preRestoreState.createdWallets[info.walletId] = wallet;
+      }
+
       switch (wallet) {
         case EpiccashWallet():
           await wallet.init(isRestore: true);
@@ -535,6 +544,9 @@ abstract class SWB {
         wallet: wallet,
       );
 
+      // Recovery can still be registering native accounts and writing keys
+      // after a cancellation request. Wait before exiting or deleting files.
+      if (wallet is CryptonoteWallet) await restoringFuture;
       if (_shouldCancelRestore) {
         return false;
       }
@@ -582,7 +594,7 @@ abstract class SWB {
       // Exiting it below stops the scan and keeps the height to scan from,
       // so the scan carries on when the wallet is next opened or synced,
       // as with the Monero-type wallets.
-      await restoringFuture;
+      if (wallet is! CryptonoteWallet) await restoringFuture;
 
       final currentAddress = await wallet.getCurrentReceivingAddress();
 
@@ -935,6 +947,7 @@ abstract class SWB {
       }
       final bools = await _asyncRestore(
         tuple,
+        preRestoreState,
         _prefs,
         nodeService,
         secureStorageInterface,
@@ -1183,7 +1196,16 @@ abstract class SWB {
                 .walletIdProperty()
                 .findAll())
             .toSet();
-    final walletIdsToDelete = allWalletIds.difference(revertToState.walletIds);
+    final walletIdsToDelete = allWalletIds
+        .intersection(revertToState.attemptedWalletIds)
+        .difference(revertToState.walletIds);
+    for (final entry in revertToState.createdWallets.entries) {
+      if (walletIdsToDelete.remove(entry.key)) {
+        // Reuse the queued wallet deletion path for keys, native files,
+        // transaction notes and the complete account/address snapshot.
+        await Wallets.sharedInstance.discardNewWallet(entry.value);
+      }
+    }
     // A Grin wallet also has a directory and a password outside its record.
     // Left behind, they would refuse the same backup's next restore, which
     // reuses the id. A busy directory is deleted at the next start.

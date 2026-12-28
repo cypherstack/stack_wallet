@@ -199,7 +199,7 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
       final String password;
       try {
         password = (await secureStorageInterface.read(
-          key: _libSalviumWalletPasswordKey(walletId.toUpperCase()),
+          key: libSalviumWalletPasswordKey(walletId.toUpperCase()),
         ))!;
       } catch (e, s) {
         throw Exception("Password not found $e, $s");
@@ -304,7 +304,7 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
     final String password;
     try {
       password = (await secureStorageInterface.read(
-        key: _libSalviumWalletPasswordKey(walletId),
+        key: libSalviumWalletPasswordKey(walletId),
       ))!;
     } catch (e, s) {
       throw Exception("Password not found $e, $s");
@@ -324,7 +324,7 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
       try {
         final password = generatePassword();
         await secureStorageInterface.write(
-          key: _libSalviumWalletPasswordKey(walletId),
+          key: libSalviumWalletPasswordKey(walletId),
           value: password,
         );
 
@@ -406,7 +406,7 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
         try {
           final password = generatePassword();
           await secureStorageInterface.write(
-            key: _libSalviumWalletPasswordKey(walletId),
+            key: libSalviumWalletPasswordKey(walletId),
             value: password,
           );
 
@@ -1519,7 +1519,7 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
 
         final password = generatePassword();
         await secureStorageInterface.write(
-          key: _libSalviumWalletPasswordKey(walletId.toUpperCase()),
+          key: libSalviumWalletPasswordKey(walletId.toUpperCase()),
           value: password,
         );
 
@@ -1586,7 +1586,7 @@ abstract class LibSalviumWallet<T extends CryptonoteCurrency>
   bool _requireMutex = false;
 }
 
-String _libSalviumWalletPasswordKey(String walletName) =>
+String libSalviumWalletPasswordKey(String walletName) =>
     "SALVIUM_WALLET_PASSWORD_${walletName.toUpperCase()}";
 
 String _backupFileName(String originalPath) {
