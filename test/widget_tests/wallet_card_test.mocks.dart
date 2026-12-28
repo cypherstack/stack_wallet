@@ -126,6 +126,14 @@ class MockWallets extends _i1.Mock implements _i7.Wallets {
   ) as _i8.Future<void>);
 
   @override
+  _i8.Future<void> discardNewWallet(_i5.Wallet<_i4.CryptoCurrency>? wallet) =>
+      (super.noSuchMethod(
+        Invocation.method(#discardNewWallet, [wallet]),
+        returnValue: _i8.Future<void>.value(),
+        returnValueForMissingStub: _i8.Future<void>.value(),
+      ) as _i8.Future<void>);
+
+  @override
   _i8.Future<void> load(
     _i11.Prefs? prefs,
     _i3.MainDB? mainDB,
@@ -146,6 +154,14 @@ class MockWallets extends _i1.Mock implements _i7.Wallets {
     returnValue: _i8.Future<void>.value(),
     returnValueForMissingStub: _i8.Future<void>.value(),
   ) as _i8.Future<void>);
+
+  @override
+  _i8.Future<void> deleteUnfinishedWallet(String? walletId) =>
+      (super.noSuchMethod(
+        Invocation.method(#deleteUnfinishedWallet, [walletId]),
+        returnValue: _i8.Future<void>.value(),
+        returnValueForMissingStub: _i8.Future<void>.value(),
+      ) as _i8.Future<void>);
 }
 
 /// A class which mocks [LocaleService].

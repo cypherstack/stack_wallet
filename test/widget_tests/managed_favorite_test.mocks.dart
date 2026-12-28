@@ -146,6 +146,14 @@ class MockWallets extends _i1.Mock implements _i9.Wallets {
   ) as _i10.Future<void>);
 
   @override
+  _i10.Future<void> discardNewWallet(_i5.Wallet<_i4.CryptoCurrency>? wallet) =>
+      (super.noSuchMethod(
+        Invocation.method(#discardNewWallet, [wallet]),
+        returnValue: _i10.Future<void>.value(),
+        returnValueForMissingStub: _i10.Future<void>.value(),
+      ) as _i10.Future<void>);
+
+  @override
   _i10.Future<void> load(
     _i12.Prefs? prefs,
     _i3.MainDB? mainDB,
@@ -166,6 +174,14 @@ class MockWallets extends _i1.Mock implements _i9.Wallets {
     returnValue: _i10.Future<void>.value(),
     returnValueForMissingStub: _i10.Future<void>.value(),
   ) as _i10.Future<void>);
+
+  @override
+  _i10.Future<void> deleteUnfinishedWallet(String? walletId) =>
+      (super.noSuchMethod(
+        Invocation.method(#deleteUnfinishedWallet, [walletId]),
+        returnValue: _i10.Future<void>.value(),
+        returnValueForMissingStub: _i10.Future<void>.value(),
+      ) as _i10.Future<void>);
 }
 
 /// A class which mocks [ThemeService].
