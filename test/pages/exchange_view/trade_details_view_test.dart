@@ -151,6 +151,7 @@ class _FakeRbfBitcoinWallet extends FakeBitcoinWallet {
     required int newRate,
   }) async {
     return TxData(
+      accountSource: accountSession.source,
       recipients: [
         TxRecipient(
           address: btcAddress,
