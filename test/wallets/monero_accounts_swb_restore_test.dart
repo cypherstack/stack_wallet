@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cs_monero/cs_monero.dart' as cs;
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_community/isar.dart';
@@ -202,7 +203,15 @@ void main() {
       );
       expect(wallets.wallets.length, 2);
 
-      await wallets.deleteWallet(second.info, secure);
+      // Reopening schedules a background refresh. Delete immediately while
+      // the poll is still using wallet2, then verify complete cleanup.
+      await second.open();
+      final native = second.wallet!.get<cs.Wallet>();
+      expect(second.refreshMutex.isLocked, isTrue);
+      await wallets
+          .deleteWallet(second.info, secure)
+          .timeout(const Duration(seconds: 20));
+      expect(native.isClosed(), isTrue);
       await expectDeleted(second);
       expect(wallets.wallets.single, same(first));
       expect(first.info.otherData[AccountMetadata.key] != null, isTrue);

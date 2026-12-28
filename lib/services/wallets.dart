@@ -150,7 +150,9 @@ class Wallets {
       final native = wallet.wallet!;
       switch (wallet.cryptoCurrency) {
         case Monero():
-          await csMonero.close(native);
+          // open() can still be polling wallet2 when exit() returns. Only
+          // permanent deletion needs to drain the refresh before closing.
+          await wallet.refreshMutex.protect(() => csMonero.close(native));
         case Wownero():
           await csWownero.close(native);
         case Salvium():
