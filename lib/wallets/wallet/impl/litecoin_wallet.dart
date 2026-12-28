@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:isar_community/isar.dart';
 
 import '../../../db/drift/database.dart';
+import '../../../models/input.dart';
+import '../../../models/isar/models/blockchain_data/utxo.dart';
 import '../../../models/isar/models/blockchain_data/address.dart';
 import '../../../models/isar/models/blockchain_data/transaction.dart';
 import '../../../models/isar/models/blockchain_data/v2/input_v2.dart';
@@ -13,12 +15,15 @@ import '../../../utilities/amount/amount.dart';
 import '../../../utilities/logger.dart';
 import '../../crypto_currency/crypto_currency.dart';
 import '../../crypto_currency/interfaces/electrumx_currency_interface.dart';
+import '../../models/tx_data.dart';
 import '../intermediate/bip39_hd_wallet.dart';
 import '../intermediate/external_wallet.dart';
 import '../supporting/owned_input_signatures.dart';
+import '../wallet_mixin_interfaces/accounts_interface.dart';
 import '../wallet_mixin_interfaces/coin_control_interface.dart';
 import '../wallet_mixin_interfaces/electrumx_interface.dart';
 import '../wallet_mixin_interfaces/extended_keys_interface.dart';
+import '../wallet_mixin_interfaces/hd_accounts.dart';
 import '../wallet_mixin_interfaces/mweb_interface.dart';
 import '../wallet_mixin_interfaces/ordinals_interface.dart';
 import '../wallet_mixin_interfaces/rbf_interface.dart';
@@ -31,7 +36,9 @@ class LitecoinWallet<T extends ElectrumXCurrencyInterface>
         CoinControlInterface<T>,
         RbfInterface<T>,
         OrdinalsInterface<T>,
-        MwebInterface<T>
+        MwebInterface<T>,
+        HDAccounts<T>,
+        HDAccountsRbf<T>
     implements ExternalWallet<T> {
   @override
   int get isarTransactionVersion => 2;
@@ -40,6 +47,71 @@ class LitecoinWallet<T extends ElectrumXCurrencyInterface>
   String get ordServerBaseUrl => 'https://ord-litecoin.stackwallet.com';
 
   LitecoinWallet(CryptoCurrencyNetwork network) : super(Litecoin(network) as T);
+
+  // The MWEB scan and spend paths are wallet-wide. Retain the original
+  // primary account for MWEB until the backend has separate account support.
+  void _requirePrimaryMweb() {
+    if (!isPrimarySource) throw StateError('Select the primary MWEB account');
+  }
+
+  @override
+  bool allowsBlockedHdInput(UTXO candidate, UTXO live) =>
+      live.blockedReason == 'Ordinal' && approvesOrdinal(candidate);
+
+  @override
+  Future<TxData> confirmSend({required TxData txData}) =>
+      confirmWithOrdinal(txData, () => super.confirmSend(txData: txData));
+
+  @override
+  Future<void> checkHdInputs(
+    Iterable<BaseInput> inputs,
+    AccountSource? source,
+  ) async {
+    await super.checkHdInputs(inputs.where((i) => i is! MwebInput), source);
+    for (final input in inputs.whereType<MwebInput>()) {
+      _requirePrimaryMweb();
+      if (!info.isMwebEnabled) throw StateError('MWEB is disabled');
+      final db = Drift.get(walletId);
+      final live = await (db.select(
+        db.mwebUtxos,
+      )..where((u) => u.outputId.equals(input.id))).getSingleOrNull();
+      if (live == null ||
+          live.blocked ||
+          live.used ||
+          live.address != input.address ||
+          live.value != input.utxo.value) {
+        throw StateError('MWEB output is no longer available');
+      }
+    }
+    accountSession.requireSource(source);
+  }
+
+  @override
+  Future<TxData> prepareSend({required TxData txData}) async {
+    if (txData.type.isMweb() ||
+        txData.recipients?.any((r) => r.addressType == AddressType.mweb) ==
+            true) {
+      _requirePrimaryMweb();
+    }
+    return super.prepareSend(txData: txData);
+  }
+
+  @override
+  Future<TxData> prepareSendMweb({required TxData txData}) async {
+    _requirePrimaryMweb();
+    final source = captureHdSource(txData.accountSource);
+    if (txData.utxos case final inputs?) await checkHdInputs(inputs, source);
+    final draft = await super.prepareSendMweb(
+      txData: txData.copyWith(accountSource: source),
+    );
+    return bindHdDraft(draft, source);
+  }
+
+  @override
+  Future<void> anonymizeAllMweb() async {
+    _requirePrimaryMweb();
+    await super.anonymizeAllMweb();
+  }
 
   @override
   FilterOperation? get changeAddressFilterOperation =>
