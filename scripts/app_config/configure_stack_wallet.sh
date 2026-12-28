@@ -31,7 +31,8 @@ dart "${APP_PROJECT_ROOT_DIR}/tool/process_pubspec_deps.dart" \
       EPIC \
       FIRO \
       XEL \
-      FROST
+      FROST \
+      GRIN
 
 # Review-pinned simulator libraries are separate from normal device dependencies.
 if [[ "$1" == "ios" && "${STACK_IOS_SIMULATOR:-0}" == "1" ]]; then
@@ -51,7 +52,8 @@ dart "${APP_PROJECT_ROOT_DIR}/tool/gen_interfaces.dart" \
       EPIC \
       FIRO \
       XEL \
-      FROST
+      FROST \
+      GRIN
 
 
 MWEBD_EXE_SHA256=""
@@ -115,6 +117,7 @@ final List<CryptoCurrency> _supportedCoins = List.unmodifiable([
   Ethereum(CryptoCurrencyNetwork.main),
   Fact0rn(CryptoCurrencyNetwork.main),
   Firo(CryptoCurrencyNetwork.main),
+  Grin(CryptoCurrencyNetwork.main),
   Litecoin(CryptoCurrencyNetwork.main),
   Mimblewimblecoin(CryptoCurrencyNetwork.main),
   Nano(CryptoCurrencyNetwork.main),
