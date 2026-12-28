@@ -7,7 +7,7 @@ part of 'ordinal.dart';
 // **************************************************************************
 
 // coverage:ignore-file
-// ignore_for_file: duplicate_ignore, non_constant_identifier_names, constant_identifier_names, invalid_use_of_protected_member, unnecessary_cast, prefer_const_constructors, lines_longer_than_80_chars, require_trailing_commas, inference_failure_on_function_invocation, unnecessary_parenthesis, unnecessary_raw_strings, unnecessary_null_checks, join_return_with_assignment, prefer_final_locals, avoid_js_rounded_ints, avoid_positional_boolean_parameters, always_specify_types
+// ignore_for_file: duplicate_ignore, non_constant_identifier_names, constant_identifier_names, invalid_use_of_protected_member, unnecessary_cast, prefer_const_constructors, lines_longer_than_80_chars, require_trailing_commas, inference_failure_on_function_invocation, unnecessary_parenthesis, unnecessary_raw_strings, unnecessary_null_checks, join_return_with_assignment, prefer_final_locals, avoid_js_rounded_ints, avoid_positional_boolean_parameters, always_specify_types, experimental_member_use
 
 extension GetOrdinalCollection on Isar {
   IsarCollection<Ordinal> get ordinals => this.collection();
@@ -47,26 +47,16 @@ const OrdinalSchema = CollectionSchema(
   deserializeProp: _ordinalDeserializeProp,
   idName: r'id',
   indexes: {
-    r'inscriptionId_utxoTXID_utxoVOUT': IndexSchema(
-      id: 2138008085066605381,
-      name: r'inscriptionId_utxoTXID_utxoVOUT',
-      unique: true,
-      replace: true,
+    r'walletId': IndexSchema(
+      id: -1783113319798776304,
+      name: r'walletId',
+      unique: false,
+      replace: false,
       properties: [
         IndexPropertySchema(
-          name: r'inscriptionId',
+          name: r'walletId',
           type: IndexType.hash,
           caseSensitive: true,
-        ),
-        IndexPropertySchema(
-          name: r'utxoTXID',
-          type: IndexType.hash,
-          caseSensitive: true,
-        ),
-        IndexPropertySchema(
-          name: r'utxoVOUT',
-          type: IndexType.value,
-          caseSensitive: false,
         ),
       ],
     ),
@@ -77,7 +67,7 @@ const OrdinalSchema = CollectionSchema(
   getId: _ordinalGetId,
   getLinks: _ordinalGetLinks,
   attach: _ordinalAttach,
-  version: '3.3.2',
+  version: '3.4.1',
 );
 
 int _ordinalEstimateSize(
@@ -161,176 +151,6 @@ void _ordinalAttach(IsarCollection<dynamic> col, Id id, Ordinal object) {
   object.id = id;
 }
 
-extension OrdinalByIndex on IsarCollection<Ordinal> {
-  Future<Ordinal?> getByInscriptionIdUtxoTXIDUtxoVOUT(
-    String inscriptionId,
-    String utxoTXID,
-    int utxoVOUT,
-  ) {
-    return getByIndex(r'inscriptionId_utxoTXID_utxoVOUT', [
-      inscriptionId,
-      utxoTXID,
-      utxoVOUT,
-    ]);
-  }
-
-  Ordinal? getByInscriptionIdUtxoTXIDUtxoVOUTSync(
-    String inscriptionId,
-    String utxoTXID,
-    int utxoVOUT,
-  ) {
-    return getByIndexSync(r'inscriptionId_utxoTXID_utxoVOUT', [
-      inscriptionId,
-      utxoTXID,
-      utxoVOUT,
-    ]);
-  }
-
-  Future<bool> deleteByInscriptionIdUtxoTXIDUtxoVOUT(
-    String inscriptionId,
-    String utxoTXID,
-    int utxoVOUT,
-  ) {
-    return deleteByIndex(r'inscriptionId_utxoTXID_utxoVOUT', [
-      inscriptionId,
-      utxoTXID,
-      utxoVOUT,
-    ]);
-  }
-
-  bool deleteByInscriptionIdUtxoTXIDUtxoVOUTSync(
-    String inscriptionId,
-    String utxoTXID,
-    int utxoVOUT,
-  ) {
-    return deleteByIndexSync(r'inscriptionId_utxoTXID_utxoVOUT', [
-      inscriptionId,
-      utxoTXID,
-      utxoVOUT,
-    ]);
-  }
-
-  Future<List<Ordinal?>> getAllByInscriptionIdUtxoTXIDUtxoVOUT(
-    List<String> inscriptionIdValues,
-    List<String> utxoTXIDValues,
-    List<int> utxoVOUTValues,
-  ) {
-    final len = inscriptionIdValues.length;
-    assert(
-      utxoTXIDValues.length == len && utxoVOUTValues.length == len,
-      'All index values must have the same length',
-    );
-    final values = <List<dynamic>>[];
-    for (var i = 0; i < len; i++) {
-      values.add([
-        inscriptionIdValues[i],
-        utxoTXIDValues[i],
-        utxoVOUTValues[i],
-      ]);
-    }
-
-    return getAllByIndex(r'inscriptionId_utxoTXID_utxoVOUT', values);
-  }
-
-  List<Ordinal?> getAllByInscriptionIdUtxoTXIDUtxoVOUTSync(
-    List<String> inscriptionIdValues,
-    List<String> utxoTXIDValues,
-    List<int> utxoVOUTValues,
-  ) {
-    final len = inscriptionIdValues.length;
-    assert(
-      utxoTXIDValues.length == len && utxoVOUTValues.length == len,
-      'All index values must have the same length',
-    );
-    final values = <List<dynamic>>[];
-    for (var i = 0; i < len; i++) {
-      values.add([
-        inscriptionIdValues[i],
-        utxoTXIDValues[i],
-        utxoVOUTValues[i],
-      ]);
-    }
-
-    return getAllByIndexSync(r'inscriptionId_utxoTXID_utxoVOUT', values);
-  }
-
-  Future<int> deleteAllByInscriptionIdUtxoTXIDUtxoVOUT(
-    List<String> inscriptionIdValues,
-    List<String> utxoTXIDValues,
-    List<int> utxoVOUTValues,
-  ) {
-    final len = inscriptionIdValues.length;
-    assert(
-      utxoTXIDValues.length == len && utxoVOUTValues.length == len,
-      'All index values must have the same length',
-    );
-    final values = <List<dynamic>>[];
-    for (var i = 0; i < len; i++) {
-      values.add([
-        inscriptionIdValues[i],
-        utxoTXIDValues[i],
-        utxoVOUTValues[i],
-      ]);
-    }
-
-    return deleteAllByIndex(r'inscriptionId_utxoTXID_utxoVOUT', values);
-  }
-
-  int deleteAllByInscriptionIdUtxoTXIDUtxoVOUTSync(
-    List<String> inscriptionIdValues,
-    List<String> utxoTXIDValues,
-    List<int> utxoVOUTValues,
-  ) {
-    final len = inscriptionIdValues.length;
-    assert(
-      utxoTXIDValues.length == len && utxoVOUTValues.length == len,
-      'All index values must have the same length',
-    );
-    final values = <List<dynamic>>[];
-    for (var i = 0; i < len; i++) {
-      values.add([
-        inscriptionIdValues[i],
-        utxoTXIDValues[i],
-        utxoVOUTValues[i],
-      ]);
-    }
-
-    return deleteAllByIndexSync(r'inscriptionId_utxoTXID_utxoVOUT', values);
-  }
-
-  Future<Id> putByInscriptionIdUtxoTXIDUtxoVOUT(Ordinal object) {
-    return putByIndex(r'inscriptionId_utxoTXID_utxoVOUT', object);
-  }
-
-  Id putByInscriptionIdUtxoTXIDUtxoVOUTSync(
-    Ordinal object, {
-    bool saveLinks = true,
-  }) {
-    return putByIndexSync(
-      r'inscriptionId_utxoTXID_utxoVOUT',
-      object,
-      saveLinks: saveLinks,
-    );
-  }
-
-  Future<List<Id>> putAllByInscriptionIdUtxoTXIDUtxoVOUT(
-    List<Ordinal> objects,
-  ) {
-    return putAllByIndex(r'inscriptionId_utxoTXID_utxoVOUT', objects);
-  }
-
-  List<Id> putAllByInscriptionIdUtxoTXIDUtxoVOUTSync(
-    List<Ordinal> objects, {
-    bool saveLinks = true,
-  }) {
-    return putAllByIndexSync(
-      r'inscriptionId_utxoTXID_utxoVOUT',
-      objects,
-      saveLinks: saveLinks,
-    );
-  }
-}
-
 extension OrdinalQueryWhereSort on QueryBuilder<Ordinal, Ordinal, QWhere> {
   QueryBuilder<Ordinal, Ordinal, QAfterWhere> anyId() {
     return QueryBuilder.apply(this, (query) {
@@ -408,35 +228,34 @@ extension OrdinalQueryWhere on QueryBuilder<Ordinal, Ordinal, QWhereClause> {
     });
   }
 
-  QueryBuilder<Ordinal, Ordinal, QAfterWhereClause>
-  inscriptionIdEqualToAnyUtxoTXIDUtxoVOUT(String inscriptionId) {
+  QueryBuilder<Ordinal, Ordinal, QAfterWhereClause> walletIdEqualTo(
+    String walletId,
+  ) {
     return QueryBuilder.apply(this, (query) {
       return query.addWhereClause(
-        IndexWhereClause.equalTo(
-          indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-          value: [inscriptionId],
-        ),
+        IndexWhereClause.equalTo(indexName: r'walletId', value: [walletId]),
       );
     });
   }
 
-  QueryBuilder<Ordinal, Ordinal, QAfterWhereClause>
-  inscriptionIdNotEqualToAnyUtxoTXIDUtxoVOUT(String inscriptionId) {
+  QueryBuilder<Ordinal, Ordinal, QAfterWhereClause> walletIdNotEqualTo(
+    String walletId,
+  ) {
     return QueryBuilder.apply(this, (query) {
       if (query.whereSort == Sort.asc) {
         return query
             .addWhereClause(
               IndexWhereClause.between(
-                indexName: r'inscriptionId_utxoTXID_utxoVOUT',
+                indexName: r'walletId',
                 lower: [],
-                upper: [inscriptionId],
+                upper: [walletId],
                 includeUpper: false,
               ),
             )
             .addWhereClause(
               IndexWhereClause.between(
-                indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-                lower: [inscriptionId],
+                indexName: r'walletId',
+                lower: [walletId],
                 includeLower: false,
                 upper: [],
               ),
@@ -445,205 +264,21 @@ extension OrdinalQueryWhere on QueryBuilder<Ordinal, Ordinal, QWhereClause> {
         return query
             .addWhereClause(
               IndexWhereClause.between(
-                indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-                lower: [inscriptionId],
+                indexName: r'walletId',
+                lower: [walletId],
                 includeLower: false,
                 upper: [],
               ),
             )
             .addWhereClause(
               IndexWhereClause.between(
-                indexName: r'inscriptionId_utxoTXID_utxoVOUT',
+                indexName: r'walletId',
                 lower: [],
-                upper: [inscriptionId],
+                upper: [walletId],
                 includeUpper: false,
               ),
             );
       }
-    });
-  }
-
-  QueryBuilder<Ordinal, Ordinal, QAfterWhereClause>
-  inscriptionIdUtxoTXIDEqualToAnyUtxoVOUT(
-    String inscriptionId,
-    String utxoTXID,
-  ) {
-    return QueryBuilder.apply(this, (query) {
-      return query.addWhereClause(
-        IndexWhereClause.equalTo(
-          indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-          value: [inscriptionId, utxoTXID],
-        ),
-      );
-    });
-  }
-
-  QueryBuilder<Ordinal, Ordinal, QAfterWhereClause>
-  inscriptionIdEqualToUtxoTXIDNotEqualToAnyUtxoVOUT(
-    String inscriptionId,
-    String utxoTXID,
-  ) {
-    return QueryBuilder.apply(this, (query) {
-      if (query.whereSort == Sort.asc) {
-        return query
-            .addWhereClause(
-              IndexWhereClause.between(
-                indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-                lower: [inscriptionId],
-                upper: [inscriptionId, utxoTXID],
-                includeUpper: false,
-              ),
-            )
-            .addWhereClause(
-              IndexWhereClause.between(
-                indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-                lower: [inscriptionId, utxoTXID],
-                includeLower: false,
-                upper: [inscriptionId],
-              ),
-            );
-      } else {
-        return query
-            .addWhereClause(
-              IndexWhereClause.between(
-                indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-                lower: [inscriptionId, utxoTXID],
-                includeLower: false,
-                upper: [inscriptionId],
-              ),
-            )
-            .addWhereClause(
-              IndexWhereClause.between(
-                indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-                lower: [inscriptionId],
-                upper: [inscriptionId, utxoTXID],
-                includeUpper: false,
-              ),
-            );
-      }
-    });
-  }
-
-  QueryBuilder<Ordinal, Ordinal, QAfterWhereClause>
-  inscriptionIdUtxoTXIDUtxoVOUTEqualTo(
-    String inscriptionId,
-    String utxoTXID,
-    int utxoVOUT,
-  ) {
-    return QueryBuilder.apply(this, (query) {
-      return query.addWhereClause(
-        IndexWhereClause.equalTo(
-          indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-          value: [inscriptionId, utxoTXID, utxoVOUT],
-        ),
-      );
-    });
-  }
-
-  QueryBuilder<Ordinal, Ordinal, QAfterWhereClause>
-  inscriptionIdUtxoTXIDEqualToUtxoVOUTNotEqualTo(
-    String inscriptionId,
-    String utxoTXID,
-    int utxoVOUT,
-  ) {
-    return QueryBuilder.apply(this, (query) {
-      if (query.whereSort == Sort.asc) {
-        return query
-            .addWhereClause(
-              IndexWhereClause.between(
-                indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-                lower: [inscriptionId, utxoTXID],
-                upper: [inscriptionId, utxoTXID, utxoVOUT],
-                includeUpper: false,
-              ),
-            )
-            .addWhereClause(
-              IndexWhereClause.between(
-                indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-                lower: [inscriptionId, utxoTXID, utxoVOUT],
-                includeLower: false,
-                upper: [inscriptionId, utxoTXID],
-              ),
-            );
-      } else {
-        return query
-            .addWhereClause(
-              IndexWhereClause.between(
-                indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-                lower: [inscriptionId, utxoTXID, utxoVOUT],
-                includeLower: false,
-                upper: [inscriptionId, utxoTXID],
-              ),
-            )
-            .addWhereClause(
-              IndexWhereClause.between(
-                indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-                lower: [inscriptionId, utxoTXID],
-                upper: [inscriptionId, utxoTXID, utxoVOUT],
-                includeUpper: false,
-              ),
-            );
-      }
-    });
-  }
-
-  QueryBuilder<Ordinal, Ordinal, QAfterWhereClause>
-  inscriptionIdUtxoTXIDEqualToUtxoVOUTGreaterThan(
-    String inscriptionId,
-    String utxoTXID,
-    int utxoVOUT, {
-    bool include = false,
-  }) {
-    return QueryBuilder.apply(this, (query) {
-      return query.addWhereClause(
-        IndexWhereClause.between(
-          indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-          lower: [inscriptionId, utxoTXID, utxoVOUT],
-          includeLower: include,
-          upper: [inscriptionId, utxoTXID],
-        ),
-      );
-    });
-  }
-
-  QueryBuilder<Ordinal, Ordinal, QAfterWhereClause>
-  inscriptionIdUtxoTXIDEqualToUtxoVOUTLessThan(
-    String inscriptionId,
-    String utxoTXID,
-    int utxoVOUT, {
-    bool include = false,
-  }) {
-    return QueryBuilder.apply(this, (query) {
-      return query.addWhereClause(
-        IndexWhereClause.between(
-          indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-          lower: [inscriptionId, utxoTXID],
-          upper: [inscriptionId, utxoTXID, utxoVOUT],
-          includeUpper: include,
-        ),
-      );
-    });
-  }
-
-  QueryBuilder<Ordinal, Ordinal, QAfterWhereClause>
-  inscriptionIdUtxoTXIDEqualToUtxoVOUTBetween(
-    String inscriptionId,
-    String utxoTXID,
-    int lowerUtxoVOUT,
-    int upperUtxoVOUT, {
-    bool includeLower = true,
-    bool includeUpper = true,
-  }) {
-    return QueryBuilder.apply(this, (query) {
-      return query.addWhereClause(
-        IndexWhereClause.between(
-          indexName: r'inscriptionId_utxoTXID_utxoVOUT',
-          lower: [inscriptionId, utxoTXID, lowerUtxoVOUT],
-          includeLower: includeLower,
-          upper: [inscriptionId, utxoTXID, upperUtxoVOUT],
-          includeUpper: includeUpper,
-        ),
-      );
     });
   }
 }
