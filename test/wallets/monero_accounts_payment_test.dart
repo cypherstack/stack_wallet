@@ -47,7 +47,8 @@ class _Payments implements CsAccountApi {
     required int minConfirms,
     required int currentHeight,
   }) async => CsPendingTransaction(Object(), output.amount, BigInt.one, [
-    'reviewed',
+    'first',
+    'second',
   ], accountIndex: accountIndex);
   @override
   Future<void> commitTx(WrappedWallet wallet, CsPendingTransaction tx) async {
@@ -129,6 +130,9 @@ void main() {
         ],
       );
       final ready = await walletUnderTest.prepareSend(txData: payment);
+      expect(ready.txid, isNull);
+      expect(ready.txids, ['first', 'second']);
+      expect(ready.txids.clear, throwsUnsupportedError);
       for (final edited in [
         ready.copyWith(utxos: <BaseInput>{}),
         ready.copyWith(openAlias: 'changed.invalid'),

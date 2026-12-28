@@ -12,6 +12,7 @@ import 'package:stackwallet/services/event_bus/global_event_bus.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/enums/fee_rate_type_enum.dart';
 import 'package:stackwallet/wallets/models/account_activity.dart';
+import 'package:stackwallet/wallets/models/account_address_reuse.dart';
 import 'package:stackwallet/wallets/models/tx_data.dart';
 import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
@@ -135,6 +136,21 @@ void main() {
           .listen(events.add);
       addTearDown(subscription.cancel);
       await Future.wait([w.updateTransactions(), w.updateBalance()]);
+      if (phase == 'check') {
+        // A primary-account opt-in cannot suppress rotation on a sibling.
+        // Likewise a secondary opt-in cannot rotate while the owner opts out.
+        final before = (await csMonero.getAccounts(native))[1].addressCount;
+        await w.info.updateOtherData(
+          newEntries: {accountReuseKey('0'): true, accountReuseKey('1'): true},
+          isar: isar,
+        );
+        await w.checkReceivingAddressForTransactions();
+        expect((await csMonero.getAccounts(native))[1].addressCount, before);
+        await w.info.updateOtherData(
+          newEntries: {accountReuseKey('1'): false},
+          isar: isar,
+        );
+      }
       await w.checkReceivingAddressForTransactions();
       await Future<void>.delayed(Duration.zero);
       expect(
@@ -213,6 +229,11 @@ void main() {
       final previous = await w.getCurrentReceivingAddress();
       final primary = session.lookup(first).receivingAddress;
       expect(previous!.value == primary, isFalse);
+      final received = (await csMonero.getAllTxs(native))
+          .where((tx) => !tx.isSpend && !tx.isFailed && tx.accountIndex == 1)
+          .expand((tx) => tx.addressIndexes);
+      expect(received, isNotEmpty);
+      expect(received.every((i) => i < previous.derivationIndex), isTrue);
       await w.generateNewReceivingAddress();
       expect(
         (await w.getCurrentReceivingAddress())!.derivationIndex,
