@@ -6,6 +6,7 @@ import 'package:isar_community/isar.dart';
 import 'package:path/path.dart' as p;
 import 'package:stackwallet/db/isar/main_db.dart';
 import 'package:stackwallet/models/input.dart';
+import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/helpers/restore_create_backup.dart';
 import 'package:stackwallet/services/event_bus/events/global/updated_in_background_event.dart';
 import 'package:stackwallet/services/event_bus/global_event_bus.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
@@ -24,6 +25,7 @@ import 'package:stackwallet/wallets/wallet/impl/monero_wallet.dart';
 import 'package:stackwallet/wl_gen/interfaces/cs_monero_interface.dart';
 
 import '../support/isar_test_utils.dart';
+import 'support/monero_swb_harness.dart';
 
 class _StageWallet extends MoneroWallet {
   _StageWallet() : super(CryptoCurrencyNetwork.stage);
@@ -33,12 +35,20 @@ class _StageWallet extends MoneroWallet {
 }
 
 void main() {
+  final phase = Platform.environment['STACK_STAGE_ACTION'] ?? 'check';
+  if (phase == 'backup') TestWidgetsFlutterBinding.ensureInitialized();
   test(
-    'discover a funded secondary account on stagenet',
+    phase == 'backup'
+        ? 'restore a funded stagenet SWB under a new wallet ID'
+        : 'discover a funded secondary account on stagenet',
     () async {
       final fixture = jsonDecode(
         await File(Platform.environment['STACK_STAGE_FIXTURE']!).readAsString(),
       ) as Map<String, dynamic>;
+      if (phase == 'backup') {
+        await _fundedBackup(fixture);
+        return;
+      }
       final dir = await Directory.systemTemp.createTemp('stack-stagenet-');
       addTearDown(() => dir.delete(recursive: true));
       await initializeTestIsar();
@@ -53,7 +63,7 @@ void main() {
       await MainDB.instance.initMainDB(mock: isar);
       final w = _StageWallet()..mainDB = MainDB.instance;
       final height = fixture['height'] as int;
-      final isView = Platform.environment['STACK_STAGE_ACTION'] == 'view';
+      final isView = phase == 'view';
       await isar.writeTxn(() async {
         await isar.walletInfo.put(
           WalletInfo.createNew(
@@ -71,7 +81,7 @@ void main() {
           .cast<List<dynamic>>();
       final path = p.join(dir.path, 'restored');
       const password = 'ephemeral';
-      final phase = Platform.environment['STACK_STAGE_ACTION'] ?? 'check';
+
       var native = phase == 'view'
           ? await w.getRestoredFromViewKeyWallet(
               path: path,
@@ -351,5 +361,218 @@ void main() {
     },
     skip: !const bool.fromEnvironment('TEST_MONERO_ACCOUNTS_LIVE'),
     timeout: const Timeout(Duration(minutes: 10)),
+  );
+}
+
+/// Opt-in, read-only stagenet check. Both wallets scan the same chain tip.
+/// The balance and history are deliberately absent from the backup.
+Future<void> _fundedBackup(Map<String, dynamic> fixture) async {
+  if (Platform.environment.containsKey('STACK_STAGE_BROADCAST')) {
+    fail('Run the backup check without broadcast permission');
+  }
+  const port = 39881;
+  final app = await setUpMoneroBackup(daemonPort: port);
+  final height = fixture['height'] as int;
+  final addresses = (fixture['addresses'] as List<dynamic>)
+      .cast<List<dynamic>>();
+  final coin = Monero(CryptoCurrencyNetwork.stage);
+  final isar = app.db.isar;
+
+  Future<MoneroWallet> restore(Map<String, dynamic> data) async {
+    final state = app.state();
+    final ok = await SWB.restoreStackWalletJSON(
+      await app.roundTrip(data),
+      state,
+      app.secure,
+      app.shop,
+    );
+    expect(ok == true && state.succeeded, isTrue, reason: 'SWB import');
+    final wallet = state.wallets.single as MoneroWallet;
+    expect(wallet.info.coin == coin, isTrue);
+    expect(wallet.info.restoreHeight == height, isTrue);
+    expect(wallet.accountSession.source, isNull);
+    final native = wallet.wallet!;
+    expect(
+      (await csMonero.getAddress(native)) == addresses.first.first,
+      isTrue,
+    );
+    await csMonero.connect(
+      native,
+      daemonAddress: '127.0.0.1:$port',
+      trusted: false,
+    );
+    await csMonero.startSyncing(native);
+    addTearDown(() => csMonero.stopSyncing(native));
+    return wallet;
+  }
+
+  Future<int?> tip(MoneroWallet wallet) async {
+    final native = wallet.wallet!;
+    final h = await csMonero.getSyncHeights(native);
+    if (h.nodeHeight <= height ||
+        h.syncHeight != h.nodeHeight ||
+        !await csMonero.isSynced(native)) {
+      return null;
+    }
+    return h.syncHeight;
+  }
+
+  Future<List<TransactionV2>> history(MoneroWallet wallet) =>
+      isar.transactionV2s.where().walletIdEqualTo(wallet.walletId).findAll();
+
+  // wallet2 can briefly report synchronized during a rescan. Wait for the
+  // fixture's actual incoming transaction and an unchanged tip at both ends
+  // of the read. A new block or an unconfirmed payment means retry.
+  Future<int> reconcile(List<MoneroWallet> wallets) async {
+    for (var i = 0; i < 220; i++) {
+      if (i > 0) await Future<void>.delayed(const Duration(seconds: 2));
+      final before = await tip(wallets.first);
+      if (before == null) continue;
+      var stable = true;
+      for (final w in wallets) {
+        if (await tip(w) != before) {
+          stable = false;
+          break;
+        }
+        await w.refreshAccounts();
+        await w.updateTransactions();
+        await w.updateBalance();
+        final rows = await history(w);
+        if (rows.isEmpty ||
+            rows.any((tx) => (tx.height ?? 0) <= 0) ||
+            w.accountSession.accounts.length < 2 ||
+            await tip(w) != before) {
+          stable = false;
+          break;
+        }
+      }
+      if (stable && await tip(wallets.first) == before) return before;
+    }
+    fail('Funded wallets did not synchronize at a common confirmed tip');
+  }
+
+  final seed = await SWB.createStackWalletJSON(secureStorage: app.secure);
+  seed['wallets'] = [
+    {
+      'id': 'funded-stage',
+      'name': 'Stagenet',
+      'coinName': coin.identifier,
+      'mnemonic': fixture['mnemonic'] as String,
+      'restoreHeight': height,
+    },
+  ];
+  final source = await restore(seed);
+  await reconcile([source]);
+  await source.checkReceivingAddressForTransactions();
+  final selected = source.accountSession.accounts[1].ref;
+  await source.renameAccount(selected, 'Operations');
+  source.accountSession.select(selected);
+  await source.generateNewReceivingAddress();
+  final issued = (await source.getCurrentReceivingAddress())!;
+  final unused = await source.createAccount('Unused');
+  await source.hideAccount(unused, true);
+  final saved = source.accountSession.source!;
+  final exported = await SWB.createStackWalletJSON(secureStorage: app.secure);
+  final record = (exported['wallets'] as List).single as Map;
+  expect(record.containsKey('cachedBalanceString'), isFalse);
+  final restored = await restore(exported);
+  expect(restored.walletId == source.walletId, isFalse);
+  expect(identical(source.wallet, restored.wallet), isFalse);
+  expect(() => restored.accountSession.requireSource(saved), throwsStateError);
+  final commonHeight = await reconcile([source, restored]);
+  expect(restored.accountSession.source, isNull);
+  expect(() => restored.requireSpendAccount(saved), throwsStateError);
+  expect(() => restored.requireSpendAccount(null), throwsStateError);
+  expect(source.accountSession.requireSource(saved) == selected, isTrue);
+  final original = await history(source);
+  expect(
+    original.any(
+      (tx) => (tx.activityFor(selected)?.credit ?? BigInt.zero) > BigInt.zero,
+    ),
+    isTrue,
+    reason: 'funded secondary account',
+  );
+  final copy = await history(restored);
+  final byId = {for (final t in copy) t.txid: t};
+  expect(copy.length, original.length);
+  expect(byId.length, copy.length);
+  expect(original.map((tx) => tx.txid).toSet().length, original.length);
+  for (final tx in original) {
+    final other = byId[tx.txid];
+    expect(other != null, isTrue, reason: 'missing confirmed transaction');
+    expect(other!.height, tx.height);
+    expect(other.type, tx.type);
+    expect(
+      other.getFee(fractionDigits: 12).raw == tx.getFee(fractionDigits: 12).raw,
+      isTrue,
+    );
+    expect(other.activityFor(selected), isNull);
+  }
+
+  final before = await csMonero.getAccounts(source.wallet!);
+  final after = await csMonero.getAccounts(restored.wallet!);
+  expect(before.length, after.length);
+  expect(restored.accountSession.accounts.length, before.length);
+  var total = BigInt.zero;
+  var unlocked = BigInt.zero;
+  for (var i = 0; i < before.length; i++) {
+    final a = source.accountSession.accounts[i];
+    final b = restored.accountSession.accounts[i];
+    expect(
+      a.ref.accountId == b.ref.accountId && b.ref.walletId == restored.walletId,
+      isTrue,
+    );
+    expect(a.label == b.label && b.label == after[i].label, isTrue);
+    expect(a.hidden, b.hidden);
+    expect(a.receivingAddress == b.receivingAddress, isTrue);
+    expect(before[i] == after[i], isTrue, reason: 'native account $i');
+    expect(b.balance.total.raw == after[i].balance, isTrue);
+    expect(b.balance.spendable.raw == after[i].unlockedBalance, isTrue);
+    var net = BigInt.zero;
+    for (final tx in original) {
+      final left = tx.activityFor(a.ref);
+      final right = byId[tx.txid]!.activityFor(b.ref);
+      expect(
+        left?.credit == right?.credit &&
+            left?.debit == right?.debit &&
+            left?.fee == right?.fee,
+        isTrue,
+        reason: 'account $i activity',
+      );
+      net += right?.net ?? BigInt.zero;
+    }
+    expect(net == after[i].balance, isTrue, reason: 'account $i history');
+    total += net;
+    unlocked += after[i].unlockedBalance;
+  }
+  expect(
+    total > BigInt.zero,
+    isTrue,
+    reason: 'requires funded stagenet wallet',
+  );
+  for (final w in [source, restored]) {
+    expect(w.info.cachedBalance.total.raw == total, isTrue);
+    expect(w.info.cachedBalance.spendable.raw == unlocked, isTrue);
+  }
+  final session = restored.accountSession;
+  expect(session.accounts.last.hidden, isTrue);
+  expect(session.accounts.last.label, 'Unused');
+  expect(session.accounts[1].label, 'Operations');
+  session.select(session.accounts[1].ref);
+  expect(restored.requireSpendAccount(session.source), 1);
+  expect(() => restored.requireSpendAccount(saved), throwsStateError);
+  final current = (await restored.getCurrentReceivingAddress())!;
+  expect(current.value == issued.value, isTrue);
+  expect(current.derivationIndex, issued.derivationIndex);
+  expect(current.derivationIndex + 1, after[1].addressCount);
+  expect(
+    (await tip(source)) == commonHeight &&
+        (await tip(restored)) == commonHeight,
+    isTrue,
+  );
+  // ignore: avoid_print
+  print(
+    'STAGE backup height=$commonHeight '
+    'accounts=${after.length} rows=${copy.length}',
   );
 }
