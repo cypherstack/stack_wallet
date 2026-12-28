@@ -72,6 +72,10 @@ final class AccountSession extends ChangeNotifier {
   List<WalletAccount> get accounts => _accounts;
   AccountSource? _source;
   AccountSource? get source => _source;
+  // Native handles can outlive their UI session. Ignore refreshes that
+  // started before the last reset, even on the same handle.
+  int _generation = 0;
+  int get generation => _generation;
   bool _initial = true;
   bool _automatic = false;
 
@@ -132,6 +136,7 @@ final class AccountSession extends ChangeNotifier {
   }
 
   void invalidate() {
+    _generation++;
     _initial = true;
     _automatic = false;
     _source = null;

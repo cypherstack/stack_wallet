@@ -499,23 +499,41 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
 
   @override
   Future<void> updateBalance({bool shouldUpdateUtxos = true}) async {
+    final generation = accountSession.generation;
     if (shouldUpdateUtxos) {
       await updateUTXOs();
     }
 
-    await refreshAccounts();
+    if (generation == accountSession.generation && !_exited) {
+      await refreshAccounts();
+    }
   }
 
+  bool get _exited =>
+      identical(wallet, _loaded) && accountSession.accounts.isEmpty;
+
   @override
-  Future<void> refreshAccounts() => _accountLock.protect(_refreshAccounts);
+  Future<void> refreshAccounts() {
+    final generation = accountSession.generation;
+    return _accountLock.protect(() async {
+      if (generation == accountSession.generation) await _refreshAccounts();
+    });
+  }
 
   Future<void> _refreshAccounts() async {
+    var generation = accountSession.generation;
     final native = wallet;
     if (native == null) return;
     var rows = await accountApi.getAccounts(native);
+    if (generation != accountSession.generation || !identical(native, wallet)) {
+      return;
+    }
     if (rows.isEmpty) throw StateError('No native accounts');
     if (!identical(native, _loaded)) {
-      if (_loaded != null) accountSession.invalidate();
+      if (_loaded != null) {
+        accountSession.invalidate();
+        generation = accountSession.generation;
+      }
       _hidden.clear();
       _cursors.clear();
       _labels.clear();
@@ -615,7 +633,9 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
         ),
       );
     }
-    if (!identical(wallet, native)) return;
+    if (generation != accountSession.generation || !identical(wallet, native)) {
+      return;
+    }
     // Never write a snapshot that backup replay would reject. A larger
     // native wallet stays readable, but must not silently lose metadata.
     final size = rows.fold(0, (sum, r) => sum + r.addressCount);
@@ -658,7 +678,9 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
         );
       }
     });
-    if (!identical(wallet, native)) return;
+    if (generation != accountSession.generation || !identical(wallet, native)) {
+      return;
+    }
     _loaded = native;
     accountSession.replace(accounts);
   }
@@ -800,27 +822,35 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
   }
 
   Future<void> checkReceivingAddressForTransactions() async {
-    if (wallet == null || info.otherData[WalletInfoKeys.reuseAddress] == true) {
+    if (wallet == null ||
+        _exited ||
+        info.otherData[WalletInfoKeys.reuseAddress] == true) {
       return;
     }
+    final generation = accountSession.generation;
+    final native = wallet!;
+    bool active() =>
+        generation == accountSession.generation && identical(native, wallet);
     await _accountLock.protect(() async {
-      final native = wallet!;
+      if (!active()) return;
       final highest = <int, int>{};
       for (final tx in await accountApi.getAllTxs(native, refresh: true)) {
         if (tx.isSpend || tx.isFailed || tx.addressIndexes.isEmpty) continue;
         final i = tx.accountIndex;
         highest[i] = max(highest[i] ?? -1, tx.addressIndexes.reduce(max));
       }
+      if (!active()) return;
       final rows = await accountApi.getAccounts(native);
       var size = rows.fold(0, (s, r) => s + r.addressCount);
       for (final row in rows) {
+        if (!active()) return;
         if ((highest[row.index] ?? -1) >= row.addressCount - 1) {
           if (size >= AccountMetadata.maxAddresses) break;
           await accountApi.createSubaddress(native, row.index, '');
           size++;
         }
       }
-      await _refreshAccounts();
+      if (active()) await _refreshAccounts();
     });
   }
 }

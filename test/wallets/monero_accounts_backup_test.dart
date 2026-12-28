@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -17,11 +18,24 @@ import 'package:stackwallet/wallets/wallet/intermediate/cryptonote_accounts.dart
 import 'package:stackwallet/wl_gen/interfaces/cs_monero_interface.dart';
 
 import '../support/isar_test_utils.dart';
+import 'support/xelis_test_fakes.dart' show SessionPrefs;
 
 class _TestWallet extends MoneroWallet {
   _TestWallet(this.walletId) : super(CryptoCurrencyNetwork.stage);
   @override
   final String walletId;
+  final reading = Completer<void>();
+  Completer<void>? hold;
+
+  @override
+  Future<Address> addressFor({required int index, int account = 0}) async {
+    final address = await super.addressFor(index: index, account: account);
+    if (hold != null) {
+      if (!reading.isCompleted) reading.complete();
+      await hold!.future;
+    }
+    return address;
+  }
 }
 
 void main() {
@@ -156,6 +170,23 @@ void main() {
             .every((a) => a.id != Isar.autoIncrement),
         isTrue,
       );
+
+      // An old refresh cannot restore a closed session even though exit()
+      // keeps the same wallet2 handle for a subsequent reopen.
+      old.prefs = SessionPrefs();
+      old.hold = Completer<void>();
+      final refresh = old.refreshAccounts();
+      await old.reading.future;
+      await old.exit();
+      old.hold!.complete();
+      await refresh;
+      expect(old.accountSession.accounts, isEmpty);
+      expect(old.accountSession.source, isNull);
+      await old.updateBalance(shouldUpdateUtxos: false);
+      expect(old.accountSession.accounts, isEmpty);
+      await old.refreshAccounts();
+      expect(old.accountSession.accounts, hasLength(3));
+      expect(old.accountSession.source, isNull);
     },
     skip: !const bool.fromEnvironment('TEST_NATIVE_MONERO'),
     timeout: const Timeout(Duration(minutes: 3)),
