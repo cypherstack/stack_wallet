@@ -22,6 +22,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app_config.dart';
 import '../../models/exchange/change_now/cn_exchange_transaction_status.dart';
 import '../../models/isar/models/blockchain_data/transaction.dart';
+import '../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../models/isar/stack_theme.dart';
 import '../../notifications/show_flush_bar.dart';
 import '../../providers/global/trades_service_provider.dart';
@@ -47,6 +48,7 @@ import '../../utilities/format.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
+import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -59,6 +61,8 @@ import '../../widgets/rounded_white_container.dart';
 import '../../widgets/stack_dialog.dart';
 import '../wallet_view/transaction_views/edit_note_view.dart';
 import '../wallet_view/transaction_views/transaction_details_view.dart' as tdv;
+import '../wallet_view/transaction_views/tx_v2/transaction_v2_details_view.dart'
+    show TransactionV2DetailsView;
 import 'edit_trade_note_view.dart';
 import 'send_from_view.dart';
 
@@ -76,7 +80,7 @@ class TradeDetailsView extends ConsumerStatefulWidget {
 
   final String tradeId;
   final ClipboardInterface clipboard;
-  final Transaction? transactionIfSentFromStack;
+  final WalletTransaction? transactionIfSentFromStack;
   final String? walletId;
   final String? walletName;
 
@@ -87,7 +91,7 @@ class TradeDetailsView extends ConsumerStatefulWidget {
 class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
   late final String tradeId;
   late final ClipboardInterface clipboard;
-  late final Transaction? transactionIfSentFromStack;
+  late final WalletTransaction? transactionIfSentFromStack;
   late final String? walletId;
 
   @override
@@ -218,13 +222,13 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
       condition: !isDesktop,
       builder: (child) => Background(
         child: Scaffold(
-          backgroundColor: Theme.of(
-            context,
-          ).extension<StackColors>()!.background,
+          backgroundColor: Theme.of(context)
+              .extension<StackColors>()!
+              .background,
           appBar: AppBar(
-            backgroundColor: Theme.of(
-              context,
-            ).extension<StackColors>()!.background,
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .background,
             leading: AppBarBackButton(
               onPressed: () async {
                 Navigator.of(context).pop();
@@ -259,13 +263,14 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   RoundedWhiteContainer(
-                    borderColor: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.backgroundAppBar,
+                    borderColor: Theme.of(context)
+                        .extension<StackColors>()!
+                        .backgroundAppBar,
                     padding: const EdgeInsets.all(0),
                     child: ListView(
                       primary: false,
                       shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
                       children: children,
                     ),
                   ),
@@ -315,9 +320,9 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
               child: Container(
                 decoration: isDesktop
                     ? BoxDecoration(
-                        color: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.backgroundAppBar,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .backgroundAppBar,
                         borderRadius: BorderRadius.vertical(
                           top: Radius.circular(
                             Constants.size.circularBorderRadius,
@@ -373,19 +378,24 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                                 final amount = sendAmount.toAmount(
                                   fractionDigits: coin.fractionDigits,
                                 );
+                                // Already ends in the user's display unit
+                                // (e.g. BTC, mBTC or sats).
                                 text = ref
                                     .watch(pAmountFormatter(coin))
                                     .format(amount);
                               } catch (_) {
-                                text = sendAmount.toStringAsFixed(
+                                final value = sendAmount.toStringAsFixed(
                                   trade.payInCurrency.toLowerCase() == "xmr"
                                       ? 12
                                       : 8,
                                 );
+                                final ticker = trade.payInCurrency
+                                    .toUpperCase();
+                                text = "$value $ticker";
                               }
 
                               return SelectableText(
-                                "-$text ${trade.payInCurrency.toUpperCase()}",
+                                "-$text",
                                 style: STextStyles.itemSubtitle(context),
                               );
                             },
@@ -436,9 +446,9 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                   SelectableText(
                     trade.status,
                     style: STextStyles.itemSubtitle(context).copyWith(
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.colorForStatus(trade.status),
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .colorForStatus(trade.status),
                     ),
                   ),
                 ],
@@ -453,9 +463,9 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                     : const EdgeInsets.all(12),
                 color: isDesktop
                     ? Theme.of(context).extension<StackColors>()!.popupBG
-                    : Theme.of(
-                        context,
-                      ).extension<StackColors>()!.warningBackground,
+                    : Theme.of(context)
+                          .extension<StackColors>()!
+                          .warningBackground,
                 child: ConditionalParent(
                   condition: isDesktop,
                   builder: (child) => Column(
@@ -481,9 +491,9 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                                     STextStyles.desktopTextExtraExtraSmall(
                                       context,
                                     ).copyWith(
-                                      color: Theme.of(
-                                        context,
-                                      ).extension<StackColors>()!.textDark,
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textDark,
                                     ),
                               ),
                             ],
@@ -500,34 +510,32 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                       text:
                           "You must send at least ${sendAmount.toStringAsFixed(trade.payInCurrency.toLowerCase() == "xmr" ? 12 : 8)} ${trade.payInCurrency.toUpperCase()}. ",
                       style: isDesktop
-                          ? STextStyles.desktopTextExtraExtraSmall(
-                              context,
-                            ).copyWith(
-                              color: Theme.of(
-                                context,
-                              ).extension<StackColors>()!.accentColorRed,
-                            )
+                          ? STextStyles.desktopTextExtraExtraSmall(context)
+                                .copyWith(
+                                  color: Theme.of(context)
+                                      .extension<StackColors>()!
+                                      .accentColorRed,
+                                )
                           : STextStyles.label(context).copyWith(
-                              color: Theme.of(
-                                context,
-                              ).extension<StackColors>()!.warningForeground,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .warningForeground,
                             ),
                       children: [
                         TextSpan(
                           text:
                               "If you send less than ${sendAmount.toStringAsFixed(trade.payInCurrency.toLowerCase() == "xmr" ? 12 : 8)} ${trade.payInCurrency.toUpperCase()}, your transaction may not be converted and it may not be refunded.",
                           style: isDesktop
-                              ? STextStyles.desktopTextExtraExtraSmall(
-                                  context,
-                                ).copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.accentColorRed,
-                                )
+                              ? STextStyles.desktopTextExtraExtraSmall(context)
+                                    .copyWith(
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .accentColorRed,
+                                    )
                               : STextStyles.label(context).copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.warningForeground,
+                                  color: Theme.of(context)
+                                      .extension<StackColors>()!
+                                      .warningForeground,
                                 ),
                         ),
                       ],
@@ -548,16 +556,19 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                     Text("Sent from", style: STextStyles.itemSubtitle(context)),
                     const SizedBox(height: 4),
                     SelectableText(
-                      widget.walletName!,
+                      widget.walletName ?? ref.watch(pWalletName(walletId!)),
                       style: STextStyles.itemSubtitle12(context),
                     ),
                     const SizedBox(height: 10),
                     CustomTextButton(
                       text: "View transaction",
                       onTap: () {
-                        final coin = AppConfig.getCryptoCurrencyForTicker(
-                          trade.payInCurrency,
-                        )!;
+                        final tx = transactionIfSentFromStack!;
+                        final id = walletId!;
+                        final coin = ref.read(pWalletCoin(id));
+                        final name = tx is TransactionV2
+                            ? TransactionV2DetailsView.routeName
+                            : tdv.TransactionDetailsView.routeName;
 
                         if (isDesktop) {
                           Navigator.of(context).push(
@@ -565,26 +576,28 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                               DesktopDialog(
                                 maxHeight:
                                     MediaQuery.of(context).size.height - 64,
-                                maxWidth: 580,
-                                child: tdv.TransactionDetailsView(
-                                  coin: coin,
-                                  transaction: transactionIfSentFromStack!,
-                                  walletId: walletId!,
-                                ),
+                                maxWidth: tx is TransactionV2 ? 640 : 580,
+                                child: tx is TransactionV2
+                                    ? TransactionV2DetailsView(
+                                        transaction: tx,
+                                        coin: coin,
+                                        walletId: id,
+                                      )
+                                    : tdv.TransactionDetailsView(
+                                        transaction: tx as Transaction,
+                                        coin: coin,
+                                        walletId: id,
+                                      ),
                               ),
-                              const RouteSettings(
-                                name: tdv.TransactionDetailsView.routeName,
-                              ),
+                              RouteSettings(name: name),
                             ),
                           );
                         } else {
                           Navigator.of(context).pushNamed(
-                            tdv.TransactionDetailsView.routeName,
-                            arguments: Tuple3(
-                              transactionIfSentFromStack!,
-                              coin,
-                              walletId!,
-                            ),
+                            name,
+                            arguments: tx is TransactionV2
+                                ? (tx: tx, coin: coin, walletId: id)
+                                : Tuple3(tx as Transaction, coin, id),
                           );
                         }
                       },
@@ -670,9 +683,9 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                                       Assets.svg.copy,
                                       width: 12,
                                       height: 12,
-                                      color: Theme.of(
-                                        context,
-                                      ).extension<StackColors>()!.infoItemIcons,
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .infoItemIcons,
                                     ),
                                     const SizedBox(width: 4),
                                     Text(
@@ -766,9 +779,9 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                             Assets.svg.qrcode,
                             width: 12,
                             height: 12,
-                            color: Theme.of(
-                              context,
-                            ).extension<StackColors>()!.infoItemIcons,
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .infoItemIcons,
                           ),
                           const SizedBox(width: 4),
                           Text(
@@ -818,9 +831,9 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                                       Assets.svg.copy,
                                       width: 12,
                                       height: 12,
-                                      color: Theme.of(
-                                        context,
-                                      ).extension<StackColors>()!.infoItemIcons,
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .infoItemIcons,
                                     ),
                                     const SizedBox(width: 4),
                                     Text(
@@ -894,9 +907,9 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                                     Assets.svg.pencil,
                                     width: 10,
                                     height: 10,
-                                    color: Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.infoItemIcons,
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .infoItemIcons,
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
@@ -972,9 +985,9 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                                       Assets.svg.pencil,
                                       width: 10,
                                       height: 10,
-                                      color: Theme.of(
-                                        context,
-                                      ).extension<StackColors>()!.infoItemIcons,
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .infoItemIcons,
                                     ),
                                     const SizedBox(width: 4),
                                     Text(
@@ -1024,9 +1037,9 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                           ),
                           style: STextStyles.desktopTextExtraExtraSmall(context)
                               .copyWith(
-                                color: Theme.of(
-                                  context,
-                                ).extension<StackColors>()!.textDark,
+                                color: Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .textDark,
                               ),
                         ),
                     ],
@@ -1129,9 +1142,9 @@ class _TradeDetailsViewState extends ConsumerState<TradeDetailsView> {
                           },
                           child: SvgPicture.asset(
                             Assets.svg.copy,
-                            color: Theme.of(
-                              context,
-                            ).extension<StackColors>()!.infoItemIcons,
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .infoItemIcons,
                             width: 12,
                           ),
                         ),
