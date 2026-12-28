@@ -27,6 +27,7 @@ import '../../crypto_currency/interfaces/electrumx_currency_interface.dart';
 import '../../isar/models/wallet_info.dart';
 import '../../models/tx_data.dart';
 import '../intermediate/external_wallet.dart';
+import 'accounts_interface.dart';
 import 'electrumx_interface.dart';
 import 'mweb_fee_utils.dart';
 
@@ -532,6 +533,11 @@ mixin MwebInterface<T extends ElectrumXCurrencyInterface>
 
       final client = await _client;
 
+      if (this is AccountsInterface) {
+        (this as AccountsInterface).accountSession.requireSource(
+          txData.accountSource,
+        );
+      }
       final response = await client.broadcast(
         BroadcastRequest(rawTx: txData.raw!.toUint8ListFromHex),
       );
@@ -623,6 +629,9 @@ mixin MwebInterface<T extends ElectrumXCurrencyInterface>
   }
 
   Future<void> anonymizeAllMweb() async {
+    final source = this is AccountsInterface
+        ? (this as AccountsInterface).accountSession.source
+        : null;
     if (!info.isMwebEnabled) {
       Logging.instance.e(
         "Tried calling anonymizeAllMweb with mweb disabled for"
@@ -662,6 +671,7 @@ mixin MwebInterface<T extends ElectrumXCurrencyInterface>
       // TODO finish
       final txData = await prepareSend(
         txData: TxData(
+          accountSource: source,
           type: TxType.mwebPegIn,
           feeRateType: FeeRateType.average,
           recipients: [
@@ -675,7 +685,7 @@ mixin MwebInterface<T extends ElectrumXCurrencyInterface>
         ),
       );
 
-      await _confirmSendMweb(txData: txData);
+      await confirmSend(txData: txData);
     } catch (e, s) {
       Logging.instance.w(
         "Exception caught in anonymizeAllMweb(): ",
@@ -907,6 +917,7 @@ mixin MwebInterface<T extends ElectrumXCurrencyInterface>
         ]);
 
         await mainDB.updateOrPutAddresses(addressesToStore);
+        await discoverHdAccounts(root, canBatch: canBatch);
       });
 
       unawaited(refresh());

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show protected;
 import 'package:isar_community/isar.dart';
 
 import '../../../dto/ordinals/inscription_data.dart';
@@ -12,6 +15,7 @@ import '../../../utilities/logger.dart';
 import '../../crypto_currency/crypto_currency.dart';
 import '../../crypto_currency/interfaces/electrumx_currency_interface.dart';
 import '../../models/tx_data.dart';
+import 'accounts_interface.dart';
 import 'electrumx_interface.dart';
 
 mixin OrdinalsInterface<T extends ElectrumXCurrencyInterface>
@@ -238,6 +242,26 @@ mixin OrdinalsInterface<T extends ElectrumXCurrencyInterface>
     }
   }
 
+  // A user's explicit send of a known inscription can spend its automatic
+  // lock. Scope that exception to this prepare and the matching confirmation.
+  // A stale input copied into a separate payment carries no such authority.
+  final _ordinalApprovals = Expando<UTXO>();
+
+  @protected
+  bool approvesOrdinal(UTXO candidate) =>
+      identical(Zone.current[_ordinalApprovals], candidate);
+
+  @protected
+  Future<TxData> confirmWithOrdinal(
+    TxData draft,
+    Future<TxData> Function() confirm,
+  ) {
+    final recipients = draft.recipients;
+    final approved = recipients == null ? null : _ordinalApprovals[recipients];
+    if (approved == null) return confirm();
+    return runZoned(confirm, zoneValues: {_ordinalApprovals: approved});
+  }
+
   /// Build a transaction that sends the ordinal UTXO to [recipientAddress].
   ///
   /// Uses coin-control send-all from the single ordinal UTXO so the ordinal
@@ -248,6 +272,20 @@ mixin OrdinalsInterface<T extends ElectrumXCurrencyInterface>
     required String recipientAddress,
     FeeRateType feeRateType = FeeRateType.average,
   }) async {
+    final source = this is AccountsInterface
+        ? (this as AccountsInterface).accountSession.source
+        : null;
+    final ordinal = await mainDB.isar.ordinals
+        .where()
+        .filter()
+        .walletIdEqualTo(walletId)
+        .utxoTXIDEqualTo(ordinalUtxo.txid)
+        .utxoVOUTEqualTo(ordinalUtxo.vout)
+        .findFirst();
+    if (ordinalUtxo.isBlocked &&
+        (ordinal == null || ordinalUtxo.blockedReason != 'Ordinal')) {
+      throw StateError('This output is frozen');
+    }
     // Unblock only the copy explicitly selected for this send.
     final utxoForTx = ordinalUtxo.copyWith(isBlocked: false);
     final utxoValue = Amount(
@@ -256,6 +294,7 @@ mixin OrdinalsInterface<T extends ElectrumXCurrencyInterface>
     );
 
     final txData = TxData(
+      accountSource: source,
       feeRateType: feeRateType,
       recipients: [
         TxRecipient(
@@ -269,11 +308,16 @@ mixin OrdinalsInterface<T extends ElectrumXCurrencyInterface>
       ],
       utxos: {StandardInput(utxoForTx)},
       ignoreCachedBalanceChecks: true,
-      note:
-          "Send ordinal #${(await mainDB.isar.ordinals.where().filter().walletIdEqualTo(walletId).and().utxoTXIDEqualTo(ordinalUtxo.txid).and().utxoVOUTEqualTo(ordinalUtxo.vout).findFirst())?.inscriptionNumber ?? "unknown"}",
+      note: 'Send ordinal #${ordinal?.inscriptionNumber ?? "unknown"}',
     );
 
-    return await prepareSend(txData: txData);
+    if (!ordinalUtxo.isBlocked) return prepareSend(txData: txData);
+    final draft = await runZoned(
+      () => prepareSend(txData: txData),
+      zoneValues: {_ordinalApprovals: utxoForTx},
+    );
+    _ordinalApprovals[draft.recipients!] = utxoForTx;
+    return draft;
   }
 
   // =================== Overrides =============================================
