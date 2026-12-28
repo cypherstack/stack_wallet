@@ -368,7 +368,7 @@ mixin PaynymInterface<T extends PaynymCurrencyInterface>
   Future<bip32.BIP32> _getRootNode() async {
     return _cachedRootNode ??= await Bip32Utils.getBip32Root(
       (await getMnemonic()),
-      (await getMnemonicPassphrase()),
+      (await getBip39SeedPassphrase()),
       bip32.NetworkType(
         wif: networkType.wif,
         bip32: bip32.Bip32Type(
