@@ -17,6 +17,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:isar_community/isar.dart';
 
+import '../../../../providers/wallet/wallet_accounts.dart';
+import '../../../../wallets/models/account_activity.dart';
 import '../../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../../../models/isar/models/contact_entry.dart';
 import '../../../../models/isar/models/contract.dart';
@@ -200,9 +202,9 @@ class _AllTransactionsV2ViewState extends ConsumerState<AllTransactionsV2View> {
     contains |= tx.type.name.toLowerCase().contains(keyword);
 
     // check if date contains
-    contains |= Format.extractDateFrom(
-      tx.timestamp,
-    ).toLowerCase().contains(keyword);
+    contains |= Format.extractDateFrom(tx.timestamp)
+        .toLowerCase()
+        .contains(keyword);
 
     return contains;
   }
@@ -254,6 +256,9 @@ class _AllTransactionsV2ViewState extends ConsumerState<AllTransactionsV2View> {
 
   @override
   Widget build(BuildContext context) {
+    final scope = ref.watch(
+      pWalletAccounts(widget.walletId).select((s) => s?.source),
+    );
     final isDesktop = Util.isDesktop;
 
     return MasterScaffold(
@@ -268,17 +273,17 @@ class _AllTransactionsV2ViewState extends ConsumerState<AllTransactionsV2View> {
                   const SizedBox(width: 32),
                   AppBarIconButton(
                     size: 32,
-                    color: Theme.of(
-                      context,
-                    ).extension<StackColors>()!.textFieldDefaultBG,
+                    color: Theme.of(context)
+                        .extension<StackColors>()!
+                        .textFieldDefaultBG,
                     shadows: const [],
                     icon: SvgPicture.asset(
                       Assets.svg.arrowLeft,
                       width: 18,
                       height: 18,
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.topNavIconPrimary,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .topNavIconPrimary,
                     ),
                     onPressed: Navigator.of(context).pop,
                   ),
@@ -288,9 +293,9 @@ class _AllTransactionsV2ViewState extends ConsumerState<AllTransactionsV2View> {
               ),
             )
           : AppBar(
-              backgroundColor: Theme.of(
-                context,
-              ).extension<StackColors>()!.background,
+              backgroundColor: Theme.of(context)
+                  .extension<StackColors>()!
+                  .background,
               leading: AppBarBackButton(
                 onPressed: () async {
                   if (FocusScope.of(context).hasFocus) {
@@ -321,14 +326,14 @@ class _AllTransactionsV2ViewState extends ConsumerState<AllTransactionsV2View> {
                       key: const Key("transactionSearchFilterViewButton"),
                       size: 36,
                       shadows: const [],
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.background,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .background,
                       icon: SvgPicture.asset(
                         Assets.svg.filter,
-                        color: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.accentColorDark,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .accentColorDark,
                         width: 20,
                         height: 20,
                       ),
@@ -376,14 +381,13 @@ class _AllTransactionsV2ViewState extends ConsumerState<AllTransactionsV2View> {
                             });
                           },
                           style: isDesktop
-                              ? STextStyles.desktopTextExtraSmall(
-                                  context,
-                                ).copyWith(
-                                  color: Theme.of(context)
-                                      .extension<StackColors>()!
-                                      .textFieldActiveText,
-                                  height: 1.8,
-                                )
+                              ? STextStyles.desktopTextExtraSmall(context)
+                                    .copyWith(
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textFieldActiveText,
+                                      height: 1.8,
+                                    )
                               : STextStyles.field(context),
                           decoration:
                               standardInputDecoration(
@@ -438,9 +442,9 @@ class _AllTransactionsV2ViewState extends ConsumerState<AllTransactionsV2View> {
                       label: "Filter",
                       icon: SvgPicture.asset(
                         Assets.svg.filter,
-                        color: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.accentColorDark,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .accentColorDark,
                         width: 20,
                         height: 20,
                       ),
@@ -512,7 +516,12 @@ class _AllTransactionsV2ViewState extends ConsumerState<AllTransactionsV2View> {
                       if (snapshot.connectionState == ConnectionState.done &&
                           snapshot.hasData) {
                         final filtered = filter(
-                          transactions: snapshot.data!,
+                          transactions: scope == null
+                              ? snapshot.data!
+                              : snapshot.data!
+                                    .map((tx) => tx.forAccount(scope.ref))
+                                    .whereType<TransactionV2>()
+                                    .toList(),
                           filter: criteria,
                         );
 
@@ -779,9 +788,9 @@ class TransactionFilterOptionBarItem extends StatelessWidget {
       child: Container(
         height: 32,
         decoration: BoxDecoration(
-          color: Theme.of(
-            context,
-          ).extension<StackColors>()!.buttonBackSecondary,
+          color: Theme.of(context)
+              .extension<StackColors>()!
+              .buttonBackSecondary,
           borderRadius: BorderRadius.circular(1000),
         ),
         child: Padding(
@@ -797,9 +806,9 @@ class TransactionFilterOptionBarItem extends StatelessWidget {
                     label,
                     textAlign: TextAlign.center,
                     style: STextStyles.labelExtraExtraSmall(context).copyWith(
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.textDark,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .textDark,
                     ),
                   ),
                 ),
@@ -1019,9 +1028,9 @@ class _DesktopTransactionCardRowState
                   whatIsIt(_transaction, currentHeight),
                   style: STextStyles.desktopTextExtraExtraSmall(context)
                       .copyWith(
-                        color: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.textDark,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .textDark,
                       ),
                 ),
               ),
@@ -1052,9 +1061,9 @@ class _DesktopTransactionCardRowState
                       "$prefix$formattedAmount",
                       style: STextStyles.desktopTextExtraExtraSmall(context)
                           .copyWith(
-                            color: Theme.of(
-                              context,
-                            ).extension<StackColors>()!.textDark,
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .textDark,
                           ),
                     );
                   },
@@ -1080,9 +1089,9 @@ class _DesktopTransactionCardRowState
                 Assets.svg.circleInfo,
                 width: 20,
                 height: 20,
-                color: Theme.of(
-                  context,
-                ).extension<StackColors>()!.textSubtitle2,
+                color: Theme.of(context)
+                    .extension<StackColors>()!
+                    .textSubtitle2,
               ),
             ],
           ),

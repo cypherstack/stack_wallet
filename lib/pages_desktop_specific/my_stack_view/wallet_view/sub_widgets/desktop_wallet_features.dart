@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_svg/svg.dart';
 
+import '../../../../providers/wallet/wallet_accounts.dart';
 import '../../../../app_config.dart';
 import '../../../../models/keys/view_only_wallet_data.dart';
 import '../../../../notifications/show_flush_bar.dart';
@@ -242,7 +243,7 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
     }
 
     try {
-      if (wallet is MwebInterface && wallet.info.isMwebEnabled) {
+      if (wallet is MwebInterface && ref.read(pAccountMweb(widget.walletId))) {
         await wallet.anonymizeAllMweb();
       } else {
         await (wallet as FiroWallet).anonymizeAllSpark();
@@ -457,6 +458,7 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
     bool showExchange,
     bool showCoinControl,
     bool firoAdvanced,
+    bool allowWalletFeatures,
   ) {
     final coin = wallet.info.coin;
     final isViewOnly = wallet is ViewOnlyOptionInterface && wallet.isViewOnly;
@@ -465,7 +467,9 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
     return [
       if (!isViewOnly &&
           (coin is Firo ||
-              (wallet is MwebInterface && wallet.info.isMwebEnabled)))
+              (allowWalletFeatures &&
+                  wallet is MwebInterface &&
+                  wallet.info.isMwebEnabled)))
         (
           WalletFeature.anonymizeFunds,
           Assets.svg.recycle,
@@ -511,14 +515,17 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
           _onSparkCoinsPressed,
         ),
 
-      if (kDebugMode && !isViewOnly && wallet is MwebInterface)
+      if (kDebugMode &&
+          allowWalletFeatures &&
+          !isViewOnly &&
+          wallet is MwebInterface)
         (
           WalletFeature.mwebUtxos,
           Assets.svg.coinControl.gamePad,
           _onMwebUtxosPressed,
         ),
 
-      if (!isViewOnly && wallet is PaynymInterface)
+      if (allowWalletFeatures && !isViewOnly && wallet is PaynymInterface)
         (WalletFeature.paynym, Assets.svg.robotHead, _onPaynymPressed),
 
       if (wallet is OrdinalsInterface)
@@ -544,6 +551,9 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
   Widget build(BuildContext context) {
     final wallet = ref.watch(pWallets).getWallet(widget.walletId);
 
+    final allowWalletFeatures = ref.watch(
+      pAccountAllowsWalletFeatures(widget.walletId),
+    );
     final options = _getOptions(
       wallet,
       wallet is! FiroWallet &&
@@ -560,6 +570,7 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
       ref.watch(
         prefsChangeNotifierProvider.select((s) => s.advancedFiroFeatures),
       ),
+      allowWalletFeatures,
     );
 
     final isViewOnly = wallet is ViewOnlyOptionInterface && wallet.isViewOnly;
@@ -569,6 +580,7 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
       canGen = false;
     } else {
       final supportsMweb =
+          allowWalletFeatures &&
           wallet is MwebInterface &&
           !wallet.info.isViewOnly &&
           wallet.info.isMwebEnabled;
@@ -579,7 +591,8 @@ class _DesktopWalletFeaturesState extends ConsumerState<DesktopWalletFeatures> {
           supportsMweb);
     }
 
-    final showMwebOption = wallet is MwebInterface && !wallet.isViewOnly;
+    final showMwebOption =
+        allowWalletFeatures && wallet is MwebInterface && !wallet.isViewOnly;
 
     final extraOptions = [
       if (wallet is SparkInterface &&

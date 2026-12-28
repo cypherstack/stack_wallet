@@ -11,6 +11,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../providers/wallet/wallet_accounts.dart';
 import '../../../../models/balance.dart';
 import '../../../../models/isar/models/contract.dart';
 import '../../../../pages/wallet_view/sub_widgets/wallet_refresh_button.dart';
@@ -132,7 +133,7 @@ class _WDesktopWalletSummaryState extends ConsumerState<DesktopWalletSummary> {
           break;
 
         case BalanceType.public:
-          final balance = ref.watch(pWalletBalance(walletId));
+          final balance = ref.watch(pAccountDisplayBalance(walletId));
           balanceToShow = _showAvailable ? balance.spendable : balance.total;
           break;
       }
@@ -156,7 +157,7 @@ class _WDesktopWalletSummaryState extends ConsumerState<DesktopWalletSummary> {
         );
       } else {
         // Regular wallet balance.
-        balance = ref.watch(pWalletBalance(walletId));
+        balance = ref.watch(pAccountDisplayBalance(walletId));
       }
 
       balanceToShow = _showAvailable ? balance.spendable : balance.total;

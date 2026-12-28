@@ -16,6 +16,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:isar_community/isar.dart';
 import 'package:tuple/tuple.dart';
 
+import '../../providers/wallet/wallet_accounts.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
+import '../../wallets/models/account_activity.dart';
 import '../../db/isar/main_db.dart';
 import '../../models/isar/models/isar_models.dart';
 import '../../providers/global/locale_provider.dart';
@@ -42,6 +45,7 @@ import '../../widgets/icon_widgets/x_icon.dart';
 import '../../widgets/rounded_container.dart';
 import '../../widgets/rounded_white_container.dart';
 import '../../widgets/toggle.dart';
+import 'set_outputs_frozen.dart';
 import 'utxo_card.dart';
 import 'utxo_details_view.dart';
 
@@ -103,7 +107,14 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
   @override
   void initState() {
     if (widget.selectedUTXOs != null) {
-      _selectedAvailable.addAll(widget.selectedUTXOs!);
+      final accounts = ref.read(pWalletAccounts(widget.walletId));
+      _selectedAvailable.addAll(
+        widget.selectedUTXOs!.where(
+          (u) =>
+              accounts == null ||
+              (accounts.canSpend && u.accountRef == accounts.source!.ref),
+        ),
+      );
     }
     searchController.addListener(() {
       WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
@@ -120,15 +131,26 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
     super.dispose();
   }
 
+  AccountSource? _source;
   @override
   Widget build(BuildContext context) {
+    final accounts = ref.watch(pWalletAccounts(widget.walletId));
+    if (accounts != null) {
+      if (widget.type == CoinControlViewType.manage &&
+          _source?.ref == accounts.source?.ref) {
+        _source = accounts.source;
+      }
+      _source ??= accounts.source;
+      if (!accounts.canSpend || !identical(_source, accounts.source)) {
+        return Scaffold(
+          appBar: AppBar(),
+          body: const Center(
+            child: Text("Choose a spending account and reopen coin control."),
+          ),
+        );
+      }
+    }
     debugPrint("BUILD: $runtimeType");
-
-    final minConfirms = ref
-        .watch(pWallets)
-        .getWallet(widget.walletId)
-        .cryptoCurrency
-        .minConfirms;
 
     final coin = ref.watch(pWalletCoin(widget.walletId));
     final currentHeight = ref.watch(pWalletChainHeight(widget.walletId));
@@ -160,6 +182,15 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
         locale: locale,
         cryptoCurrency: coin,
       );
+    }
+
+    if (accounts != null) {
+      final source = accounts.source!.ref;
+      bool owned(int id) =>
+          MainDB.instance.isar.utxos.getSync(id)?.accountRef == source;
+      _list = _list?.where(owned).toList();
+      _map = _map?.map((key, ids) => MapEntry(key, ids.where(owned).toList()))
+        ?..removeWhere((_, ids) => ids.isEmpty);
     }
 
     return WillPopScope(
@@ -648,22 +679,20 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
                       child: SecondaryButton(
                         label: _showBlocked ? "Unfreeze" : "Freeze",
                         onPressed: () async {
-                          if (_showBlocked) {
-                            await MainDB.instance.putUTXOs(
-                              _selectedBlocked
-                                  .map((e) => e.copyWith(isBlocked: false))
-                                  .toList(),
-                            );
-                            _selectedBlocked.clear();
-                          } else {
-                            await MainDB.instance.putUTXOs(
-                              _selectedAvailable
-                                  .map((e) => e.copyWith(isBlocked: true))
-                                  .toList(),
-                            );
-                            _selectedAvailable.clear();
+                          final selected = _showBlocked
+                              ? _selectedBlocked
+                              : _selectedAvailable;
+                          if (await setOutputsFrozen(
+                                context,
+                                ref,
+                                selected,
+                                walletId: widget.walletId,
+                                source: accounts?.source,
+                                frozen: !_showBlocked,
+                              ) &&
+                              mounted) {
+                            setState(selected.clear);
                           }
-                          setState(() {});
                         },
                       ),
                     ),

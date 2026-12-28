@@ -17,14 +17,17 @@ import 'package:isar_community/isar.dart';
 import '../../db/isar/main_db.dart';
 import '../../models/isar/models/isar_models.dart';
 import '../../providers/global/wallets_provider.dart';
+import '../../providers/wallet/wallet_accounts.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
+import '../../wallets/models/account_activity.dart';
 import '../../wallets/wallet/impl/namecoin_wallet.dart';
 import '../../wallets/wallet/wallet.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -36,6 +39,7 @@ import '../../widgets/desktop/secondary_button.dart';
 import '../../widgets/icon_widgets/utxo_status_icon.dart';
 import '../../widgets/rounded_container.dart';
 import '../wallet_view/transaction_views/transaction_details_view.dart' as tdv;
+import 'set_outputs_frozen.dart';
 
 class UtxoDetailsView extends ConsumerStatefulWidget {
   const UtxoDetailsView({
@@ -64,9 +68,19 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
 
   bool _popWithRefresh = false;
 
-  Future<void> _toggleFreeze() async {
-    _popWithRefresh = true;
-    await MainDB.instance.putUTXO(utxo!.copyWith(isBlocked: !utxo!.isBlocked));
+  Future<void> _toggleFreeze(AccountSource? source) async {
+    final current = utxo;
+    if (current != null &&
+        await setOutputsFrozen(
+          context,
+          ref,
+          [current],
+          walletId: widget.walletId,
+          source: source,
+          frozen: !current.isBlocked,
+        )) {
+      _popWithRefresh = true;
+    }
   }
 
   bool _isConfirmed(UTXO utxo, int currentChainHeight, Wallet wallet) {
@@ -83,11 +97,7 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
 
   @override
   void initState() {
-    utxo =
-        MainDB.instance.isar.utxos
-            .where()
-            .idEqualTo(widget.utxoId)
-            .findFirstSync()!;
+    utxo = MainDB.instance.isar.utxos.getSync(widget.utxoId);
 
     streamUTXO = MainDB.instance.watchUTXO(id: widget.utxoId);
 
@@ -107,6 +117,42 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
 
   @override
   Widget build(BuildContext context) {
+    final accounts = ref.watch(pWalletAccounts(widget.walletId));
+    final source = accounts?.source;
+    bool visible(UTXO? row) =>
+        row != null &&
+        row.walletId == widget.walletId &&
+        (accounts == null ||
+            (accounts.canSpend && row.accountRef == source!.ref));
+
+    Widget unavailable() => Material(
+      child: Center(
+        child: TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Output unavailable. Close details.'),
+        ),
+      ),
+    );
+    if (!visible(utxo)) return unavailable();
+
+    // An edit dialog can outlive the selection or a concurrent freeze.
+    Future<void> edit({String? name, String? reason}) async {
+      if (!mounted || accounts?.isCurrent == false) return;
+      final db = MainDB.instance.isar;
+      await db.writeTxn(() async {
+        final live = await db.utxos.get(widget.utxoId);
+        if (!mounted ||
+            accounts?.isCurrent == false ||
+            live == null ||
+            live != utxo ||
+            !visible(live) ||
+            (reason != null && !live.isBlocked)) {
+          return;
+        }
+        await db.utxos.put(live.copyWith(name: name, blockedReason: reason));
+      });
+    }
+
     final coin = ref.watch(pWalletCoin(widget.walletId));
     final currentHeight = ref.watch(pWalletChainHeight(widget.walletId));
 
@@ -118,50 +164,50 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
 
     return ConditionalParent(
       condition: !isDesktop,
-      builder:
-          (child) => Background(
-            child: Scaffold(
-              backgroundColor:
-                  Theme.of(context).extension<StackColors>()!.background,
-              appBar: AppBar(
-                backgroundColor:
-                    Theme.of(context).extension<StackColors>()!.background,
-                leading: AppBarBackButton(
-                  onPressed: () {
-                    Navigator.of(
-                      context,
-                    ).pop(_popWithRefresh ? "refresh" : null);
-                  },
-                ),
-                title: Text(
-                  "Output details",
-                  style: STextStyles.navBarTitle(context),
-                ),
-              ),
-              body: SafeArea(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: SingleChildScrollView(
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minHeight: constraints.maxHeight,
-                          ),
-                          child: IntrinsicHeight(child: child),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
+      builder: (child) => Background(
+        child: Scaffold(
+          backgroundColor: Theme.of(context)
+              .extension<StackColors>()!
+              .background,
+          appBar: AppBar(
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .background,
+            leading: AppBarBackButton(
+              onPressed: () {
+                Navigator.of(context).pop(_popWithRefresh ? "refresh" : null);
+              },
+            ),
+            title: Text(
+              "Output details",
+              style: STextStyles.navBarTitle(context),
             ),
           ),
+          body: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: constraints.maxHeight,
+                      ),
+                      child: IntrinsicHeight(child: child),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
       child: StreamBuilder<UTXO?>(
         stream: streamUTXO,
         builder: (context, snapshot) {
-          if (snapshot.hasData) {
-            utxo = snapshot.data!;
+          if (snapshot.connectionState == ConnectionState.active) {
+            if (!visible(snapshot.data)) return unavailable();
+            utxo = snapshot.data;
           }
           return ConditionalParent(
             condition: isDesktop,
@@ -182,9 +228,8 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                         ),
                         DesktopDialogCloseButton(
                           onPressedOverride: () {
-                            Navigator.of(
-                              context,
-                            ).pop(_popWithRefresh ? "refresh" : null);
+                            Navigator.of(context)
+                                .pop(_popWithRefresh ? "refresh" : null);
                           },
                         ),
                       ],
@@ -203,10 +248,9 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                               child: RoundedContainer(
                                 padding: EdgeInsets.zero,
                                 color: Colors.transparent,
-                                borderColor:
-                                    Theme.of(context)
-                                        .extension<StackColors>()!
-                                        .textFieldDefaultBG,
+                                borderColor: Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .textFieldDefaultBG,
                                 child: child,
                               ),
                             ),
@@ -214,7 +258,7 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                             SecondaryButton(
                               buttonHeight: ButtonHeight.l,
                               label: utxo!.isBlocked ? "Unfreeze" : "Freeze",
-                              onPressed: _toggleFreeze,
+                              onPressed: () => _toggleFreeze(source),
                             ),
                           ],
                         ),
@@ -230,10 +274,9 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                 if (!isDesktop) const SizedBox(height: 10),
                 RoundedContainer(
                   padding: const EdgeInsets.all(12),
-                  color:
-                      isDesktop
-                          ? Colors.transparent
-                          : Theme.of(context).extension<StackColors>()!.popupBG,
+                  color: isDesktop
+                      ? Colors.transparent
+                      : Theme.of(context).extension<StackColors>()!.popupBG,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -242,14 +285,12 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                           if (isDesktop)
                             UTXOStatusIcon(
                               blocked: utxo!.isBlocked,
-                              status:
-                                  confirmed
-                                      ? UTXOStatusIconStatus.confirmed
-                                      : UTXOStatusIconStatus.unconfirmed,
-                              background:
-                                  Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.popupBG,
+                              status: confirmed
+                                  ? UTXOStatusIconStatus.confirmed
+                                  : UTXOStatusIconStatus.unconfirmed,
+                              background: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .popupBG,
                               selected: false,
                               width: 32,
                               height: 32,
@@ -274,16 +315,15 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                             ? "Available"
                             : "Unconfirmed",
                         style: STextStyles.w500_14(context).copyWith(
-                          color:
-                              utxo!.isBlocked
-                                  ? const Color(0xFF7FA2D4) // todo theme
-                                  : confirmed
-                                  ? Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.accentColorGreen
-                                  : Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.accentColorYellow,
+                          color: utxo!.isBlocked
+                              ? const Color(0xFF7FA2D4) // todo theme
+                              : confirmed
+                              ? Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .accentColorGreen
+                              : Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .accentColorYellow,
                         ),
                       ),
                     ],
@@ -291,14 +331,12 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                 ),
                 const _Div(),
                 RoundedContainer(
-                  padding:
-                      isDesktop
-                          ? const EdgeInsets.all(16)
-                          : const EdgeInsets.all(12),
-                  color:
-                      isDesktop
-                          ? Colors.transparent
-                          : Theme.of(context).extension<StackColors>()!.popupBG,
+                  padding: isDesktop
+                      ? const EdgeInsets.all(16)
+                      : const EdgeInsets.all(12),
+                  color: isDesktop
+                      ? Colors.transparent
+                      : Theme.of(context).extension<StackColors>()!.popupBG,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -309,20 +347,15 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                           Text(
                             "Label",
                             style: STextStyles.w500_14(context).copyWith(
-                              color:
-                                  Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.textSubtitle1,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .textSubtitle1,
                             ),
                           ),
                           SimpleEditButton(
                             editValue: utxo!.name,
                             editLabel: "label",
-                            onValueChanged: (newName) {
-                              MainDB.instance.putUTXO(
-                                utxo!.copyWith(name: newName),
-                              );
-                            },
+                            onValueChanged: (name) => edit(name: name),
                           ),
                         ],
                       ),
@@ -333,14 +366,12 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                 ),
                 const _Div(),
                 RoundedContainer(
-                  padding:
-                      isDesktop
-                          ? const EdgeInsets.all(16)
-                          : const EdgeInsets.all(12),
-                  color:
-                      isDesktop
-                          ? Colors.transparent
-                          : Theme.of(context).extension<StackColors>()!.popupBG,
+                  padding: isDesktop
+                      ? const EdgeInsets.all(16)
+                      : const EdgeInsets.all(12),
+                  color: isDesktop
+                      ? Colors.transparent
+                      : Theme.of(context).extension<StackColors>()!.popupBG,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -351,10 +382,9 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                           Text(
                             "Address",
                             style: STextStyles.w500_14(context).copyWith(
-                              color:
-                                  Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.textSubtitle1,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .textSubtitle1,
                             ),
                           ),
                           isDesktop
@@ -370,16 +400,12 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                 if (label != null && label!.value.isNotEmpty) const _Div(),
                 if (label != null && label!.value.isNotEmpty)
                   RoundedContainer(
-                    padding:
-                        isDesktop
-                            ? const EdgeInsets.all(16)
-                            : const EdgeInsets.all(12),
-                    color:
-                        isDesktop
-                            ? Colors.transparent
-                            : Theme.of(
-                              context,
-                            ).extension<StackColors>()!.popupBG,
+                    padding: isDesktop
+                        ? const EdgeInsets.all(16)
+                        : const EdgeInsets.all(12),
+                    color: isDesktop
+                        ? Colors.transparent
+                        : Theme.of(context).extension<StackColors>()!.popupBG,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -390,10 +416,9 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                             Text(
                               "Address label",
                               style: STextStyles.w500_14(context).copyWith(
-                                color:
-                                    Theme.of(
-                                      context,
-                                    ).extension<StackColors>()!.textSubtitle1,
+                                color: Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .textSubtitle1,
                               ),
                             ),
                             isDesktop
@@ -408,14 +433,12 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                   ),
                 const _Div(),
                 RoundedContainer(
-                  padding:
-                      isDesktop
-                          ? const EdgeInsets.all(16)
-                          : const EdgeInsets.all(12),
-                  color:
-                      isDesktop
-                          ? Colors.transparent
-                          : Theme.of(context).extension<StackColors>()!.popupBG,
+                  padding: isDesktop
+                      ? const EdgeInsets.all(16)
+                      : const EdgeInsets.all(12),
+                  color: isDesktop
+                      ? Colors.transparent
+                      : Theme.of(context).extension<StackColors>()!.popupBG,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -426,10 +449,9 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                           Text(
                             "Transaction ID",
                             style: STextStyles.w500_14(context).copyWith(
-                              color:
-                                  Theme.of(
-                                    context,
-                                  ).extension<StackColors>()!.textSubtitle1,
+                              color: Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .textSubtitle1,
                             ),
                           ),
                           isDesktop
@@ -444,14 +466,12 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                 ),
                 const _Div(),
                 RoundedContainer(
-                  padding:
-                      isDesktop
-                          ? const EdgeInsets.all(16)
-                          : const EdgeInsets.all(12),
-                  color:
-                      isDesktop
-                          ? Colors.transparent
-                          : Theme.of(context).extension<StackColors>()!.popupBG,
+                  padding: isDesktop
+                      ? const EdgeInsets.all(16)
+                      : const EdgeInsets.all(12),
+                  color: isDesktop
+                      ? Colors.transparent
+                      : Theme.of(context).extension<StackColors>()!.popupBG,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -459,10 +479,9 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                       Text(
                         "Confirmations",
                         style: STextStyles.w500_14(context).copyWith(
-                          color:
-                              Theme.of(
-                                context,
-                              ).extension<StackColors>()!.textSubtitle1,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .textSubtitle1,
                         ),
                       ),
                       const SizedBox(height: 4),
@@ -480,16 +499,14 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       RoundedContainer(
-                        padding:
-                            isDesktop
-                                ? const EdgeInsets.all(16)
-                                : const EdgeInsets.all(12),
-                        color:
-                            isDesktop
-                                ? Colors.transparent
-                                : Theme.of(
-                                  context,
-                                ).extension<StackColors>()!.popupBG,
+                        padding: isDesktop
+                            ? const EdgeInsets.all(16)
+                            : const EdgeInsets.all(12),
+                        color: isDesktop
+                            ? Colors.transparent
+                            : Theme.of(context)
+                                  .extension<StackColors>()!
+                                  .popupBG,
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -500,20 +517,16 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                                 Text(
                                   "Freeze reason",
                                   style: STextStyles.w500_14(context).copyWith(
-                                    color:
-                                        Theme.of(context)
-                                            .extension<StackColors>()!
-                                            .textSubtitle1,
+                                    color: Theme.of(context)
+                                        .extension<StackColors>()!
+                                        .textSubtitle1,
                                   ),
                                 ),
                                 SimpleEditButton(
                                   editValue: utxo!.blockedReason ?? "",
                                   editLabel: "freeze reason",
-                                  onValueChanged: (newReason) {
-                                    MainDB.instance.putUTXO(
-                                      utxo!.copyWith(blockedReason: newReason),
-                                    );
-                                  },
+                                  onValueChanged: (reason) =>
+                                      edit(reason: reason),
                                 ),
                               ],
                             ),
@@ -532,7 +545,7 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
                 if (!isDesktop)
                   SecondaryButton(
                     label: utxo!.isBlocked ? "Unfreeze" : "Freeze",
-                    onPressed: _toggleFreeze,
+                    onPressed: () => _toggleFreeze(source),
                   ),
                 if (!isDesktop) const SizedBox(height: 16),
               ],
@@ -545,7 +558,7 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
 }
 
 class _Div extends StatelessWidget {
-  const _Div({super.key});
+  const _Div();
 
   @override
   Widget build(BuildContext context) {

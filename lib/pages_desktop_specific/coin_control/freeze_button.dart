@@ -10,24 +10,32 @@
 
 import 'package:async/async.dart';
 import 'package:flutter/material.dart';
-import 'package:isar_community/isar.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../db/isar/main_db.dart';
 import '../../models/isar/models/blockchain_data/utxo.dart';
-import '../../utilities/logger.dart';
+import '../../pages/coin_control/set_outputs_frozen.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import '../../widgets/desktop/primary_button.dart';
 import 'utxo_row.dart';
 
-class FreezeButton extends StatefulWidget {
-  const FreezeButton({super.key, required this.selectedUTXOs});
+class FreezeButton extends ConsumerStatefulWidget {
+  const FreezeButton({
+    super.key,
+    required this.walletId,
+    required this.source,
+    required this.selectedUTXOs,
+  });
 
+  final String walletId;
+  final AccountSource? source;
   final Set<UtxoRowData> selectedUTXOs;
 
   @override
-  State<FreezeButton> createState() => _FreezeButtonState();
+  ConsumerState<FreezeButton> createState() => _FreezeButtonState();
 }
 
-class _FreezeButtonState extends State<FreezeButton> {
+class _FreezeButtonState extends ConsumerState<FreezeButton> {
   String _freezeLabelCache = "Freeze";
 
   String _freezeLabel(Set<UtxoRowData> dataSet) {
@@ -35,11 +43,8 @@ class _FreezeButtonState extends State<FreezeButton> {
 
     bool hasUnblocked = false;
     for (final data in dataSet) {
-      if (!MainDB.instance.isar.utxos
-          .where()
-          .idEqualTo(data.utxoId)
-          .findFirstSync()!
-          .isBlocked) {
+      final row = MainDB.instance.isar.utxos.getSync(data.utxoId);
+      if (row != null && !row.isBlocked) {
         hasUnblocked = true;
         break;
       }
@@ -49,43 +54,21 @@ class _FreezeButtonState extends State<FreezeButton> {
   }
 
   Future<void> _onFreezeStateButtonPressed() async {
-    final List<UTXO> utxosToUpdate = [];
-    switch (_freezeLabelCache) {
-      case "Freeze":
-        for (final e in widget.selectedUTXOs) {
-          final utxo =
-              MainDB.instance.isar.utxos
-                  .where()
-                  .idEqualTo(e.utxoId)
-                  .findFirstSync()!;
-          if (!utxo.isBlocked) {
-            utxosToUpdate.add(utxo.copyWith(isBlocked: true));
-          }
-        }
-        break;
-
-      case "Unfreeze":
-        for (final e in widget.selectedUTXOs) {
-          final utxo =
-              MainDB.instance.isar.utxos
-                  .where()
-                  .idEqualTo(e.utxoId)
-                  .findFirstSync()!;
-          if (utxo.isBlocked) {
-            utxosToUpdate.add(utxo.copyWith(isBlocked: false));
-          }
-        }
-        break;
-
-      default:
-        Logging.instance.f("Unknown utxo method name found in $runtimeType");
-        return;
-    }
-
-    // final update utxo set in db
-    if (utxosToUpdate.isNotEmpty) {
-      await MainDB.instance.putUTXOs(utxosToUpdate);
-    }
+    final freeze = _freezeLabelCache == "Freeze";
+    final rows = [
+      for (final data in widget.selectedUTXOs)
+        if (MainDB.instance.isar.utxos.getSync(data.utxoId) case final UTXO u
+            when u.isBlocked != freeze)
+          u,
+    ];
+    await setOutputsFrozen(
+      context,
+      ref,
+      rows,
+      walletId: widget.walletId,
+      source: widget.source,
+      frozen: freeze,
+    );
   }
 
   late Stream<UTXO?> bigStream;
@@ -103,7 +86,7 @@ class _FreezeButtonState extends State<FreezeButton> {
     bigStream.listen((event) {
       if (mounted) {
         WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
-          setState(() {});
+          if (mounted) setState(() {});
         });
       }
     });

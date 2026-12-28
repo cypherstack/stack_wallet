@@ -35,8 +35,11 @@ class MoneroWallet extends LibMoneroWallet
       return Amount.zeroWith(fractionDigits: cryptoCurrency.fractionDigits);
     }
 
+    final source = accountSession.source;
+    requireSpendAccount(source);
     int approximateFee = 0;
     await estimateFeeMutex.protect(() async {
+      requireSpendAccount(source);
       approximateFee = await csMonero.estimateFee(
         feeRate.toInt(),
         amount.raw,
@@ -44,6 +47,7 @@ class MoneroWallet extends LibMoneroWallet
       );
     });
 
+    requireSpendAccount(source);
     return Amount(
       rawValue: BigInt.from(approximateFee),
       fractionDigits: cryptoCurrency.fractionDigits,

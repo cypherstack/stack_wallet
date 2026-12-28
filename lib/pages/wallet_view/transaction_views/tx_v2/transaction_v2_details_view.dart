@@ -20,6 +20,8 @@ import 'package:isar_community/isar.dart';
 import 'package:tuple/tuple.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../providers/wallet/wallet_accounts.dart';
+import '../../../../wallets/models/account_activity.dart';
 import '../../../../models/isar/models/blockchain_data/transaction.dart';
 import '../../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../../../models/isar/models/contract.dart';
@@ -518,6 +520,28 @@ class _TransactionV2DetailsViewState
   @override
   Widget build(BuildContext context) {
     final currentHeight = ref.watch(pWalletChainHeight(walletId));
+    final accounts = ref.watch(pWalletAccounts(walletId));
+    final entries = <String>[];
+    if (accounts != null) {
+      final formatter = ref.watch(pAmountFormatter(coin));
+      for (final account in accounts.accounts) {
+        final activity = _transaction.activityFor(account.ref);
+        if (activity == null) continue;
+        final delta = activity.net;
+        final absolute = Amount(
+          rawValue: delta.abs(),
+          fractionDigits: coin.fractionDigits,
+        );
+        final sign = delta.isNegative
+            ? '−'
+            : delta == BigInt.zero
+            ? ''
+            : '+';
+        entries.add(
+          '${accountName(account)}  $sign${formatter.format(absolute)}',
+        );
+      }
+    }
 
     final String outputLabel;
 
@@ -1054,6 +1078,16 @@ class _TransactionV2DetailsViewState
                                   ],
                                 ),
                               ),
+                              if (entries.isNotEmpty) ...[
+                                isDesktop
+                                    ? const _Divider()
+                                    : const SizedBox(height: 12),
+                                _DetailItem(
+                                  label: 'Account changes including fees',
+                                  detail: entries.join('\n'),
+                                  vertical: true,
+                                ),
+                              ],
                               if (_sparkMemo != null)
                                 isDesktop
                                     ? const _Divider()

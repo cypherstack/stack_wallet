@@ -8,10 +8,13 @@
  *
  */
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../providers/wallet/wallet_accounts.dart';
 import '../../../app_config.dart';
 import '../../../models/exchange/incomplete_exchange.dart';
 import '../../../providers/providers.dart';
@@ -171,34 +174,35 @@ class _Step2ViewState extends ConsumerState<Step2View> {
       ticker: ticker,
     );
     if (tuple != null) {
-      if (model.receiveTicker.toLowerCase() ==
-          tuple.item2.ticker.toLowerCase()) {
-        if (canFill(model.receiveTicker)) {
-          ref
-              .read(pWallets)
-              .getWallet(tuple.item1)
-              .getCurrentReceivingAddress()
-              .then((value) {
-                _toController.text = value!.value;
-                model.recipientAddress = _toController.text;
-              });
-        }
-      } else {
-        if (model.sendTicker.toUpperCase() ==
-                tuple.item2.ticker.toUpperCase() &&
-            canFill(model.sendTicker)) {
-          ref
-              .read(pWallets)
-              .getWallet(tuple.item1)
-              .getCurrentReceivingAddress()
-              .then((value) {
-                _refundController.text = value!.value;
-                model.refundAddress = _refundController.text;
-              });
+      Future<void> fill({required bool recipient}) async {
+        final accounts = ref.read(pWalletAccounts(tuple.item1));
+        if (accounts != null && !accounts.canReceive) return;
+        final address =
+            accounts?.selected?.receivingAddress ??
+            (await ref
+                    .read(pWallets)
+                    .getWallet(tuple.item1)
+                    .getCurrentReceivingAddress())
+                ?.value;
+        if (!mounted || address == null || address.isEmpty) return;
+        if (recipient) {
+          _toController.text = address;
+          model.recipientAddress = address;
+        } else {
+          _refundController.text = address;
+          model.refundAddress = address;
         }
       }
-    }
 
+      final ticker = tuple.item2.ticker.toLowerCase();
+      if (model.receiveTicker.toLowerCase() == ticker &&
+          canFill(model.receiveTicker)) {
+        unawaited(fill(recipient: true));
+      } else if (model.sendTicker.toLowerCase() == ticker &&
+          canFill(model.sendTicker)) {
+        unawaited(fill(recipient: false));
+      }
+    }
     super.initState();
   }
 

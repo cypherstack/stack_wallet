@@ -10,6 +10,7 @@ import '../../providers/global/shopin_bit_service_provider.dart';
 import '../../providers/providers.dart';
 import '../../route_generator.dart';
 import '../../themes/stack_colors.dart';
+import '../../providers/wallet/wallet_accounts.dart';
 import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
@@ -262,6 +263,15 @@ class _ShopInBitConfirmSendViewState
 
   @override
   Widget build(BuildContext context) {
+    final accounts = ref.watch(pWalletAccounts(walletId));
+    final stale =
+        accounts != null &&
+        (!accounts.canSpend || accounts.source != widget.txData.accountSource);
+    final sourceName = stale
+        ? 'Account changed. Review this payment again.'
+        : accounts == null
+        ? ref.watch(pWalletName(walletId))
+        : "${ref.watch(pWalletName(walletId))} • ${accountName(accounts.selected!)}";
     final ticketNumber =
         ref.watch(pShopInBitTicket(apiTicketId)).asData?.value?.ticketNumber ??
         "";
@@ -461,7 +471,7 @@ class _ShopInBitConfirmSendViewState
                           child: PrimaryButton(
                             label: "Send",
                             buttonHeight: isDesktop ? ButtonHeight.l : null,
-                            onPressed: _confirmSend,
+                            onPressed: stale ? null : _confirmSend,
                           ),
                         ),
                       ],
@@ -513,7 +523,7 @@ class _ShopInBitConfirmSendViewState
                   Text(
                     widget.tokenContract != null
                         ? "${ref.watch(pWalletName(walletId))} (${widget.tokenContract!.symbol})"
-                        : ref.watch(pWalletName(walletId)),
+                        : sourceName,
                     style: STextStyles.itemSubtitle12(context),
                   ),
                 ],

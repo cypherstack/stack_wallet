@@ -20,6 +20,7 @@ import 'package:stackwallet/wallets/wallet/impl/epiccash_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/ethereum_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/firo_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/monero_wallet.dart';
+import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import 'package:stackwallet/wallets/wallet/impl/namecoin_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/solana_wallet.dart';
@@ -495,6 +496,21 @@ abstract class FakeSyncDependentFeeWallet<T extends CryptonoteCurrency>
 class FakeMoneroWallet extends FakeSyncDependentFeeWallet<Monero>
     implements MoneroWallet {
   FakeMoneroWallet() : super(TestMonero());
+
+  @override
+  late final accountSession = AccountSession(walletId)
+    ..replace([
+      WalletAccount(
+        ref: WalletAccountRef(walletId, '0'),
+        label: 'Primary',
+        balance: info.cachedBalance,
+        receivingAddress: 'address0',
+      ),
+    ]);
+
+  @override
+  Set<AccountOperation> get accountOperations =>
+      AccountOperation.values.toSet();
 
   @override
   bool get supportsMultiRecipient => true;

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -11,14 +10,8 @@ import 'package:stack_wallet_backup/generate_password.dart';
 
 import '../../../app_config.dart';
 import '../../../db/hive/db.dart';
-import '../../../models/balance.dart';
 import '../../../models/input.dart';
 import '../../../models/isar/models/blockchain_data/address.dart';
-import '../../../models/isar/models/blockchain_data/transaction.dart';
-import '../../../models/isar/models/blockchain_data/utxo.dart';
-import '../../../models/isar/models/blockchain_data/v2/input_v2.dart';
-import '../../../models/isar/models/blockchain_data/v2/output_v2.dart';
-import '../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
 import '../../../models/keys/cw_key_data.dart';
 import '../../../models/keys/view_only_wallet_data.dart';
 import '../../../models/node_model.dart';
@@ -31,17 +24,15 @@ import '../../../services/event_bus/events/global/updated_in_background_event.da
 import '../../../services/event_bus/events/global/wallet_sync_status_changed_event.dart';
 import '../../../services/event_bus/global_event_bus.dart';
 import '../../../services/tor_service.dart';
-import '../../../utilities/amount/amount.dart';
-import '../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/stack_file_system.dart';
 import '../../../wl_gen/interfaces/cs_monero_interface.dart';
 import '../../../wl_gen/interfaces/cs_salvium_interface.dart'
     show WrappedWallet;
 import '../../crypto_currency/intermediate/cryptonote_currency.dart';
-import '../../isar/models/wallet_info.dart';
-import '../../models/tx_data.dart';
+import 'cryptonote_accounts.dart';
 import '../wallet.dart';
+import '../wallet_mixin_interfaces/accounts_interface.dart';
 import '../wallet_mixin_interfaces/multi_address_interface.dart';
 import '../wallet_mixin_interfaces/sign_verify_interface.dart';
 import '../wallet_mixin_interfaces/view_only_option_interface.dart';
@@ -49,12 +40,20 @@ import 'cryptonote_wallet.dart';
 
 abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     extends CryptonoteWallet<T>
-    with ViewOnlyOptionInterface<T>
-    implements MultiAddressInterface<T>, SignVerifyInterface {
+    with ViewOnlyOptionInterface<T>, CryptonoteAccounts<T>
+    implements MultiAddressInterface<T>, SignVerifyInterface, AccountRecovery {
   @override
   int get isarTransactionVersion => 2;
 
+  @override
+  CsAccountApi get accountApi => csMonero;
+
   LibMoneroWallet(super.currency, this.compatType) {
+    _listenForTor();
+  }
+
+  void _listenForTor() {
+    if (_torStatusListener != null) return;
     final bus = GlobalEventBus.instance;
 
     // Listen for tor status changes.
@@ -84,29 +83,6 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
       event,
     ) async {
       await updateNode();
-    });
-
-    // Potentially dangerous hack. See comments in _startInit()
-    _startInit();
-  }
-  // cw based wallet listener to handle synchronization of utxo frozen states
-  late final StreamSubscription<List<UTXO>> _streamSub;
-  Future<void> _startInit() async {
-    // Delay required as `mainDB` is not initialized in constructor.
-    // This is a hack and could lead to a race condition.
-    Future.delayed(const Duration(seconds: 2), () {
-      _streamSub = mainDB.isar.utxos
-          .where()
-          .walletIdEqualTo(walletId)
-          .watch(fireImmediately: true)
-          .listen((utxos) async {
-            try {
-              await onUTXOsChanged(utxos);
-              await updateBalance(shouldUpdateUtxos: false);
-            } catch (e, s) {
-              Logging.instance.e("_startInit", error: e, stackTrace: s);
-            }
-          });
     });
   }
 
@@ -142,12 +118,10 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     }
   }
 
-  final prepareSendMutex = Mutex();
   final estimateFeeMutex = Mutex();
 
   bool _txRefreshLock = false;
   int _lastCheckedHeight = -1;
-  int _txCount = 0;
 
   Future<WrappedWallet> loadWallet({
     required String path,
@@ -198,6 +172,18 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
       throw Exception("Wallet not open");
     }
 
+    final source = accountSession.source;
+    final major = requireSpendAccount(source);
+    if (address.walletId != walletId ||
+        address.derivationIndex < 0 ||
+        (await addressFor(
+              index: address.derivationIndex,
+              account: major,
+            )).value !=
+            address.value) {
+      throw StateError('Address does not belong to the selected account');
+    }
+    requireSpendAccount(source);
     final signature = await csMonero.signMessage(
       wallet!,
       message: message,
@@ -205,8 +191,9 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     );
 
     // wallet2 returns an empty string on failure instead of throwing
+    requireSpendAccount(source);
     if (signature.isEmpty) {
-      throw Exception("Failed to sign message with ${address.value}");
+      throw Exception("Failed to sign message");
     }
 
     return signature;
@@ -231,6 +218,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   }
 
   void _setListener() {
+    _listenForTor();
     if (wallet != null && !csMonero.hasListeners(wallet!)) {
       csMonero.addListener(
         wallet!,
@@ -271,17 +259,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
       await updateNode();
     }
 
-    Address? currentAddress = await getCurrentReceivingAddress();
-    if (currentAddress == null) {
-      currentAddress = await addressFor(index: 0);
-      await mainDB.updateOrPutAddresses([currentAddress]);
-    }
-    if (info.cachedReceivingAddress != currentAddress.value) {
-      await info.updateReceivingAddress(
-        newAddress: currentAddress.value,
-        isar: mainDB.isar,
-      );
-    }
+    await refreshAccounts();
 
     if (wasNull) {
       try {
@@ -322,6 +300,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     await csMonero.save(wallet!);
   }
 
+  @override
   Future<Address> addressFor({required int index, int account = 0}) async {
     final address = await csMonero.getAddress(
       wallet!,
@@ -411,29 +390,31 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
           wordCount: wordCount,
           seedOffset: "", // default for non restored wallets for now
         );
+        // Creation only persists recovery material. Connecting, starting
+        // listeners and immediately closing this temporary handle can race
+        // wallet2 refresh. The long-lived wallet connects in open().
+        try {
+          await info.updateRestoreHeight(
+            newRestoreHeight: await csMonero.getRefreshFromBlockHeight(wallet),
+            isar: mainDB.isar,
+          );
 
-        await info.updateRestoreHeight(
-          newRestoreHeight: await csMonero.getRefreshFromBlockHeight(wallet),
-          isar: mainDB.isar,
-        );
-
-        // special case for xmr. Normally mnemonic + passphrase is saved
-        // before wallet.init() is called
-        await secureStorageInterface.write(
-          key: Wallet.mnemonicKey(walletId: walletId),
-          value: await csMonero.getSeed(wallet),
-        );
-        await secureStorageInterface.write(
-          key: Wallet.mnemonicPassphraseKey(walletId: walletId),
-          value: "",
-        );
-
-        this.wallet = wallet;
-        await updateNode();
-        await csMonero.close(wallet, save: true);
-        this.wallet = null;
-      } catch (e, s) {
-        Logging.instance.f("", error: e, stackTrace: s);
+          // special case for xmr. Normally mnemonic + passphrase is saved
+          // before wallet.init() is called
+          await secureStorageInterface.write(
+            key: Wallet.mnemonicKey(walletId: walletId),
+            value: await csMonero.getSeed(wallet),
+          );
+          await secureStorageInterface.write(
+            key: Wallet.mnemonicPassphraseKey(walletId: walletId),
+            value: "",
+          );
+        } finally {
+          await csMonero.close(wallet, save: true);
+        }
+      } catch (error) {
+        Logging.instance.e('Wallet creation failed (${error.runtimeType})');
+        rethrow;
       }
     }
 
@@ -441,11 +422,23 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   }
 
   @override
+  Future<void> recoverAccount({required int account, required int address}) =>
+      refreshMutex.protect(() async {
+        final native = wallet!;
+        await discardAccountDraft();
+        accountSession.select(null);
+        await extendAccountScan(account, address);
+        if (!identical(wallet, native)) throw StateError('Wallet closed');
+        await csMonero.rescanBlockchain(native);
+        await csMonero.startSyncing(native);
+      });
+
+  @override
   Future<void> recover({required bool isRescan}) async {
     if (isRescan) {
+      accountSession.invalidateDrafts();
       await refreshMutex.protect(() async {
-        // clear blockchain info
-        await mainDB.deleteWalletBlockchainData(walletId);
+        // Reconcile the refreshed snapshot without dropping local metadata.
 
         await csMonero.rescanBlockchain(wallet!);
         highestPercentCached = 0;
@@ -503,23 +496,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
 
           _setListener();
 
-          final newReceivingAddress =
-              await getCurrentReceivingAddress() ??
-              Address(
-                walletId: walletId,
-                derivationIndex: 0,
-                derivationPath: null,
-                value: await csMonero.getAddress(this.wallet!),
-                publicKey: [],
-                type: AddressType.cryptonote,
-                subType: AddressSubType.receiving,
-              );
-
-          await mainDB.updateOrPutAddresses([newReceivingAddress]);
-          await info.updateReceivingAddress(
-            newAddress: newReceivingAddress.value,
-            isar: mainDB.isar,
-          );
+          await refreshAccounts();
         } catch (e, s) {
           Logging.instance.f("", error: e, stackTrace: s);
           rethrow;
@@ -564,6 +541,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
 
   @override
   Future<void> updateNode() async {
+    accountSession.invalidateDrafts();
     _syncUpdateGeneration++;
     _pendingNodeSwitchPollGeneration = null;
     _pendingRefreshExitGeneration = null;
@@ -632,172 +610,17 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   }
 
   @override
-  Future<void> updateTransactions() async {
-    if (wallet == null) {
-      return;
-    }
-
-    final localTxids = await mainDB.isar.transactionV2s
-        .where()
-        .walletIdEqualTo(walletId)
-        .filter()
-        .heightGreaterThan(0)
-        .txidProperty()
-        .findAll();
-
-    final allTxids = await csMonero.getAllTxids(wallet!, refresh: true);
-
-    final txidsToFetch = allTxids.toSet().difference(localTxids.toSet());
-
-    if (txidsToFetch.isEmpty) {
-      return;
-    }
-
-    final transactions = await csMonero.getTxs(
-      wallet!,
-      txids: txidsToFetch,
-      refresh: false,
-    );
-
-    final allOutputs = await csMonero.getOutputs(
-      wallet!,
-      includeSpent: true,
-      refresh: true,
-    );
-
-    // final cachedTransactions =
-    // DB.instance.get<dynamic>(boxName: walletId, key: 'latest_tx_model')
-    // as TransactionData?;
-    // int latestTxnBlockHeight =
-    //     DB.instance.get<dynamic>(boxName: walletId, key: "storedTxnDataHeight")
-    //     as int? ??
-    //         0;
-    //
-    // final txidsList = DB.instance
-    //     .get<dynamic>(boxName: walletId, key: "cachedTxids") as List? ??
-    //     [];
-    //
-    // final Set<String> cachedTxids = Set<String>.from(txidsList);
-
-    // TODO: filter to skip cached + confirmed txn processing in next step
-    // final unconfirmedCachedTransactions =
-    //     cachedTransactions?.getAllTransactions() ?? {};
-    // unconfirmedCachedTransactions
-    //     .removeWhere((key, value) => value.confirmedStatus);
-    //
-    // if (cachedTransactions != null) {
-    //   for (final tx in allTxHashes.toList(growable: false)) {
-    //     final txHeight = tx["height"] as int;
-    //     if (txHeight > 0 &&
-    //         txHeight < latestTxnBlockHeight - MINIMUM_CONFIRMATIONS) {
-    //       if (unconfirmedCachedTransactions[tx["tx_hash"] as String] == null) {
-    //         allTxHashes.remove(tx);
-    //       }
-    //     }
-    //   }
-    // }
-
-    final List<TransactionV2> txns = [];
-
-    for (final tx in transactions) {
-      final associatedOutputs = allOutputs.where((e) => e.hash == tx.hash);
-      final List<InputV2> inputs = [];
-      final List<OutputV2> outputs = [];
-      TransactionType type;
-      if (!tx.isSpend) {
-        type = TransactionType.incoming;
-        for (final output in associatedOutputs) {
-          outputs.add(
-            OutputV2.isarCantDoRequiredInDefaultConstructor(
-              scriptPubKeyHex: "",
-              valueStringSats: output.value.toString(),
-              addresses: [output.address],
-              walletOwns: true,
-            ),
-          );
-        }
-      } else {
-        type = TransactionType.outgoing;
-        for (final output in associatedOutputs) {
-          inputs.add(
-            InputV2.isarCantDoRequiredInDefaultConstructor(
-              scriptSigHex: null,
-              scriptSigAsm: null,
-              sequence: null,
-              outpoint: null,
-              addresses: [output.address],
-              valueStringSats: output.value.toString(),
-              witness: null,
-              innerRedeemScriptAsm: null,
-              coinbase: null,
-              walletOwns: true,
-            ),
-          );
-        }
-      }
-
-      final txn = TransactionV2(
-        walletId: walletId,
-        blockHash: null, // not exposed via current cs_monero
-        hash: tx.hash,
-        txid: tx.hash,
-        timestamp: (tx.timeStamp.millisecondsSinceEpoch ~/ 1000),
-        height: tx.blockHeight,
-        inputs: inputs,
-        outputs: outputs,
-        version: -1, // not exposed via current cs_monero
-        type: type,
-        subType: TransactionSubType.none,
-        otherData: jsonEncode({
-          TxV2OdKeys.overrideFee: Amount(
-            rawValue: tx.fee,
-            fractionDigits: cryptoCurrency.fractionDigits,
-          ).toJsonString(),
-          TxV2OdKeys.moneroAmount: Amount(
-            rawValue: tx.amount,
-            fractionDigits: cryptoCurrency.fractionDigits,
-          ).toJsonString(),
-          TxV2OdKeys.moneroAccountIndex: tx.accountIndex,
-          TxV2OdKeys.isMoneroTransaction: true,
-        }),
-      );
-
-      txns.add(txn);
-    }
-
-    await mainDB.updateOrPutTransactionV2s(txns);
-  }
-
-  Future<Amount> get availableBalance async {
-    try {
-      return Amount(
-        rawValue: await csMonero.getUnlockedBalance(wallet!),
-        fractionDigits: cryptoCurrency.fractionDigits,
-      );
-    } catch (_) {
-      return info.cachedBalance.spendable;
-    }
-  }
-
-  Future<Amount> get totalBalance async {
-    try {
-      final full = await csMonero.getBalance(wallet!);
-
-      return Amount(
-        rawValue: full,
-        fractionDigits: cryptoCurrency.fractionDigits,
-      );
-    } catch (_) {
-      return info.cachedBalance.total;
-    }
-  }
-
-  @override
   Future<void> exit() async {
     _exitGeneration++;
     _syncUpdateGeneration++;
     _pendingNodeSwitchPollGeneration = null;
     _pendingRefreshExitGeneration = null;
+    await discardAccountDraft();
+    accountSession.invalidate();
+    unawaited(_torStatusListener?.cancel());
+    _torStatusListener = null;
+    unawaited(_torPreferenceListener?.cancel());
+    _torPreferenceListener = null;
     await super.exit();
     Logging.instance.i("exit called on monero $walletId!");
     if (wallet != null) {
@@ -927,53 +750,6 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     }
   }
 
-  final _utxosUpdateLock = Mutex();
-  Future<void> onUTXOsChanged(List<UTXO> utxos) async {
-    if (wallet == null) {
-      Logging.instance.w(
-        "onUTXOsChanged triggered while cs_monero wallet is null. If this "
-        "occurs while not in a monero wallet this warning can be "
-        "ignored.",
-      );
-      return;
-    }
-
-    await _utxosUpdateLock.protect(() async {
-      final cwUtxos = await csMonero.getOutputs(wallet!, refresh: true);
-
-      // bool changed = false;
-
-      for (final cw in cwUtxos) {
-        final match = utxos.where(
-          (e) =>
-              e.keyImage != null &&
-              e.keyImage!.isNotEmpty &&
-              e.keyImage == cw.keyImage,
-        );
-
-        if (match.isNotEmpty) {
-          final u = match.first;
-
-          if (u.isBlocked) {
-            if (!cw.isFrozen) {
-              await csMonero.freezeOutput(wallet!, cw.keyImage);
-              // changed = true;
-            }
-          } else {
-            if (cw.isFrozen) {
-              await csMonero.thawOutput(wallet!, cw.keyImage);
-              // changed = true;
-            }
-          }
-        }
-      }
-
-      // if (changed) {
-      //   await libMoneroWallet?.updateUTXOs();
-      // }
-    });
-  }
-
   void onNewTransaction() {
     // TODO: [prio=low] get rid of UpdatedInBackgroundEvent and move to
     // adding the v2 tx to the db which would update ui automagically since the
@@ -1053,39 +829,16 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   Future<void> _refreshTxDataHelper() async {
     if (_txRefreshLock) return;
     _txRefreshLock = true;
-
-    final _syncStatus = syncStatus;
-
-    if (_syncStatus != null &&
-        _syncStatus is lib_monero_compat.SyncingSyncStatus) {
-      final int blocksLeft = _syncStatus.blocksLeft;
-      final tenKChange = blocksLeft ~/ 10000;
-
-      // only refresh transactions periodically during a sync
-      if (_lastCheckedHeight == -1 || tenKChange < _lastCheckedHeight) {
-        _lastCheckedHeight = tenKChange;
-        await _refreshTxData();
+    try {
+      final status = syncStatus;
+      if (status is lib_monero_compat.SyncingSyncStatus) {
+        final window = status.blocksLeft ~/ 10000;
+        if (_lastCheckedHeight != -1 && window >= _lastCheckedHeight) return;
+        _lastCheckedHeight = window;
       }
-    } else {
-      await _refreshTxData();
-    }
-
-    _txRefreshLock = false;
-  }
-
-  Future<void> _refreshTxData() async {
-    await updateTransactions();
-    final count = await mainDB.getTransactions(walletId).count();
-
-    if (count > _txCount) {
-      _txCount = count;
-      await updateBalance();
-      GlobalEventBus.instance.fire(
-        UpdatedInBackgroundEvent(
-          "New transaction data found in $walletId ${info.name}!",
-          walletId,
-        ),
-      );
+      await updateTransactions();
+    } finally {
+      _txRefreshLock = false;
     }
   }
 
@@ -1116,82 +869,6 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
 
   @override
   FilterOperation? get receivingAddressFilterOperation => null;
-
-  @override
-  Future<bool> updateUTXOs() async {
-    final List<UTXO> outputArray = [];
-    final utxos = wallet == null
-        ? <CsOutput>[]
-        : await csMonero.getOutputs(wallet!, refresh: true);
-    for (final rawUTXO in utxos) {
-      if (!rawUTXO.spent) {
-        final current = await mainDB.isar.utxos
-            .where()
-            .walletIdEqualTo(walletId)
-            .filter()
-            .voutEqualTo(rawUTXO.vout)
-            .and()
-            .txidEqualTo(rawUTXO.hash)
-            .findFirst();
-        final tx = await mainDB.isar.transactionV2s
-            .where()
-            .walletIdEqualTo(walletId)
-            .filter()
-            .txidEqualTo(rawUTXO.hash)
-            .findFirst();
-
-        final otherDataMap = {
-          UTXOOtherDataKeys.keyImage: rawUTXO.keyImage,
-          UTXOOtherDataKeys.spent: rawUTXO.spent,
-        };
-
-        final utxo = UTXO(
-          address: rawUTXO.address,
-          walletId: walletId,
-          txid: rawUTXO.hash,
-          vout: rawUTXO.vout,
-          value: rawUTXO.value.toInt(),
-          name: current?.name ?? "",
-          isBlocked: current?.isBlocked ?? rawUTXO.isFrozen,
-          blockedReason: current?.blockedReason ?? "",
-          isCoinbase: rawUTXO.coinbase,
-          blockHash: "",
-          blockHeight:
-              tx?.height ?? (rawUTXO.height > 0 ? rawUTXO.height : null),
-          blockTime: tx?.timestamp,
-          otherData: jsonEncode(otherDataMap),
-        );
-
-        outputArray.add(utxo);
-      }
-    }
-
-    await mainDB.updateUTXOs(walletId, outputArray);
-
-    return true;
-  }
-
-  @override
-  Future<void> updateBalance({bool shouldUpdateUtxos = true}) async {
-    if (shouldUpdateUtxos) {
-      await updateUTXOs();
-    }
-
-    final total = await totalBalance;
-    final available = await availableBalance;
-
-    final balance = Balance(
-      total: total,
-      spendable: available,
-      blockedTotal: Amount(
-        rawValue: BigInt.zero,
-        fractionDigits: cryptoCurrency.fractionDigits,
-      ),
-      pendingSpendable: total - available,
-    );
-
-    await info.updateBalance(newBalance: balance, isar: mainDB.isar);
-  }
 
   @protected
   Future<void> runRefreshWithSyncStatusPoll({
@@ -1334,9 +1011,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
       Logging.instance.t(
         "$runtimeType refresh() await checkReceivingAddressForTransactions();",
       );
-      if (info.otherData[WalletInfoKeys.reuseAddress] != true) {
-        await checkReceivingAddressForTransactions();
-      }
+      await checkReceivingAddressForTransactions();
     },
     readHeights: csMonero.getSyncHeights,
     isSynced: csMonero.isSynced,
@@ -1344,105 +1019,6 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
 
   @override
   Future<void> refresh() => _refresh();
-
-  @override
-  Future<void> generateNewReceivingAddress() async {
-    try {
-      final currentReceiving = await getCurrentReceivingAddress();
-
-      final newReceivingIndex = currentReceiving == null
-          ? 0
-          : currentReceiving.derivationIndex + 1;
-
-      final newReceivingAddress = await addressFor(index: newReceivingIndex);
-
-      // Add that new receiving address
-      await mainDB.putAddress(newReceivingAddress);
-      await info.updateReceivingAddress(
-        newAddress: newReceivingAddress.value,
-        isar: mainDB.isar,
-      );
-    } catch (e, s) {
-      Logging.instance.e(
-        "Exception in generateNewAddress(): ",
-        error: e,
-        stackTrace: s,
-      );
-    }
-  }
-
-  @override
-  Future<void> checkReceivingAddressForTransactions() async {
-    if (info.otherData[WalletInfoKeys.reuseAddress] == true) {
-      try {
-        throw Exception();
-      } catch (_, s) {
-        Logging.instance.e(
-          "checkReceivingAddressForTransactions called but reuse address flag set: $s",
-          error: e,
-          stackTrace: s,
-        );
-      }
-    }
-
-    try {
-      int highestIndex = -1;
-      final entries = await csMonero.getAllTxs(wallet!, refresh: true);
-      for (final element in entries) {
-        if (!element.isSpend) {
-          final int curAddressIndex = element.addressIndexes.isEmpty
-              ? 0
-              : element.addressIndexes.reduce(max);
-          if (curAddressIndex > highestIndex) {
-            highestIndex = curAddressIndex;
-          }
-        }
-      }
-
-      // Check the new receiving index
-      final currentReceiving = await getCurrentReceivingAddress();
-      final curIndex = currentReceiving?.derivationIndex ?? -1;
-
-      if (highestIndex >= curIndex) {
-        // First increment the receiving index
-        final newReceivingIndex = curIndex + 1;
-
-        // Use new index to derive a new receiving address
-        final newReceivingAddress = await addressFor(index: newReceivingIndex);
-
-        final existing = await mainDB
-            .getAddresses(walletId)
-            .filter()
-            .valueEqualTo(newReceivingAddress.value)
-            .findFirst();
-        if (existing == null) {
-          // Add that new change address
-          await mainDB.putAddress(newReceivingAddress);
-        } else {
-          // we need to update the address
-          await mainDB.updateAddress(existing, newReceivingAddress);
-        }
-        if (info.otherData[WalletInfoKeys.reuseAddress] != true) {
-          // keep checking until address with no tx history is set as current
-          await checkReceivingAddressForTransactions();
-        }
-      }
-    } on SocketException catch (se, s) {
-      Logging.instance.e(
-        "SocketException caught in _checkReceivingAddressForTransactions(): $se\n$s",
-        error: e,
-        stackTrace: s,
-      );
-      return;
-    } catch (e, s) {
-      Logging.instance.e(
-        "Exception rethrown from _checkReceivingAddressForTransactions(): ",
-        error: e,
-        stackTrace: s,
-      );
-      rethrow;
-    }
-  }
 
   // TODO: this needs some work. Prio's may need to be changed as well as estimated blocks
   @override
@@ -1471,143 +1047,6 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
   @override
   Future<void> generateNewChangeAddress() async {
     // do nothing
-  }
-
-  @override
-  Future<TxData> prepareSend({required TxData txData}) async {
-    try {
-      final feeRate = txData.feeRateType;
-      if (feeRate is FeeRateType) {
-        final int feePriority;
-        switch (feeRate) {
-          case FeeRateType.fast:
-            feePriority = csMonero.getTxPriorityHigh();
-            break;
-          case FeeRateType.average:
-            feePriority = csMonero.getTxPriorityMedium();
-            break;
-          case FeeRateType.slow:
-            feePriority = csMonero.getTxPriorityNormal();
-            break;
-          default:
-            throw ArgumentError("Invalid use of custom fee");
-        }
-
-        try {
-          final bool sweep;
-
-          if (txData.recipients!.length > 1) {
-            // Paying several recipients is never a sweep, even when their
-            // total is the whole balance, as the fee must still be paid.
-            sweep = false;
-          } else if (txData.utxos == null) {
-            final balance = await availableBalance;
-            sweep = txData.amount! == balance;
-          } else {
-            final totalInputsValue = txData.utxos!
-                .map((e) => e.value)
-                .fold(BigInt.zero, (p, e) => p + e);
-            sweep = txData.amount!.raw == totalInputsValue;
-          }
-
-          final List<CsRecipient> outputs = [];
-          for (final recipient in txData.recipients!) {
-            final output = CsRecipient(recipient.address, recipient.amount.raw);
-
-            outputs.add(output);
-          }
-
-          if (outputs.isEmpty) {
-            throw Exception("No recipients provided");
-          }
-
-          final height = await chainHeight;
-          final inputs = txData.utxos?.whereType<StandardInput>().toList();
-
-          return await prepareSendMutex.protect(() async {
-            final CsPendingTransaction pendingTransaction;
-            if (outputs.length == 1) {
-              pendingTransaction = await csMonero.createTx(
-                wallet!,
-                minConfirms: cryptoCurrency.minConfirms,
-                currentHeight: height,
-                output: outputs.first,
-                sweep: sweep,
-                priority: feePriority,
-                preferredInputs: inputs,
-                accountIndex: 0, // sw only uses account 0 at this time
-              );
-            } else {
-              pendingTransaction = await csMonero.createTxMultiDest(
-                wallet!,
-                minConfirms: cryptoCurrency.minConfirms,
-                currentHeight: height,
-                outputs: outputs,
-                priority: feePriority,
-                preferredInputs: inputs,
-                sweep: sweep,
-                accountIndex: 0, // sw only uses account 0 at this time
-              );
-            }
-
-            final realFee = Amount(
-              rawValue: pendingTransaction.fee,
-              fractionDigits: cryptoCurrency.fractionDigits,
-            );
-
-            return txData.copyWith(
-              fee: realFee,
-              pendingTransaction: pendingTransaction,
-              txids: pendingTransaction.txids,
-            );
-          });
-        } catch (e) {
-          rethrow;
-        }
-      } else {
-        throw ArgumentError("Invalid fee rate argument provided!");
-      }
-    } catch (e, s) {
-      Logging.instance.i(
-        "Exception rethrown from prepare send(): ",
-        error: e,
-        stackTrace: s,
-      );
-
-      if (e.toString().contains("Incorrect unlocked balance")) {
-        throw Exception("Insufficient balance!");
-      } else {
-        throw Exception("Transaction failed with error: $e");
-      }
-    }
-  }
-
-  @override
-  Future<TxData> confirmSend({required TxData txData}) async {
-    try {
-      try {
-        await csMonero.commitTx(wallet!, txData.pendingTransaction!);
-
-        Logging.instance.d(
-          "transactions ${txData.pendingTransaction!.txids} have been sent",
-        );
-        return txData.copyWith(txids: txData.pendingTransaction!.txids);
-      } catch (e, s) {
-        Logging.instance.e(
-          "${info.name} ${compatType.name.toLowerCase()} confirmSend: ",
-          error: e,
-          stackTrace: s,
-        );
-        rethrow;
-      }
-    } catch (e, s) {
-      Logging.instance.e(
-        "Exception rethrown from confirmSend(): ",
-        error: e,
-        stackTrace: s,
-      );
-      rethrow;
-    }
   }
 
   @override
@@ -1734,30 +1173,14 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
           height: height,
         );
 
-        if (this.wallet == null) {
+        if (this.wallet != null) {
           await exit();
         }
         this.wallet = wallet;
 
         _setListener();
 
-        final newReceivingAddress =
-            await getCurrentReceivingAddress() ??
-            Address(
-              walletId: walletId,
-              derivationIndex: 0,
-              derivationPath: null,
-              value: await csMonero.getAddress(this.wallet!),
-              publicKey: [],
-              type: AddressType.cryptonote,
-              subType: AddressSubType.receiving,
-            );
-
-        await mainDB.updateOrPutAddresses([newReceivingAddress]);
-        await info.updateReceivingAddress(
-          newAddress: newReceivingAddress.value,
-          isar: mainDB.isar,
-        );
+        await refreshAccounts();
 
         await updateNode();
         _setListener();

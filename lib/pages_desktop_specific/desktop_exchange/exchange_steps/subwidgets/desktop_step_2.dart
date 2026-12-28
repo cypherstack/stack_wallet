@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tuple/tuple.dart';
 
+import '../../../../providers/wallet/wallet_accounts.dart';
 import '../../../../app_config.dart';
 import '../../../../models/contact_address_entry.dart';
 import '../../../../pages/exchange_view/choose_address_from_stack_view.dart';
@@ -289,11 +290,7 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
           .receiveTicker;
       if (receiveTicker.toLowerCase() == tuple.item2.ticker.toLowerCase()) {
         if (canFill(receiveTicker)) {
-          _toController.text = ref
-              .read(pWallets)
-              .getWallet(tuple.item1)
-              .info
-              .cachedReceivingAddress;
+          _toController.text = ref.read(pAccountReceivingAddress(tuple.item1));
 
           WidgetsBinding.instance.addPostFrameCallback((_) {
             ref.read(desktopExchangeModelProvider)!.recipientAddress =
@@ -305,11 +302,9 @@ class _DesktopStep2State extends ConsumerState<DesktopStep2> {
         if (doesRefundAddress &&
             sendTicker.toUpperCase() == tuple.item2.ticker.toUpperCase() &&
             canFill(sendTicker)) {
-          _refundController.text = ref
-              .read(pWallets)
-              .getWallet(tuple.item1)
-              .info
-              .cachedReceivingAddress;
+          _refundController.text = ref.read(
+            pAccountReceivingAddress(tuple.item1),
+          );
           WidgetsBinding.instance.addPostFrameCallback((_) {
             ref.read(desktopExchangeModelProvider)!.refundAddress =
                 _refundController.text;

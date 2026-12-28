@@ -28,6 +28,7 @@ import '../wallets/crypto_currency/intermediate/cryptonote_currency.dart';
 import '../wallets/crypto_currency/intermediate/frost_currency.dart';
 import '../wallets/isar/models/frost_wallet_info.dart';
 import '../wallets/isar/models/wallet_info.dart';
+import '../wallets/isar/models/wallet_info_meta.dart';
 import '../wallets/wallet/impl/bitcoin_frost_wallet.dart';
 import '../wallets/wallet/impl/epiccash_wallet.dart';
 import '../wallets/wallet/impl/grin_wallet.dart';
@@ -36,6 +37,9 @@ import '../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../wallets/wallet/intermediate/lib_salvium_wallet.dart';
 import '../wallets/wallet/wallet.dart';
 import '../wallets/wallet/wallet_mixin_interfaces/electrumx_interface.dart';
+import '../wl_gen/interfaces/cs_monero_interface.dart' show csMonero;
+import '../wl_gen/interfaces/cs_salvium_interface.dart' show csSalvium;
+import '../wl_gen/interfaces/cs_wownero_interface.dart' show csWownero;
 import 'event_bus/events/wallet_added_event.dart';
 import 'event_bus/global_event_bus.dart';
 import 'node_service.dart';
@@ -140,6 +144,25 @@ class Wallets {
 
     final wallet = _wallets.remove(walletId) ?? newWallet;
     await wallet?.exit();
+    // Deletion drains the refresh scheduled by open(). Detach before close
+    // so the final sync check cannot start on a closing handle.
+    if (wallet is CryptonoteWallet) {
+      await wallet.refreshMutex.protect(() async {
+        final native = wallet.wallet;
+        if (native == null) return;
+        wallet.wallet = null;
+        switch (wallet.cryptoCurrency) {
+          case Monero():
+            await csMonero.close(native);
+          case Wownero():
+            await csWownero.close(native);
+          case Salvium():
+            await csSalvium.close(native);
+          default:
+            throw StateError('Unknown wallet2 implementation');
+        }
+      });
+    }
     // An Electrum wallet owns its connection; no other client will close it.
     try {
       if (wallet is ElectrumXInterface) {
@@ -214,7 +237,16 @@ class Wallets {
   }) async {
     final coin = info?.coin;
     if (coin is CryptonoteCurrency) {
-      return _deleteCryptonoteWalletFilesHelper(info!);
+      await secureStorage.delete(
+        key: coin is Salvium
+            ? libSalviumWalletPasswordKey(walletId)
+            : lib_monero_compat.libMoneroWalletPasswordKey(walletId),
+      );
+      await _deleteCryptonoteWalletFilesHelper(info!);
+      await mainDB.isar.writeTxn(
+        () => mainDB.isar.walletInfoMeta.deleteByWalletId(walletId),
+      );
+      return;
     }
     if (coin != null && coin is! Epiccash && coin is! Mimblewimblecoin) return;
 
@@ -804,7 +836,14 @@ class Wallets {
         break;
     }
 
+    // Dismissing the progress screen can register the same list again.
+    // Failed wallets have already been discarded by the first pass.
+    final pending = pendingDeletionIds;
     for (final wallet in wallets) {
+      if (pending.contains(wallet.walletId) ||
+          identical(_wallets[wallet.walletId], wallet)) {
+        continue;
+      }
       final isVerified = await wallet.info.isMnemonicVerified(mainDB.isar);
       Logging.instance.d(
         "LOADING WALLET: ${wallet.info.name}:${wallet.walletId} IS VERIFIED: $isVerified",
@@ -830,10 +869,12 @@ class Wallets {
         }
 
         _wallets[wallet.walletId] = wallet;
+      } else if (wallet is CryptonoteWallet) {
+        // Recovery can fail after wallet2 has created its files and opened
+        // the native handle. This wallet was never added to the registry.
+        await discardNewWallet(wallet);
       } else {
-        // wallet creation was not completed by user so we remove it completely
         await _deleteWallet(wallet.walletId);
-        // await walletsService.deleteWallet(walletInfo.name, false);
       }
     }
 

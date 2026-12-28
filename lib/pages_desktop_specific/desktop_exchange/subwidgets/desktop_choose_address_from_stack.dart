@@ -13,6 +13,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:tuple/tuple.dart';
 
+import '../../../providers/wallet/wallet_accounts.dart';
+import '../../../pages/wallet_view/sub_widgets/wallet_accounts.dart';
 import '../../../app_config.dart';
 import '../../../pages/exchange_view/choose_address_from_stack_view.dart'
     show exchangeAddressUnavailableReason;
@@ -230,11 +232,11 @@ class _BalanceDisplay extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final coin = ref.watch(pWalletCoin(walletId));
     final total = balanceType == BalanceType.public
-        ? ref.watch(pWalletBalance(walletId)).total
+        ? ref.watch(pAccountDisplayBalance(walletId)).total
         : balanceType == BalanceType.private
         ? ref.watch(pWalletBalanceSecondary(walletId)).total +
               ref.watch(pWalletBalanceTertiary(walletId)).total
-        : ref.watch(pWalletBalance(walletId)).total +
+        : ref.watch(pAccountDisplayBalance(walletId)).total +
               ref.watch(pWalletBalanceSecondary(walletId)).total +
               ref.watch(pWalletBalanceTertiary(walletId)).total;
 
@@ -255,42 +257,54 @@ class _WalletRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    return walletAccountAction(
+      ref,
+      walletId,
+      (accounts) => _row(context, ref, accounts),
+      receive: true,
+    );
+  }
+
+  Widget _row(BuildContext context, WidgetRef ref, AccountSnapshot? accounts) {
     final coin = ref.watch(pWalletCoin(walletId));
 
+    final label = accounts == null
+        ? ref.watch(pWalletName(walletId))
+        : "${ref.watch(pWalletName(walletId))} • ${accountName(accounts.selected!)}";
     if (coin is! Firo) {
       return RoundedWhiteContainer(
         borderColor: Theme.of(context).extension<StackColors>()!.background,
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
         child: Row(
           children: [
-            Row(
-              children: [
-                WalletInfoCoinIcon(coin: coin),
-                const SizedBox(width: 12),
-                Text(
-                  ref.watch(pWalletName(walletId)),
-                  style: STextStyles.desktopTextExtraExtraSmall(context)
-                      .copyWith(
-                        color: Theme.of(context)
-                            .extension<StackColors>()!
-                            .textDark,
-                      ),
+            WalletInfoCoinIcon(coin: coin),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: STextStyles.desktopTextExtraExtraSmall(context).copyWith(
+                  color: Theme.of(context).extension<StackColors>()!.textDark,
                 ),
-              ],
+              ),
             ),
-            const Spacer(),
-            _BalanceDisplay(walletId: walletId),
+            _BalanceDisplay(
+              walletId: walletId,
+              balanceType: accounts == null ? null : BalanceType.public,
+            ),
             const SizedBox(width: 80),
             CustomTextButton(
               text: "Select wallet",
               onTap: () async {
+                if (accounts != null && !accounts.hasCurrentAddress) return;
                 final wallet = ref.read(pWallets).getWallet(walletId);
                 final address =
+                    accounts?.selected?.receivingAddress ??
                     (await wallet.getCurrentReceivingAddress())?.value ??
                     wallet.info.cachedReceivingAddress;
 
                 if (context.mounted) {
-                  Navigator.of(context).pop(Tuple2(wallet.info.name, address));
+                  Navigator.of(context).pop(Tuple2(label, address));
                 }
               },
             ),

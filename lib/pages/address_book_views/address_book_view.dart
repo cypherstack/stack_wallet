@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 
+import '../../providers/wallet/wallet_accounts.dart';
 import '../../app_config.dart';
 import '../../models/isar/models/blockchain_data/address.dart';
 import '../../models/isar/models/contact_entry.dart';
@@ -83,6 +84,21 @@ class _AddressBookViewState extends ConsumerState<AddressBookView> {
       final List<ContactAddressEntry> addresses = [];
       final wallets = ref.read(pWallets).wallets;
       for (final wallet in wallets) {
+        if (!mounted) return;
+        final accounts = ref.read(pWalletAccounts(wallet.walletId));
+        if (accounts != null) {
+          for (final account in accounts.accounts) {
+            if (account.hidden || account.receivingAddress.isEmpty) continue;
+            addresses.add(
+              ContactAddressEntry()
+                ..coinName = wallet.info.coin.identifier
+                ..address = account.receivingAddress
+                ..label = accountName(account)
+                ..other = wallet.info.name,
+            );
+          }
+          continue;
+        }
         final String addressString;
         if (wallet is SparkInterface &&
             !(wallet.isViewOnly && wallet.viewOnlyType != .spark)) {
@@ -133,9 +149,9 @@ class _AddressBookViewState extends ConsumerState<AddressBookView> {
       builder: (child) {
         return Background(
           child: Scaffold(
-            backgroundColor: Theme.of(
-              context,
-            ).extension<StackColors>()!.background,
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .background,
             appBar: AppBar(
               leading: AppBarBackButton(
                 onPressed: () {
@@ -159,21 +175,20 @@ class _AddressBookViewState extends ConsumerState<AddressBookView> {
                       key: const Key("addressBookFilterViewButton"),
                       size: 36,
                       shadows: const [],
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.background,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .background,
                       icon: SvgPicture.asset(
                         Assets.svg.filter,
-                        color: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.accentColorDark,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .accentColorDark,
                         width: 20,
                         height: 20,
                       ),
                       onPressed: () {
-                        Navigator.of(
-                          context,
-                        ).pushNamed(AddressBookFilterView.routeName);
+                        Navigator.of(context)
+                            .pushNamed(AddressBookFilterView.routeName);
                       },
                     ),
                   ),
@@ -190,21 +205,20 @@ class _AddressBookViewState extends ConsumerState<AddressBookView> {
                       key: const Key("addressBookAddNewContactViewButton"),
                       size: 36,
                       shadows: const [],
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.background,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .background,
                       icon: SvgPicture.asset(
                         Assets.svg.plus,
-                        color: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.accentColorDark,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .accentColorDark,
                         width: 20,
                         height: 20,
                       ),
                       onPressed: () {
-                        Navigator.of(
-                          context,
-                        ).pushNamed(AddAddressBookEntryView.routeName);
+                        Navigator.of(context)
+                            .pushNamed(AddAddressBookEntryView.routeName);
                       },
                     ),
                   ),

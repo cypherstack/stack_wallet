@@ -347,7 +347,8 @@ class MainDB {
           final applyAutoBlock =
               utxo.isBlocked &&
               !storedUtxo.isBlocked &&
-              !storedUtxo.userUnfroze;
+              // A native wallet2 freeze overrides an older cached thaw.
+              (utxo.keyImage?.isNotEmpty == true || !storedUtxo.userUnfroze);
           set.remove(utxo);
           set.add(
             storedUtxo.copyWith(

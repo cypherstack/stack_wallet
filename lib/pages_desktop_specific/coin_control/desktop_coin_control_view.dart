@@ -15,6 +15,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:isar_community/isar.dart';
 
+import '../../providers/wallet/wallet_accounts.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
+import '../../wallets/models/account_activity.dart';
 import '../../db/isar/main_db.dart';
 import '../../models/isar/models/blockchain_data/utxo.dart';
 import '../../providers/global/locale_provider.dart';
@@ -81,8 +84,22 @@ class _DesktopCoinControlViewState
     super.dispose();
   }
 
+  AccountSource? _source;
   @override
   Widget build(BuildContext context) {
+    final accounts = ref.watch(pWalletAccounts(widget.walletId));
+    if (accounts != null) {
+      if (_source?.ref == accounts.source?.ref) _source = accounts.source;
+      _source ??= accounts.source;
+      if (!accounts.canSpend || !identical(_source, accounts.source)) {
+        return Scaffold(
+          appBar: AppBar(),
+          body: const Center(
+            child: Text("Choose a spending account and reopen coin control."),
+          ),
+        );
+      }
+    }
     debugPrint("BUILD: $runtimeType");
 
     final locale = ref.watch(
@@ -109,6 +126,15 @@ class _DesktopCoinControlViewState
         locale: locale,
         cryptoCurrency: coin,
       );
+    }
+
+    if (accounts != null) {
+      final source = accounts.source!.ref;
+      bool owned(int id) =>
+          MainDB.instance.isar.utxos.getSync(id)?.accountRef == source;
+      _list = _list?.where(owned).toList();
+      _map = _map?.map((key, ids) => MapEntry(key, ids.where(owned).toList()))
+        ?..removeWhere((_, ids) => ids.isEmpty);
     }
 
     return DesktopScaffold(
@@ -240,6 +266,8 @@ class _DesktopCoinControlViewState
                   ),
                   secondChild: FreezeButton(
                     key: Key("${_selectedUTXOs.length}"),
+                    walletId: widget.walletId,
+                    source: accounts?.source,
                     selectedUTXOs: _selectedUTXOs,
                   ),
                   crossFadeState: _selectedUTXOs.isEmpty

@@ -18,6 +18,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../../../providers/wallet/wallet_accounts.dart';
+import '../../../../pages/wallet_view/sub_widgets/wallet_accounts.dart';
+import '../../../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import '../../../../models/isar/models/blockchain_data/address.dart';
 import '../../../../models/isar/models/blockchain_data/utxo.dart';
 import '../../../../models/isar/models/contact_entry.dart';
@@ -106,6 +109,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     with CoinSendAddress {
   @override
   late final String walletId;
+  AccountSource? _draftSource;
   @override
   late final CryptoCurrency coin;
   @override
@@ -272,7 +276,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
           db: ref.read(mainDBProvider),
           format: ref.read(pAmountFormatter(wallet.cryptoCurrency)).format,
           // As Send all fills it in.
-          sendAll: amount == wallet.info.cachedBalance.spendable,
+          sendAll: amount == ref.read(pAccountSendBalance(walletId)).spendable,
         );
         if (created && mounted) clearSendForm();
       } finally {
@@ -297,10 +301,10 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
 
     final Amount amount = sendAmount!;
     final Amount availableBalance;
-    if (coin is Firo || ref.read(pWalletInfo(walletId)).isMwebEnabled) {
+    if (coin is Firo || ref.read(pAccountMweb(walletId))) {
       switch (ref.read(publicPrivateBalanceStateProvider.state).state) {
         case BalanceType.public:
-          availableBalance = wallet.info.cachedBalance.spendable;
+          availableBalance = ref.read(pAccountSendBalance(walletId)).spendable;
           break;
         case BalanceType.private:
           availableBalance = coin is Firo
@@ -309,7 +313,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
           break;
       }
     } else {
-      availableBalance = wallet.info.cachedBalance.spendable;
+      availableBalance = ref.read(pAccountSendBalance(walletId)).spendable;
     }
 
     final coinControlEnabled = ref
@@ -319,7 +323,8 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     if (!(wallet is CoinControlInterface &&
             wallet is! SalviumWallet &&
             coinControlEnabled) ||
-        (coinControlEnabled && ref.read(desktopUseUTXOs).isEmpty)) {
+        (coinControlEnabled &&
+            ref.read(pDesktopAccountOutputs(walletId)).isEmpty)) {
       // confirm send all
       if (recipientIndexes == null && amount == availableBalance) {
         final bool? shouldSendAll = await showDialog<bool>(
@@ -443,6 +448,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
         final paynymWallet = wallet as PaynymInterface;
         txDataFuture = paynymWallet.preparePaymentCodeSend(
           txData: TxData(
+            accountSource: _draftSource,
             paynymAccountLite: widget.accountLite!,
             recipients: [
               TxRecipient(
@@ -458,8 +464,8 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                 (wallet is CoinControlInterface &&
                     wallet is! SalviumWallet &&
                     coinControlEnabled &&
-                    ref.read(pDesktopUseUTXOs).isNotEmpty)
-                ? ref.read(pDesktopUseUTXOs)
+                    ref.read(pDesktopAccountInputs(walletId)).isNotEmpty)
+                ? ref.read(pDesktopAccountInputs(walletId))
                 : null,
           ),
         );
@@ -482,8 +488,8 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                   satsPerVByte: satsPerVByte,
                   utxos:
                       (coinControlEnabled &&
-                          ref.read(pDesktopUseUTXOs).isNotEmpty)
-                      ? ref.read(pDesktopUseUTXOs)
+                          ref.read(pDesktopAccountInputs(walletId)).isNotEmpty)
+                      ? ref.read(pDesktopAccountInputs(walletId))
                       : null,
                 ),
               );
@@ -505,8 +511,8 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                   satsPerVByte: satsPerVByte,
                   utxos:
                       (coinControlEnabled &&
-                          ref.read(pDesktopUseUTXOs).isNotEmpty)
-                      ? ref.read(pDesktopUseUTXOs)
+                          ref.read(pDesktopAccountInputs(walletId)).isNotEmpty)
+                      ? ref.read(pDesktopAccountInputs(walletId))
                       : null,
                   opReturnData: opReturnData,
                 ),
@@ -545,10 +551,11 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             break;
         }
       } else if (wallet is MwebInterface &&
-          ref.read(pWalletInfo(walletId)).isMwebEnabled &&
+          ref.read(pAccountMweb(walletId)) &&
           ref.read(publicPrivateBalanceStateProvider) == BalanceType.private) {
         txDataFuture = wallet.prepareSendMweb(
           txData: TxData(
+            accountSource: _draftSource,
             recipients: [
               TxRecipient(
                 address: recipientAddress,
@@ -566,8 +573,8 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             // utxos:
             //     (wallet is CoinControlInterface &&
             //             coinControlEnabled &&
-            //             ref.read(pDesktopUseUTXOs).isNotEmpty)
-            //         ? ref.read(pDesktopUseUTXOs)
+            //             ref.read(pDesktopAccountInputs(walletId)).isNotEmpty)
+            //         ? ref.read(pDesktopAccountInputs(walletId))
             //         : null,
           ),
         );
@@ -575,6 +582,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
         final memo = optionalMemo;
         txDataFuture = wallet.prepareSend(
           txData: TxData(
+            accountSource: _draftSource,
             xelisSendAll: coin is Xelis && _xelisSendAll,
             recipients:
                 multiRecipients?.toTxRecipients(wallet.cryptoCurrency) ??
@@ -598,8 +606,8 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                 (wallet is CoinControlInterface &&
                     wallet is! SalviumWallet &&
                     coinControlEnabled &&
-                    ref.read(pDesktopUseUTXOs).isNotEmpty)
-                ? ref.read(pDesktopUseUTXOs)
+                    ref.read(pDesktopAccountInputs(walletId)).isNotEmpty)
+                ? ref.read(pDesktopAccountInputs(walletId))
                 : null,
             ethEIP1559Fee: _ethFee.value,
           ),
@@ -873,12 +881,13 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
   Future<void> _sendAllTapped(bool showCoinControl) async {
     final Amount amount;
 
-    if (showCoinControl && ref.read(desktopUseUTXOs).isNotEmpty) {
-      amount = _selectedUtxosAmount(ref.read(desktopUseUTXOs));
-    } else if (coin is Firo || ref.read(pWalletInfo(walletId)).isMwebEnabled) {
+    if (showCoinControl &&
+        ref.read(pDesktopAccountOutputs(walletId)).isNotEmpty) {
+      amount = _selectedUtxosAmount(ref.read(pDesktopAccountOutputs(walletId)));
+    } else if (coin is Firo || ref.read(pAccountMweb(walletId))) {
       switch (ref.read(publicPrivateBalanceStateProvider.state).state) {
         case BalanceType.public:
-          amount = ref.read(pWalletBalance(walletId)).spendable;
+          amount = ref.read(pAccountSendBalance(walletId)).spendable;
           break;
         case BalanceType.private:
           amount = coin is Firo
@@ -887,7 +896,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
           break;
       }
     } else {
-      amount = ref.read(pWalletBalance(walletId)).spendable;
+      amount = ref.read(pAccountSendBalance(walletId)).spendable;
     }
 
     cryptoAmountController.text = ref
@@ -993,6 +1002,16 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
 
   @override
   Widget build(BuildContext context) {
+    final accounts = ref.watch(pWalletAccounts(walletId));
+    if (accounts != null) {
+      _draftSource ??= accounts.source;
+      final stale =
+          !identical(accounts.source, _draftSource) ||
+          (isPaynymSend && !accounts.supportsWalletFeatures);
+      if (stale || !accounts.canSpend) {
+        return AccountRequired(walletId, desktop: true, stale: stale);
+      }
+    }
     debugPrint("BUILD: $runtimeType");
     final String locale = ref.watch(
       localeServiceChangeNotifierProvider.select((value) => value.locale),
@@ -1030,9 +1049,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
 
     final balType = ref.watch(publicPrivateBalanceStateProvider);
 
-    final isMwebEnabled = ref.watch(
-      pWalletInfo(walletId).select((s) => s.isMwebEnabled),
-    );
+    final isMwebEnabled = ref.watch(pAccountMweb(walletId));
     final showPrivateBalance = coin is Firo || isMwebEnabled;
     ref.listen(
       publicPrivateBalanceStateProvider,
@@ -1057,6 +1074,17 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (accounts != null)
+          AccountSendHeader(
+            accounts,
+            transfer: recipientIndexes != null
+                ? null
+                : (address) {
+                    sendToController.text = address;
+                    unawaited(applyTypedAddress(address));
+                  },
+          ),
+
         const SizedBox(height: 4),
         if (showPrivateBalance) const SizedBox(height: 4),
         if (wallet is SlatepackInterface && wallet.hasSlatepackMethodToggle)
@@ -1153,7 +1181,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                         ref
                             .watch(pAmountFormatter(coin))
                             .format(
-                              ref.watch(pWalletBalance(walletId)).spendable,
+                              ref
+                                  .watch(pAccountSendBalance(walletId))
+                                  .spendable,
                             ),
                         style: STextStyles.itemSubtitle(context),
                       ),
@@ -1237,7 +1267,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
               CustomTextButton(
                 text: _getSendAllTitle(
                   showCoinControl,
-                  ref.watch(desktopUseUTXOs),
+                  ref.watch(pDesktopAccountOutputs(walletId)),
                 ),
                 onTap: () => _sendAllTapped(showCoinControl),
               ),
@@ -1374,9 +1404,9 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
                   style: STextStyles.desktopTextExtraExtraSmall(context),
                 ),
                 CustomTextButton(
-                  text: ref.watch(desktopUseUTXOs.state).state.isEmpty
+                  text: ref.watch(pDesktopAccountOutputs(walletId)).isEmpty
                       ? "Select coins"
-                      : "Selected coins (${ref.watch(desktopUseUTXOs.state).state.length})",
+                      : "Selected coins (${ref.watch(pDesktopAccountOutputs(walletId)).length})",
                   onTap: _showDesktopCoinControl,
                 ),
               ],

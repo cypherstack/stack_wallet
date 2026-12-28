@@ -12,9 +12,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../providers/wallet/wallet_accounts.dart';
+import '../wallet_view/sub_widgets/wallet_accounts.dart';
 import '../../providers/providers.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
+import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/show_loading.dart';
 import '../../utilities/text_styles.dart';
@@ -141,8 +144,20 @@ class _WalletAddressSelectCardState
     extends ConsumerState<_WalletAddressSelectCard> {
   @override
   Widget build(BuildContext context) {
+    return walletAccountAction(
+      ref,
+      widget.walletId,
+      (a) => _card(context, a),
+      receive: true,
+    );
+  }
+
+  Widget _card(BuildContext context, AccountSnapshot? accounts) {
     final coin = ref.watch(pWalletCoin(widget.walletId));
 
+    final label = accounts == null
+        ? ref.watch(pWalletName(widget.walletId))
+        : "${ref.watch(pWalletName(widget.walletId))} • ${accountName(accounts.selected!)}";
     if (coin is! Firo) {
       return RawMaterialButton(
         splashColor: Theme.of(context).extension<StackColors>()!.highlight,
@@ -155,14 +170,16 @@ class _WalletAddressSelectCardState
         padding: const EdgeInsets.all(0),
         elevation: 0,
         onPressed: () async {
+          if (accounts != null && !accounts.hasCurrentAddress) return;
           final wallet = ref.read(pWallets).getWallet(widget.walletId);
 
           final data = (
             walletId: widget.walletId,
             address:
+                accounts?.selected?.receivingAddress ??
                 (await wallet.getCurrentReceivingAddress())?.value ??
                 wallet.info.cachedReceivingAddress,
-            walletName: wallet.info.name,
+            walletName: label,
           );
 
           if (context.mounted) {
@@ -180,12 +197,20 @@ class _WalletAddressSelectCardState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      ref.watch(pWalletName(widget.walletId)),
+                      label,
                       style: STextStyles.titleBold12(context),
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 2),
-                    WalletInfoRowBalance(walletId: widget.walletId),
+                    if (accounts == null)
+                      WalletInfoRowBalance(walletId: widget.walletId)
+                    else
+                      Text(
+                        ref
+                            .watch(pAmountFormatter(coin))
+                            .format(accounts.selected!.balance.total),
+                        style: STextStyles.itemSubtitle(context),
+                      ),
                   ],
                 ),
               ),

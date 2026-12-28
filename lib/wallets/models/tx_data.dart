@@ -16,6 +16,7 @@ import '../../wl_gen/interfaces/cs_monero_interface.dart'
     show CsPendingTransaction;
 import '../../wl_gen/interfaces/xelis_types.dart';
 import '../isar/models/spark_coin.dart';
+import '../wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import 'name_op_state.dart';
 import 'tx_recipient.dart';
 
@@ -36,6 +37,7 @@ enum TxType {
 }
 
 class TxData {
+  final AccountSource? accountSource;
   final FeeRateType? feeRateType;
   final BigInt? feeRateAmount;
   final int? satsPerVByte;
@@ -140,6 +142,7 @@ class TxData {
   final String? opReturnData;
 
   TxData({
+    this.accountSource,
     this.feeRateType,
     this.feeRateAmount,
     this.satsPerVByte,
@@ -289,6 +292,7 @@ class TxData {
       : null;
 
   TxData copyWith({
+    AccountSource? accountSource,
     XelisPreparedTransaction? xelisPreparedTransaction,
     bool? xelisSendAll,
     FeeRateType? feeRateType,
@@ -352,6 +356,7 @@ class TxData {
     TxType? type,
   }) {
     return TxData(
+      accountSource: accountSource ?? this.accountSource,
       feeRateType: feeRateType ?? this.feeRateType,
       feeRateAmount: feeRateAmount ?? this.feeRateAmount,
       satsPerVByte: satsPerVByte ?? this.satsPerVByte,

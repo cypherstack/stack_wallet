@@ -19,11 +19,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../models/isar/models/blockchain_data/address.dart';
 import '../../notifications/show_flush_bar.dart';
 import '../../providers/global/locale_provider.dart';
+import '../../providers/wallet/wallet_accounts.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/address_utils.dart';
 import '../../utilities/amount/amount.dart';
@@ -32,11 +33,11 @@ import '../../utilities/amount/amount_input_formatter.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
-import '../../utilities/logger.dart';
 import '../../utilities/payment_uri/payment_uri.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/hd_accounts_interface.dart';
 import '../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
@@ -50,11 +51,46 @@ import '../../widgets/stack_dialog.dart';
 import '../../widgets/stack_text_field.dart';
 import '../../widgets/textfield_icon_button.dart';
 
+/// The account and address shown when the request was opened must still be
+/// current, including when a delayed callback runs before the next frame.
+bool receivingAddressIsCurrent(
+  WidgetRef ref,
+  String? walletId,
+  AccountAddressRequest? request,
+  String address, {
+  bool watch = false,
+}) {
+  final id = request?.source.ref.walletId ?? walletId;
+  if (id == null) return true;
+  final provider = pWalletAccounts(id);
+  final state = watch ? ref.watch(provider) : ref.read(provider);
+  if (request == null) return state == null;
+  if (state == null ||
+      !state.canReceive ||
+      !state.isCurrent ||
+      !identical(state.source, request.source)) {
+    return false;
+  }
+  if (state.wallet is! HDAccountsInterface) {
+    return state.hasCurrentAddress &&
+        state.selected!.receivingAddress == address;
+  }
+  if (request.type == AddressType.mweb) {
+    final mweb = pAccountMweb(request.source.ref.walletId);
+    return state.supportsWalletFeatures &&
+        (watch ? ref.watch(mweb) : ref.read(mweb));
+  }
+  final typed = pTypedAccountAddress(request);
+  return (watch ? ref.watch(typed) : ref.read(typed)).asData?.value == address;
+}
+
 class GenerateUriQrCodeView extends ConsumerStatefulWidget {
   const GenerateUriQrCodeView({
     super.key,
     required this.coin,
     required this.receivingAddress,
+    this.walletId,
+    this.account,
     this.token,
     this.clipboard = const ClipboardWrapper(),
   });
@@ -63,6 +99,8 @@ class GenerateUriQrCodeView extends ConsumerStatefulWidget {
 
   final CryptoCurrency coin;
   final String receivingAddress;
+  final String? walletId;
+  final AccountAddressRequest? account;
 
   /// The token to request, or null for [coin] itself.
   final PaymentUriToken? token;
@@ -86,7 +124,19 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
   final _amountFocusNode = FocusNode();
   final _noteFocusNode = FocusNode();
 
+  static const _expired = 'Receiving address changed. Create a new request.';
+
+  bool get _current =>
+      mounted &&
+      receivingAddressIsCurrent(
+        ref,
+        widget.walletId,
+        widget.account,
+        widget.receivingAddress,
+      );
+
   Future<void> _capturePng(bool shouldSaveInsteadOfShare) async {
+    if (!_current) return;
     try {
       final RenderRepaintBoundary boundary =
           _qrKey.currentContext?.findRenderObject() as RenderRepaintBoundary;
@@ -94,6 +144,7 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
       final ByteData? byteData = await image.toByteData(
         format: ui.ImageByteFormat.png,
       );
+      if (!_current) return;
       final Uint8List pngBytes = byteData!.buffer.asUint8List();
 
       if (shouldSaveInsteadOfShare) {
@@ -110,7 +161,7 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
             initialDirectory: dir.path,
           );
 
-          if (path != null && mounted) {
+          if (path != null && mounted && _current) {
             final file = File(path);
             if (file.existsSync()) {
               unawaited(
@@ -143,20 +194,16 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
           // );
         }
       } else {
-        final tempDir = await getTemporaryDirectory();
-        final file = await File("${tempDir.path}/qrcode.png").create();
-        await file.writeAsBytes(pngBytes);
-
         await SharePlus.instance.share(
           ShareParams(
-            files: [XFile("${tempDir.path}/qrcode.png")],
+            files: [XFile.fromData(pngBytes, mimeType: 'image/png')],
+            fileNameOverrides: const ['qrcode.png'],
             text: "Receive URI QR Code",
           ),
         );
       }
     } catch (e) {
-      //todo: comeback to this
-      debugPrint(e.toString());
+      debugPrint('Could not capture payment QR (${e.runtimeType})');
     }
   }
 
@@ -168,6 +215,7 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
       PaymentUriFormat.forScheme(widget.coin.uriScheme).writesMessage;
 
   String? _generateURI() {
+    if (!_current) return null;
     final amountString = amountController.text;
     final noteString = _writesNote ? noteController.text : null;
 
@@ -210,8 +258,6 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
             amount: amount?.decimal.toString(),
           );
 
-    Logging.instance.d("Generated receiving QR code for: $uriString");
-
     return uriString;
   }
 
@@ -228,7 +274,7 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
       barrierDismissible: true,
       builder: (_) {
         final width = MediaQuery.of(context).size.width / 2;
-        return StackDialogBase(
+        final preview = StackDialogBase(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -275,6 +321,22 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
             ],
           ),
         );
+        return Consumer(
+          child: preview,
+          builder: (context, ref, child) =>
+              receivingAddressIsCurrent(
+                ref,
+                widget.walletId,
+                widget.account,
+                widget.receivingAddress,
+                watch: true,
+              )
+              ? child!
+              : const StackOkDialog(
+                  title: 'Request expired',
+                  message: _expired,
+                ),
+        );
       },
     );
   }
@@ -316,6 +378,20 @@ class _GenerateUriQrCodeViewState extends ConsumerState<GenerateUriQrCodeView> {
     debugPrint("BUILD: $runtimeType");
 
     listenForAmountRelocalization(ref.listen, controllers: [amountController]);
+
+    if (!receivingAddressIsCurrent(
+      ref,
+      widget.walletId,
+      widget.account,
+      widget.receivingAddress,
+      watch: true,
+    )) {
+      const message = Padding(
+        padding: EdgeInsets.all(16),
+        child: Text(_expired),
+      );
+      return isDesktop ? message : Scaffold(appBar: AppBar(), body: message);
+    }
 
     return ConditionalParent(
       condition: !isDesktop,
