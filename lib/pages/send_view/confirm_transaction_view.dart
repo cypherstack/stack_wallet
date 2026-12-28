@@ -32,6 +32,7 @@ import '../../route_generator.dart';
 import '../../services/event_bus/events/global/tor_connection_status_changed_event.dart';
 import '../../services/event_bus/events/global/tor_status_changed_event.dart';
 import '../../services/event_bus/global_event_bus.dart';
+import '../../services/transaction_note_service.dart';
 import '../../themes/stack_colors.dart';
 import '../../themes/theme_providers.dart';
 import '../../utilities/amount/amount.dart';
@@ -277,14 +278,15 @@ class _ConfirmTransactionViewState
         ref.refresh(desktopUseUTXOs);
       }
 
-      // save note
-      for (final txid in txids) {
-        await ref
-            .read(mainDBProvider)
-            .putTransactionNote(
-              TransactionNote(walletId: walletId, txid: txid, value: note),
-            );
-      }
+      await saveTransactionNotesAfterSend(
+        notes: txids
+            .map(
+              (txid) =>
+                  TransactionNote(walletId: walletId, txid: txid, value: note),
+            )
+            .toList(),
+        persist: ref.read(mainDBProvider).putTransactionNotes,
+      );
 
       if (widget.isTokenTx) {
         if (wallet is SolanaWallet) {
