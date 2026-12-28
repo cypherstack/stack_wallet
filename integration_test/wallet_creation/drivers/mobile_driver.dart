@@ -59,15 +59,19 @@ class MobileDriver extends PlatformDriver {
           !controller.position.isScrollingNotifier.value;
     }, 'confirmation PIN page to settle');
     await _enterPin();
-    // IS_INTEGRATION_TEST uses the app's existing biometric opt-out; PIN
-    // creation and the platform secure-storage plugin are still real.
+    // IS_INTEGRATION_TEST opts out of biometrics. PIN creation still uses
+    // the app keypad.
     await ui.waitFor(home);
+  }
+
+  Future<void> authenticate() async {
+    await ui.waitFor(find.byType(LockscreenView));
+    await _enterPin();
   }
 
   @override
   Future<void> unlock() async {
-    await ui.waitFor(find.byType(LockscreenView));
-    await _enterPin();
+    await authenticate();
     await ui.waitFor(home);
   }
 
