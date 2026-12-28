@@ -86,6 +86,18 @@ const hdPathEthereum = "m/44'/60'/0'/0";
 const kEthereumMinGasLimit = 21000;
 const kEthereumTokenMinGasLimit = 65000;
 
+/// The gas limit to send with, from a node's [estimate] for the same
+/// transaction. The estimate gets a fifth on top, because the cost can change
+/// before the transaction is mined, except for a plain payment that costs
+/// exactly [kEthereumMinGasLimit]. A [custom] limit is used when it is higher.
+int gasLimitFromEstimate(BigInt estimate, {int? custom}) {
+  final needed = estimate.toInt();
+  final limit = needed <= kEthereumMinGasLimit
+      ? kEthereumMinGasLimit
+      : (needed * 6 / 5).ceil();
+  return custom != null && custom > limit ? custom : limit;
+}
+
 // equal to "0x${keccak256("Transfer(address,address,uint256)".toUint8ListFromUtf8).toHex}";
 const kTransferEventSignature =
     "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
