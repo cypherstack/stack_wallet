@@ -289,6 +289,14 @@ class MainDB {
     return isar.transactions.getByTxidWalletId(txid, walletId);
   }
 
+  Future<WalletTransaction?> getTradeTransaction(
+    String walletId,
+    String txid,
+  ) async {
+    return await isar.transactionV2s.getByTxidWalletId(txid, walletId) ??
+        await getTransaction(walletId, txid);
+  }
+
   Stream<Transaction?> watchTransaction({
     required Id id,
     bool fireImmediately = false,
@@ -350,7 +358,8 @@ class MainDB {
             blockTime: utxo.blockTime,
             blockHeight: utxo.blockHeight,
             blockHash: utxo.blockHash,
-            otherData: utxo.otherData,
+            replaceBlock: storedUtxo.hasStoredInscriptionCheck,
+            otherData: storedUtxo.otherDataAfterRefresh(utxo),
             // passing null keeps the stored value
             isBlocked: applyAutoBlock ? true : null,
             blockedReason: applyAutoBlock ? utxo.blockedReason : null,
