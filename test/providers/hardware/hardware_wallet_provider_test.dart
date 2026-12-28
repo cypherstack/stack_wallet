@@ -195,10 +195,7 @@ void main() {
 
       container.read(selectedHardwareDeviceProvider.notifier).state = device;
 
-      expect(
-        container.read(selectedHardwareDeviceProvider)?.name,
-        'Nano X',
-      );
+      expect(container.read(selectedHardwareDeviceProvider)?.name, 'Nano X');
     });
   });
 

@@ -9,8 +9,9 @@ void main() {
 
   setUp(() {
     final container = ProviderContainer();
-    final provider =
-        StateProvider<HardwareSessionState>((ref) => HardwareSessionState.idle);
+    final provider = StateProvider<HardwareSessionState>(
+      (ref) => HardwareSessionState.idle,
+    );
     stateController = container.read(provider.notifier);
 
     testDevice = TrezorHardwareWalletDevice(
@@ -22,24 +23,27 @@ void main() {
 
   group('MockHardwareWalletService', () {
     group('auto-approve path', () {
-      test('transitions approvalPending -> connected and returns approved', () async {
-        final service = MockHardwareWalletService(
-          signingStateController: stateController,
-          autoApprove: true,
-        );
+      test(
+        'transitions approvalPending -> connected and returns approved',
+        () async {
+          final service = MockHardwareWalletService(
+            signingStateController: stateController,
+            autoApprove: true,
+          );
 
-        final future = service.signTransaction(
-          device: testDevice,
-          payload: {'tx': 'test'},
-        );
+          final future = service.signTransaction(
+            device: testDevice,
+            payload: {'tx': 'test'},
+          );
 
-        expect(stateController.state, HardwareSessionState.approvalPending);
+          expect(stateController.state, HardwareSessionState.approvalPending);
 
-        final result = await future;
+          final result = await future;
 
-        expect(stateController.state, HardwareSessionState.connected);
-        expect(result, {'approved': true});
-      });
+          expect(stateController.state, HardwareSessionState.connected);
+          expect(result, {'approved': true});
+        },
+      );
     });
 
     group('manual path', () {
@@ -88,45 +92,50 @@ void main() {
     });
 
     group('simulateDisconnect', () {
-      test('sets state to disconnected and completes with disconnect error', () async {
-        final service = MockHardwareWalletService(
-          signingStateController: stateController,
-          autoApprove: false,
-        );
+      test(
+        'sets state to disconnected and completes with disconnect error',
+        () async {
+          final service = MockHardwareWalletService(
+            signingStateController: stateController,
+            autoApprove: false,
+          );
 
-        final future = service.signTransaction(
-          device: testDevice,
-          payload: {'tx': 'test'},
-        );
+          final future = service.signTransaction(
+            device: testDevice,
+            payload: {'tx': 'test'},
+          );
 
-        await Future.delayed(Duration.zero);
-        service.simulateDisconnect();
+          await Future.delayed(Duration.zero);
+          service.simulateDisconnect();
 
-        final result = await future;
-        expect(stateController.state, HardwareSessionState.disconnected);
-        expect(result['approved'], false);
-        expect(result['error'], 'disconnected');
-      });
+          final result = await future;
+          expect(stateController.state, HardwareSessionState.disconnected);
+          expect(result['approved'], false);
+          expect(result['error'], 'disconnected');
+        },
+      );
     });
 
     group('getAvailableAccounts', () {
-      test('returns a mock account with the requested derivation path',
-          () async {
-        final service = MockHardwareWalletService(
-          signingStateController: stateController,
-          autoApprove: true,
-        );
+      test(
+        'returns a mock account with the requested derivation path',
+        () async {
+          final service = MockHardwareWalletService(
+            signingStateController: stateController,
+            autoApprove: true,
+          );
 
-        final accounts = await service.getAvailableAccounts(
-          device: testDevice,
-          derivationPath: "m/84'/0'/0'",
-        );
+          final accounts = await service.getAvailableAccounts(
+            device: testDevice,
+            derivationPath: "m/84'/0'/0'",
+          );
 
-        expect(accounts, hasLength(1));
-        expect(accounts.first.derivationPath, "m/84'/0'/0'");
-        expect(accounts.first.masterFingerprint, isNotEmpty);
-        expect(accounts.first.xpub, isNotEmpty);
-      });
+          expect(accounts, hasLength(1));
+          expect(accounts.first.derivationPath, "m/84'/0'/0'");
+          expect(accounts.first.masterFingerprint, isNotEmpty);
+          expect(accounts.first.xpub, isNotEmpty);
+        },
+      );
     });
   });
 }

@@ -81,18 +81,9 @@ void main() {
         hardwareAdapterProvider(HardwareWalletDeviceFamily.trezor),
       ) as TrezorAdapterStub;
 
-      expect(
-        () => stub.isConnected,
-        throwsA(isA<UnimplementedError>()),
-      );
-      expect(
-        () => stub.scanForDevices(),
-        throwsA(isA<UnimplementedError>()),
-      );
-      expect(
-        () => stub.disconnect(),
-        throwsA(isA<UnimplementedError>()),
-      );
+      expect(() => stub.isConnected, throwsA(isA<UnimplementedError>()));
+      expect(() => stub.scanForDevices(), throwsA(isA<UnimplementedError>()));
+      expect(() => stub.disconnect(), throwsA(isA<UnimplementedError>()));
     });
 
     test('all families are covered by adapter provider', () {

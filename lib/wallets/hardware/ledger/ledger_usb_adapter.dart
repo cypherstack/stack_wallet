@@ -37,9 +37,7 @@ class LedgerUsbAdapter implements HardwareWalletAdapter {
       final completer = Completer<List<LedgerHardwareWalletDevice>>();
       final subscription = instance.scan().listen(
         (device) {
-          debugPrint(
-            '[LedgerUsbAdapter] Device found: ${device.name}',
-          );
+          debugPrint('[LedgerUsbAdapter] Device found: ${device.name}');
           devices.add(LedgerHardwareWalletDevice.fromUsbDevice(device));
         },
         onError: (Object error) {
@@ -64,8 +62,10 @@ class LedgerUsbAdapter implements HardwareWalletAdapter {
       );
 
       await subscription.cancel();
-      debugPrint('[LedgerUsbAdapter] USB scan complete: '
-          '${result.length} device(s) found');
+      debugPrint(
+        '[LedgerUsbAdapter] USB scan complete: '
+        '${result.length} device(s) found',
+      );
       return result;
     } catch (e) {
       debugPrint('[LedgerUsbAdapter] Scan failed: $e');

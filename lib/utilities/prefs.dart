@@ -47,6 +47,7 @@ class Prefs extends ChangeNotifier {
       _hasDuressPin = await _getHasDuressPin();
       _biometricsDuress = await _getBiometricsDuress();
       _language = await _getPreferredLanguage();
+      _decimalSeparator = await _getDecimalSeparator();
       _showFavoriteWallets = await _getShowFavoriteWallets();
       _wifiOnly = await _getUseWifiOnly();
       _syncType = await _getSyncType();
@@ -310,6 +311,35 @@ class Prefs extends ChangeNotifier {
         ) as String? ??
         Language.englishUS.description;
   }
+
+  // decimal separator
+
+  String? _decimalSeparator;
+
+  /// The decimal separator chosen in the settings, "." or ",", or null to use
+  /// the device's own.
+  String? get decimalSeparator => _decimalSeparator;
+
+  set decimalSeparator(String? decimalSeparator) {
+    final value = decimalSeparatorFrom(decimalSeparator);
+    if (_decimalSeparator != value) {
+      DB.instance.put<dynamic>(
+        boxName: DB.boxNamePrefs,
+        key: "decimalSeparator",
+        value: value,
+      );
+      _decimalSeparator = value;
+      notifyListeners();
+    }
+  }
+
+  /// [value] if it is a decimal separator the settings offer, otherwise null.
+  static String? decimalSeparatorFrom(Object? value) =>
+      value == "." || value == "," ? value as String : null;
+
+  Future<String?> _getDecimalSeparator() async => decimalSeparatorFrom(
+    DB.instance.get<dynamic>(boxName: DB.boxNamePrefs, key: "decimalSeparator"),
+  );
 
   // base currency
 

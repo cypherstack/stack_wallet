@@ -56,10 +56,7 @@ void main() {
   group("WalletInfoKeys hardware constants", () {
     test("hardware keys exist and have expected values", () {
       expect(WalletInfoKeys.isHardwareWalletKey, "isHardwareWalletKey");
-      expect(
-        WalletInfoKeys.hardwareDeviceFamilyKey,
-        "hardwareDeviceFamilyKey",
-      );
+      expect(WalletInfoKeys.hardwareDeviceFamilyKey, "hardwareDeviceFamilyKey");
       expect(WalletInfoKeys.hardwareDeviceModelKey, "hardwareDeviceModelKey");
       expect(
         WalletInfoKeys.hardwareDerivationPathKey,

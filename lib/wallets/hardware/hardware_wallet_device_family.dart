@@ -1,5 +1,1 @@
-enum HardwareWalletDeviceFamily {
-  ledger,
-  trezor,
-  foundation;
-}
+enum HardwareWalletDeviceFamily { ledger, trezor, foundation }

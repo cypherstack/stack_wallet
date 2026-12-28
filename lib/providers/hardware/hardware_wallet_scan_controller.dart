@@ -40,9 +40,7 @@ class HardwareWalletScanController {
     } else {
       final realAdapter = _adapterForFamily(family);
       if (realAdapter == null) {
-        debugPrint(
-          '[HardwareWalletScanController] No adapter for $family',
-        );
+        debugPrint('[HardwareWalletScanController] No adapter for $family');
         _ref.read(hardwareSessionStateProvider.notifier).state =
             HardwareSessionState.error;
         return;
@@ -123,8 +121,7 @@ class HardwareWalletScanController {
         .read(prefsChangeNotifierProvider)
         .enableMockHardwareAutoSigner;
 
-    final family =
-        _ref.read(selectedHardwareFamilyProvider) ?? device.family;
+    final family = _ref.read(selectedHardwareFamilyProvider) ?? device.family;
 
     final HardwareWalletAdapter adapter;
     if (useMock) {
@@ -143,23 +140,17 @@ class HardwareWalletScanController {
         HardwareSessionState.connecting;
     _ref.read(selectedHardwareDeviceProvider.notifier).state = device;
 
-    debugPrint(
-      '[HardwareWalletScanController] Connecting to ${device.name}',
-    );
+    debugPrint('[HardwareWalletScanController] Connecting to ${device.name}');
 
     try {
       await adapter.connectDevice(device);
       if (_disposed) return;
       _ref.read(hardwareSessionStateProvider.notifier).state =
           HardwareSessionState.connected;
-      debugPrint(
-        '[HardwareWalletScanController] Connected to ${device.name}',
-      );
+      debugPrint('[HardwareWalletScanController] Connected to ${device.name}');
     } catch (e) {
       if (_disposed) return;
-      debugPrint(
-        '[HardwareWalletScanController] Connection error: $e',
-      );
+      debugPrint('[HardwareWalletScanController] Connection error: $e');
       _ref.read(hardwareSessionStateProvider.notifier).state =
           HardwareSessionState.error;
     }
@@ -171,8 +162,7 @@ class HardwareWalletScanController {
     final device = _ref.read(selectedHardwareDeviceProvider);
     if (device == null) return;
 
-    final family =
-        _ref.read(selectedHardwareFamilyProvider) ?? device.family;
+    final family = _ref.read(selectedHardwareFamilyProvider) ?? device.family;
     final adapter = _adapterForFamily(family);
     if (adapter == null) return;
 
@@ -183,9 +173,7 @@ class HardwareWalletScanController {
     try {
       await adapter.disconnect();
     } catch (e) {
-      debugPrint(
-        '[HardwareWalletScanController] Disconnect error: $e',
-      );
+      debugPrint('[HardwareWalletScanController] Disconnect error: $e');
     }
 
     if (!_disposed) {

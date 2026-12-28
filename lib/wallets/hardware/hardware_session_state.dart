@@ -7,5 +7,5 @@ enum HardwareSessionState {
   approvalPending,
   disconnected,
   error,
-  timeout;
+  timeout,
 }

@@ -1,4 +1,1 @@
-enum HardwareWalletConnectionType {
-  usb,
-  ble;
-}
+enum HardwareWalletConnectionType { usb, ble }

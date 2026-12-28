@@ -17,10 +17,7 @@ import '../../widgets/desktop/primary_button.dart';
 import '../../widgets/desktop/secondary_button.dart';
 
 class HardwareReconnectDialog extends ConsumerStatefulWidget {
-  const HardwareReconnectDialog({
-    super.key,
-    required this.family,
-  });
+  const HardwareReconnectDialog({super.key, required this.family});
 
   final HardwareWalletDeviceFamily family;
 
@@ -93,11 +90,7 @@ class _HardwareReconnectDialogState
           Expanded(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 32),
-              child: _buildStateContent(
-                sessionState,
-                devices,
-                colors,
-              ),
+              child: _buildStateContent(sessionState, devices, colors),
             ),
           ),
           Padding(
@@ -121,15 +114,12 @@ class _HardwareReconnectDialogState
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CircularProgressIndicator(
-                color: colors.accentColorBlue,
-              ),
+              CircularProgressIndicator(color: colors.accentColorBlue),
               const SizedBox(height: 16),
               Text(
                 'Scanning for device...',
-                style: STextStyles.desktopTextMedium(context).copyWith(
-                  color: colors.textDark,
-                ),
+                style: STextStyles.desktopTextMedium(context)
+                    .copyWith(color: colors.textDark),
               ),
             ],
           ),
@@ -142,9 +132,8 @@ class _HardwareReconnectDialogState
           children: [
             Text(
               'Devices found',
-              style: STextStyles.desktopTextMedium(context).copyWith(
-                color: colors.textDark,
-              ),
+              style: STextStyles.desktopTextMedium(context)
+                  .copyWith(color: colors.textDark),
             ),
             const SizedBox(height: 12),
             Flexible(
@@ -201,15 +190,12 @@ class _HardwareReconnectDialogState
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CircularProgressIndicator(
-                color: colors.accentColorBlue,
-              ),
+              CircularProgressIndicator(color: colors.accentColorBlue),
               const SizedBox(height: 16),
               Text(
                 'Connecting...',
-                style: STextStyles.desktopTextMedium(context).copyWith(
-                  color: colors.textDark,
-                ),
+                style: STextStyles.desktopTextMedium(context)
+                    .copyWith(color: colors.textDark),
               ),
             ],
           ),
@@ -228,9 +214,8 @@ class _HardwareReconnectDialogState
               const SizedBox(height: 16),
               Text(
                 'Device connected',
-                style: STextStyles.desktopTextMedium(context).copyWith(
-                  color: colors.accentColorGreen,
-                ),
+                style: STextStyles.desktopTextMedium(context)
+                    .copyWith(color: colors.accentColorGreen),
               ),
             ],
           ),
@@ -241,24 +226,18 @@ class _HardwareReconnectDialogState
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.timer_off,
-                color: colors.textSubtitle1,
-                size: 48,
-              ),
+              Icon(Icons.timer_off, color: colors.textSubtitle1, size: 48),
               const SizedBox(height: 16),
               Text(
                 'Scan timed out',
-                style: STextStyles.desktopTextMedium(context).copyWith(
-                  color: colors.textDark,
-                ),
+                style: STextStyles.desktopTextMedium(context)
+                    .copyWith(color: colors.textDark),
               ),
               const SizedBox(height: 8),
               Text(
                 'Check that your device is unlocked and connected via USB',
-                style: STextStyles.desktopTextSmall(context).copyWith(
-                  color: colors.textSubtitle1,
-                ),
+                style: STextStyles.desktopTextSmall(context)
+                    .copyWith(color: colors.textSubtitle1),
                 textAlign: TextAlign.center,
               ),
             ],
@@ -270,24 +249,18 @@ class _HardwareReconnectDialogState
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.error_outline,
-                color: colors.accentColorRed,
-                size: 48,
-              ),
+              Icon(Icons.error_outline, color: colors.accentColorRed, size: 48),
               const SizedBox(height: 16),
               Text(
                 'Connection error',
-                style: STextStyles.desktopTextMedium(context).copyWith(
-                  color: colors.accentColorRed,
-                ),
+                style: STextStyles.desktopTextMedium(context)
+                    .copyWith(color: colors.accentColorRed),
               ),
               const SizedBox(height: 8),
               Text(
                 'Failed to connect to device. Please try again.',
-                style: STextStyles.desktopTextSmall(context).copyWith(
-                  color: colors.textSubtitle1,
-                ),
+                style: STextStyles.desktopTextSmall(context)
+                    .copyWith(color: colors.textSubtitle1),
                 textAlign: TextAlign.center,
               ),
             ],
@@ -299,17 +272,12 @@ class _HardwareReconnectDialogState
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                Icons.usb_off,
-                color: colors.textSubtitle1,
-                size: 48,
-              ),
+              Icon(Icons.usb_off, color: colors.textSubtitle1, size: 48),
               const SizedBox(height: 16),
               Text(
                 'Device disconnected',
-                style: STextStyles.desktopTextMedium(context).copyWith(
-                  color: colors.textDark,
-                ),
+                style: STextStyles.desktopTextMedium(context)
+                    .copyWith(color: colors.textDark),
               ),
             ],
           ),

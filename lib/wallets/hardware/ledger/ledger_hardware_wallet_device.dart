@@ -11,14 +11,12 @@ class LedgerHardwareWalletDevice extends HardwareWalletDevice {
     required this.rawDevice,
     required super.connectionType,
   }) : super(
-          name: rawDevice.name,
-          family: HardwareWalletDeviceFamily.ledger,
-          model: rawDevice.name,
-        );
+         name: rawDevice.name,
+         family: HardwareWalletDeviceFamily.ledger,
+         model: rawDevice.name,
+       );
 
-  factory LedgerHardwareWalletDevice.fromUsbDevice(
-    ledger.LedgerDevice device,
-  ) {
+  factory LedgerHardwareWalletDevice.fromUsbDevice(ledger.LedgerDevice device) {
     return LedgerHardwareWalletDevice(
       rawDevice: device,
       connectionType: HardwareWalletConnectionType.usb,

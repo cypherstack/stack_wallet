@@ -14,11 +14,11 @@ class MockHardwareWalletDevice extends HardwareWalletDevice {
   MockHardwareWalletDevice({
     HardwareWalletDeviceFamily family = HardwareWalletDeviceFamily.trezor,
   }) : super(
-          name: 'Mock Device',
-          family: family,
-          connectionType: HardwareWalletConnectionType.usb,
-          model: 'Mock',
-        );
+         name: 'Mock Device',
+         family: family,
+         connectionType: HardwareWalletConnectionType.usb,
+         model: 'Mock',
+       );
 }
 
 class MockHardwareWalletAdapter implements HardwareWalletAdapter {

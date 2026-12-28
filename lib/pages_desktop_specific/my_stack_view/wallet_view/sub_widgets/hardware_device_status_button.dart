@@ -91,17 +91,12 @@ class _HardwareDeviceStatusButtonState
         padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 32),
         child: Row(
           children: [
-            Icon(
-              Icons.usb_rounded,
-              size: 24,
-              color: color,
-            ),
+            Icon(Icons.usb_rounded, size: 24, color: color),
             const SizedBox(width: 6),
             Text(
               label,
-              style: STextStyles.desktopMenuItemSelected(
-                context,
-              ).copyWith(color: color),
+              style: STextStyles.desktopMenuItemSelected(context)
+                  .copyWith(color: color),
             ),
           ],
         ),

@@ -113,25 +113,25 @@ class HiddenSettings extends StatelessWidget {
                                     ref
                                         .read(prefsChangeNotifierProvider)
                                         .enableMockHardwareAutoSigner = !ref
-                                            .read(prefsChangeNotifierProvider)
-                                            .enableMockHardwareAutoSigner;
+                                        .read(prefsChangeNotifierProvider)
+                                        .enableMockHardwareAutoSigner;
                                   },
                                   child: RoundedWhiteContainer(
                                     child: Text(
                                       ref.watch(
                                             prefsChangeNotifierProvider.select(
-                                              (s) =>
-                                                  s.enableMockHardwareAutoSigner,
+                                              (s) => s
+                                                  .enableMockHardwareAutoSigner,
                                             ),
                                           )
                                           ? "Disable mock hardware auto-signer"
                                           : "Enable mock hardware auto-signer",
-                                      style: STextStyles.button(context).copyWith(
-                                        color:
-                                            Theme.of(context)
+                                      style: STextStyles.button(context)
+                                          .copyWith(
+                                            color: Theme.of(context)
                                                 .extension<StackColors>()!
                                                 .accentColorDark,
-                                      ),
+                                          ),
                                     ),
                                   ),
                                 );
