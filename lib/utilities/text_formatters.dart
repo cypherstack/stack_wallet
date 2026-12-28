@@ -49,7 +49,8 @@ class Utf8ByteLengthLimitingTextInputFormatter extends TextInputFormatter {
         baseOffset: math.min(value.selection.start, truncated.length),
         extentOffset: math.min(value.selection.end, truncated.length),
       ),
-      composing: !value.composing.isCollapsed &&
+      composing:
+          !value.composing.isCollapsed &&
               truncated.length > value.composing.start
           ? TextRange(
               start: value.composing.start,
@@ -84,4 +85,49 @@ class Utf8ByteLengthLimitingTextInputFormatter extends TextInputFormatter {
 
     return truncate(newValue, maxBytes, tryMinifyJson);
   }
+}
+
+/// Comes first among a field's formatters, to see the edit as typed.
+class KeyPressFormatter extends TextInputFormatter {
+  bool isLastEditKeyPress = false;
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    isLastEditKeyPress = _changedLength(oldValue.text, newValue.text) <= 1;
+    return newValue;
+  }
+}
+
+/// The length of the longer of the parts in which [a] and [b] differ.
+int _changedLength(String a, String b) {
+  final shorter = math.min(a.length, b.length);
+  var start = 0;
+  while (start < shorter && a.codeUnitAt(start) == b.codeUnitAt(start)) {
+    start++;
+  }
+  var end = 0;
+  while (end < shorter - start &&
+      a.codeUnitAt(a.length - 1 - end) == b.codeUnitAt(b.length - 1 - end)) {
+    end++;
+  }
+  return math.max(a.length, b.length) - start - end;
+}
+
+/// The cursor keeps its place in [part].
+TextEditingValue keptPart(TextEditingValue typed, String part) {
+  if (part == typed.text) {
+    return typed;
+  }
+  final start = typed.text.indexOf(part);
+  return TextEditingValue(
+    text: part,
+    selection: TextSelection.collapsed(
+      offset: start < 0
+          ? part.length
+          : (typed.selection.baseOffset - start).clamp(0, part.length),
+    ),
+  );
 }

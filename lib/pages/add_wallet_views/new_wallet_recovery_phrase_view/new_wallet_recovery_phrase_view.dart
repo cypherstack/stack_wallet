@@ -20,7 +20,6 @@ import 'package:tuple/tuple.dart';
 import '../../../notifications/show_flush_bar.dart';
 import '../../../pages_desktop_specific/desktop_home_view.dart';
 import '../../../pages_desktop_specific/my_stack_view/exit_to_my_stack_button.dart';
-import '../../../providers/global/secure_store_provider.dart';
 import '../../../providers/providers.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/assets.dart';
@@ -82,12 +81,7 @@ class _NewWalletRecoveryPhraseViewState
     return true;
   }
 
-  Future<void> delete() async {
-    await _wallet.exit();
-    await ref
-        .read(pWallets)
-        .deleteWallet(_wallet.info, ref.read(secureStoreProvider));
-  }
+  Future<void> delete() => ref.read(pWallets).discardNewWallet(_wallet);
 
   Future<void> _copy() async {
     final words = _mnemonic;

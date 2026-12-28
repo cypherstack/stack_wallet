@@ -21,6 +21,7 @@ import '../../utilities/util.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/salvium_wallet.dart';
+import '../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -378,12 +379,7 @@ class _SalviumCreateStakeViewState
             key: const Key("amountStakingInputFieldCryptoTextFieldKey"),
             controller: _amountController,
             focusNode: _amountFocus,
-            keyboardType: Util.isDesktop
-                ? null
-                : const TextInputType.numberWithOptions(
-                    signed: false,
-                    decimal: true,
-                  ),
+            keyboardType: AmountKeypadHost.keyboardType,
             textAlign: TextAlign.right,
             inputFormatters: [
               AmountInputFormatter(

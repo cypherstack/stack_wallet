@@ -18,9 +18,7 @@ import '../../models/paynym/paynym_account.dart';
 import '../../providers/global/paynym_api_provider.dart';
 import '../../providers/providers.dart';
 import '../../themes/stack_colors.dart';
-import '../../utilities/barcode_scanner_interface.dart';
 import '../../utilities/constants.dart';
-import '../../utilities/logger.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../widgets/conditional_parent.dart';
@@ -121,8 +119,9 @@ class _AddNewPaynymFollowViewState
         await Future<void>.delayed(const Duration(milliseconds: 75));
       }
 
+      if (!mounted) return;
       final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-      if (qrResult.rawContent == null) return;
+      if (!mounted || qrResult.rawContent == null) return;
 
       final pCodeString = qrResult.rawContent!;
 
@@ -134,21 +133,6 @@ class _AddNewPaynymFollowViewState
           offset: pCodeString.length,
         );
       });
-    } on PlatformException catch (e, s) {
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      }
     } catch (_) {
       // scan failed
     }
@@ -260,9 +244,9 @@ class _AddNewPaynymFollowViewState
                       children: [
                         RoundedContainer(
                           padding: const EdgeInsets.all(0),
-                          color: Theme.of(
-                            context,
-                          ).extension<StackColors>()!.textFieldDefaultBG,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .textFieldDefaultBG,
                           height: 56,
                           child: Center(
                             child: TextField(
@@ -417,9 +401,9 @@ class _AddNewPaynymFollowViewState
             if (_didSearch && _searchResult == null)
               RoundedWhiteContainer(
                 borderColor: isDesktop
-                    ? Theme.of(
-                        context,
-                      ).extension<StackColors>()!.backgroundAppBar
+                    ? Theme.of(context)
+                          .extension<StackColors>()!
+                          .backgroundAppBar
                     : null,
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
@@ -437,9 +421,9 @@ class _AddNewPaynymFollowViewState
               RoundedWhiteContainer(
                 padding: const EdgeInsets.all(0),
                 borderColor: isDesktop
-                    ? Theme.of(
-                        context,
-                      ).extension<StackColors>()!.backgroundAppBar
+                    ? Theme.of(context)
+                          .extension<StackColors>()!
+                          .backgroundAppBar
                     : null,
                 child: PaynymCard(
                   key: UniqueKey(),

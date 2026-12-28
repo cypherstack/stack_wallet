@@ -24,10 +24,8 @@ import '../../models/isar/exchange_cache/currency.dart';
 import '../../notifications/show_flush_bar.dart';
 import '../../pages_desktop_specific/spark_coins/spark_coins_view.dart';
 import '../../providers/global/active_wallet_provider.dart';
-import '../../providers/global/auto_swb_service_provider.dart';
 import '../../providers/global/paynym_api_provider.dart';
 import '../../providers/providers.dart';
-import '../../providers/ui/transaction_filter_provider.dart';
 import '../../providers/ui/unread_notifications_provider.dart';
 import '../../providers/wallet/my_paynym_account_state_provider.dart';
 import '../../services/event_bus/events/global/node_connection_status_changed_event.dart';
@@ -41,22 +39,20 @@ import '../../utilities/amount/amount.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/clipboard_interface.dart';
 import '../../utilities/constants.dart';
-import '../../utilities/enums/backup_frequency_type.dart';
-import '../../utilities/enums/sync_type_enum.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/logout_wallet.dart';
 import '../../utilities/show_loading.dart';
 import '../../utilities/text_styles.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
 import '../../wallets/crypto_currency/intermediate/frost_currency.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/wallet/impl/bitcoin_frost_wallet.dart';
-import '../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
-import '../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../wallets/wallet/impl/namecoin_wallet.dart';
 import '../../wallets/wallet/impl/salvium_wallet.dart';
 import '../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../wallets/wallet/intermediate/lib_salvium_wallet.dart';
+import '../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/cash_fusion_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
@@ -93,9 +89,8 @@ import '../buy_view/buy_in_wallet_view.dart';
 import '../cashfusion/cashfusion_view.dart';
 import '../churning/churning_view.dart';
 import '../coin_control/coin_control_view.dart';
-import '../epic_finalize_view/epic_finalize_view.dart';
 import '../exchange_view/wallet_initiated_exchange_view.dart';
-import '../finalize_view/finalize_view.dart';
+import '../slatepack/slatepack_view.dart';
 import '../masternodes/masternodes_home_view.dart';
 import '../monkey/monkey_view.dart';
 import '../namecoin_names/namecoin_names_home_view.dart';
@@ -278,39 +273,8 @@ class _WalletViewState extends ConsumerState<WalletView> {
     // return false;
   }
 
-  void _logout() async {
-    // if (_shouldDisableAutoSyncOnLogOut) {
-    //   // disable auto sync if it was enabled only when loading wallet
-    ref.read(pWallets).getWallet(walletId).shouldAutoSync = false;
-    // }
-
-    ref.read(currentWalletIdProvider.notifier).state = null;
-    ref.read(transactionFilterProvider.state).state = null;
-    if (ref.read(prefsChangeNotifierProvider).isAutoBackupEnabled &&
-        ref.read(prefsChangeNotifierProvider).backupFrequencyType ==
-            BackupFrequencyType.afterClosingAWallet) {
-      unawaited(ref.read(autoSWBServiceProvider).doBackup());
-    }
-
-    // Close the wallet according to syncing preferences.
-    switch (ref.read(prefsChangeNotifierProvider).syncType) {
-      case SyncingType.currentWalletOnly:
-        // Close the wallet.
-        unawaited(ref.watch(pWallets).getWallet(walletId).exit());
-      // unawaited so we don't lag the UI.
-      case SyncingType.selectedWalletsAtStartup:
-        // Close if this wallet is not in the list to be synced.
-        if (!ref
-            .read(prefsChangeNotifierProvider)
-            .walletIdsSyncOnStartup
-            .contains(widget.walletId)) {
-          unawaited(ref.watch(pWallets).getWallet(walletId).exit());
-          // unawaited so we don't lag the UI.
-        }
-      case SyncingType.allWalletsOnStartup:
-        // Do nothing.
-        break;
-    }
+  void _logout() {
+    logoutWallet(ref, walletId);
   }
 
   Widget _buildNetworkIcon(WalletSyncStatus status) {
@@ -1008,30 +972,19 @@ class _WalletViewState extends ConsumerState<WalletView> {
                         }
                       },
                     ),
-                    if (wallet is MimblewimblecoinWallet)
+                    if (wallet is SlatepackInterface)
                       WalletNavigationBarItemData(
-                        label: "Finalize",
+                        label: wallet.slatepackTerms.title,
+                        overrideText: buildSlatepackNavLabel(
+                          context,
+                          wallet.slatepackTerms.title,
+                        ),
                         icon: const FinalizeNavIcon(),
                         onTap: () {
                           if (mounted) {
                             unawaited(
                               Navigator.of(context).pushNamed(
-                                FinalizeView.routeName,
-                                arguments: walletId,
-                              ),
-                            );
-                          }
-                        },
-                      ),
-                    if (wallet is EpiccashWallet)
-                      WalletNavigationBarItemData(
-                        label: "Finalize",
-                        icon: const FinalizeNavIcon(),
-                        onTap: () {
-                          if (mounted) {
-                            unawaited(
-                              Navigator.of(context).pushNamed(
-                                EpicFinalizeView.routeName,
+                                SlatepackView.routeName,
                                 arguments: walletId,
                               ),
                             );
@@ -1347,3 +1300,16 @@ class _WalletViewState extends ConsumerState<WalletView> {
     );
   }
 }
+
+@visibleForTesting
+Widget buildSlatepackNavLabel(BuildContext context, String label) => FittedBox(
+  fit: BoxFit.scaleDown,
+  child: Text(
+    label,
+    maxLines: 1,
+    softWrap: false,
+    style: STextStyles.buttonSmall(context).copyWith(
+      color: Theme.of(context).extension<StackColors>()!.bottomNavText,
+    ),
+  ),
+);

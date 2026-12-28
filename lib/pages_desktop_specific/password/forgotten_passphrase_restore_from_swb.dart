@@ -213,7 +213,6 @@ class _ForgottenPassphraseRestoreFromSWBState
           onPressed: () async {
             await (ref.read(secureStoreProvider).store as DesktopSecureStore)
                 .close();
-            ref.refresh(secureStoreProvider);
             await ref.read(storageCryptoHandlerProvider).deleteBox();
             ref.refresh(storageCryptoHandlerProvider);
             await DB.instance.init();
