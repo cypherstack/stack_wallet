@@ -25,6 +25,9 @@ import '../support/isar_test_utils.dart';
 class _Wallet extends Wallet {
   _Wallet() : super(Bitcoin(CryptoCurrencyNetwork.main));
 
+  Future<T> runUpdate<T>(Future<T> Function() update) =>
+      updateTransactionsWithNotifications(update);
+
   final transactions = <TransactionV2>[];
 
   @override
@@ -186,6 +189,25 @@ void main() {
       expect(events.single.title, 'Incoming USD Coin transaction');
       expect(tokenTracker.deliveredTxids, {'token'});
       expect(tracker.deliveredTxids, isEmpty);
+    },
+  );
+
+  test(
+    'a missing notification store preserves the update result and error',
+    () async {
+      final withoutStore = _Wallet();
+      var calls = 0;
+      expect(await withoutStore.runUpdate(() async => ++calls), 1);
+      final failure = StateError('history unavailable');
+      await expectLater(
+        withoutStore.runUpdate<void>(() async {
+          calls++;
+          throw failure;
+        }),
+        throwsA(same(failure)),
+      );
+      expect(calls, 2);
+      expect(delivered, isEmpty);
     },
   );
 

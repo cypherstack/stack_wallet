@@ -771,14 +771,27 @@ abstract class Wallet<T extends CryptoCurrency> {
     Future<R> Function() update, {
     Future<bool> Function()? initialSyncComplete,
   }) => _transactionNotificationMutex.protect(() async {
-    // ignore: experimental_member_use
-    final query = mainDB.isar.transactionV2s.buildQuery<TransactionV2>(
-      whereClauses: [
-        IndexWhereClause.equalTo(indexName: 'walletId', value: [walletId]),
-      ],
-      filter: transactionFilterOperation,
-    );
-    final known = (await query.findAll()).map((tx) => tx.txid).toSet();
+    late final Query<TransactionV2> query;
+    final Set<String> known;
+    try {
+      // ignore: experimental_member_use
+      query = mainDB.isar.transactionV2s.buildQuery<TransactionV2>(
+        whereClauses: [
+          IndexWhereClause.equalTo(indexName: 'walletId', value: [walletId]),
+        ],
+        filter: transactionFilterOperation,
+      );
+      known = (await query.findAll()).map((tx) => tx.txid).toSet();
+    } catch (e, s) {
+      // Without a baseline we cannot distinguish history from new payments.
+      // Skip this notification pass but keep the normal refresh and its errors.
+      Logging.instance.w(
+        'Transaction notification baseline unavailable',
+        error: e,
+        stackTrace: s,
+      );
+      return update();
+    }
     final result = await update();
     try {
       final ethToken = this is EthTokenWallet ? this as EthTokenWallet : null;
