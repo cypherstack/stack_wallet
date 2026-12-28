@@ -144,23 +144,24 @@ class Wallets {
 
     final wallet = _wallets.remove(walletId) ?? newWallet;
     await wallet?.exit();
-    // exit() leaves wallet2 open for a later return to the wallet. Deletion
-    // must release the handle before removing its files.
-    if (wallet is CryptonoteWallet && wallet.wallet != null) {
-      final native = wallet.wallet!;
-      switch (wallet.cryptoCurrency) {
-        case Monero():
-          // open() can still be polling wallet2 when exit() returns. Only
-          // permanent deletion needs to drain the refresh before closing.
-          await wallet.refreshMutex.protect(() => csMonero.close(native));
-        case Wownero():
-          await csWownero.close(native);
-        case Salvium():
-          await csSalvium.close(native);
-        default:
-          throw StateError('Unknown wallet2 implementation');
-      }
-      wallet.wallet = null;
+    // Deletion drains the refresh scheduled by open(). Detach before close
+    // so the final sync check cannot start on a closing handle.
+    if (wallet is CryptonoteWallet) {
+      await wallet.refreshMutex.protect(() async {
+        final native = wallet.wallet;
+        if (native == null) return;
+        wallet.wallet = null;
+        switch (wallet.cryptoCurrency) {
+          case Monero():
+            await csMonero.close(native);
+          case Wownero():
+            await csWownero.close(native);
+          case Salvium():
+            await csSalvium.close(native);
+          default:
+            throw StateError('Unknown wallet2 implementation');
+        }
+      });
     }
     // An Electrum wallet owns its connection; no other client will close it.
     try {
