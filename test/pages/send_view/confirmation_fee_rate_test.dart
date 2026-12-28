@@ -16,11 +16,19 @@ import 'package:stackwallet/utilities/amount/amount_formatter.dart';
 import 'package:stackwallet/utilities/amount/amount_unit.dart';
 import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/utilities/util.dart';
+import 'package:stackwallet/wallets/crypto_currency/coins/xelis.dart';
 import 'package:stackwallet/wallets/isar/providers/wallet_info_provider.dart';
 import 'package:stackwallet/wallets/models/tx_data.dart';
 
 import '../../sample_data/theme_json.dart';
 import '../../wallets/support/xelis_test_fakes.dart';
+
+class _LongTickerCoin extends Xelis {
+  _LongTickerCoin(super.network);
+
+  @override
+  String get ticker => 'VERY-LONG-TOKEN-SYMBOL-FOR-CONFIRMATION';
+}
 
 void main() {
   for (final desktop in [false, true]) {
@@ -38,7 +46,7 @@ void main() {
         Util.screenWidth = null;
         Util.isIpad = false;
         StackFileSystem.themesDir = Directory('test/sample_data').absolute;
-        tester.view.physicalSize = const Size(1400, 1800);
+        tester.view.physicalSize = Size(desktop ? 580 : 1400, 1800);
         tester.view.devicePixelRatio = 1;
         addTearDown(() {
           Util.layoutPlatform = previousPlatform;
@@ -49,7 +57,10 @@ void main() {
           tester.view.resetDevicePixelRatio();
         });
         final wallet = TestWallet(FakeNative());
-        final coin = wallet.cryptoCurrency;
+        // Exercise the desktop header with a unit wider than the dialog.
+        final coin = desktop
+            ? _LongTickerCoin(wallet.cryptoCurrency.network)
+            : wallet.cryptoCurrency;
         final amount = Amount(rawValue: BigInt.from(1000), fractionDigits: 8);
         final theme = StackTheme.fromJson(json: lightThemeJsonMap);
         await tester.pumpWidget(
@@ -99,6 +110,11 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+        if (desktop) {
+          final title = find.text('Confirm ${coin.ticker} transaction');
+          expect(title, findsOneWidget);
+          expect(tester.getRect(title).right, lessThanOrEqualTo(580));
+        }
         final rate = find.byWidgetPredicate(
           (widget) => widget is SelectableText && widget.data == '~1.3',
         );

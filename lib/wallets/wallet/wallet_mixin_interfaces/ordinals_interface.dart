@@ -9,6 +9,7 @@ import '../../../services/ord_api.dart';
 import '../../../utilities/amount/amount.dart';
 import '../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../utilities/logger.dart';
+import '../../crypto_currency/crypto_currency.dart';
 import '../../crypto_currency/interfaces/electrumx_currency_interface.dart';
 import '../../models/tx_data.dart';
 import 'electrumx_interface.dart';
@@ -21,43 +22,177 @@ mixin OrdinalsInterface<T extends ElectrumXCurrencyInterface>
 
   late final OrdAPI _ordAPI = OrdAPI(baseUrl: ordServerBaseUrl);
 
-  /// Check whether a specific output contains inscriptions.
-  Future<bool> _inscriptionInOutput(String txid, int vout) async {
+  // The configured ord server indexes Litecoin mainnet.
+  bool get _usesOrdIndexer =>
+      cryptoCurrency.network == CryptoCurrencyNetwork.main;
+
+  // Pass the check from checkBlockUTXO to the row built by parseUTXO.
+  final _parsedChecks = Expando<List<String>>();
+
+  Future<List<String>> _inscriptionIds(
+    String txid,
+    int vout,
+    int? height,
+    String? hash, {
+    UTXO? utxo,
+  }) async {
+    if (hash == null || hash.isEmpty || height == null || height <= 0) {
+      return _ordAPI.getInscriptionIdsForOutput(txid, vout, height, hash);
+    }
+
+    final db = mainDB.isar;
+    final stored =
+        utxo ?? await db.utxos.getByTxidWalletIdVout(txid, walletId, vout);
+    final saved = stored?.blockHash == hash && stored?.blockHeight == height
+        ? stored?.checkedInscriptionIds
+        : null;
+    if (saved != null) return saved;
+    var ids = await _ordAPI.getInscriptionIdsForOutput(
+      txid,
+      vout,
+      height,
+      hash,
+    );
+    if (ids.isEmpty) {
+      // An empty reply must never turn a recorded inscription into a cached
+      // spendable output, including one whose metadata is unavailable.
+      ids = await db.ordinals
+          .where()
+          .walletIdEqualTo(walletId)
+          .filter()
+          .utxoTXIDEqualTo(txid)
+          .utxoVOUTEqualTo(vout)
+          .inscriptionIdProperty()
+          .findAll();
+      if (ids.isEmpty && stored?.blockedReason == "Ordinal") {
+        throw const FormatException(
+          'Ord disagrees with a recorded inscription',
+        );
+      }
+    }
+    if (utxo == null) return ids;
+    return db.writeTxn(() async {
+      final current = await db.utxos.getByTxidWalletIdVout(
+        txid,
+        walletId,
+        vout,
+      );
+      if (current == null ||
+          current.blockHash != hash ||
+          current.blockHeight != height) {
+        throw StateError('Output changed while checking inscriptions');
+      }
+      final prior = current.checkedInscriptionIds;
+      if (prior != null && (prior.isNotEmpty || ids.isEmpty)) return prior;
+      await db.utxos.put(current.withInscriptionCheck(ids));
+      return ids;
+    });
+  }
+
+  @override
+  Future<UTXO> parseUTXO({required Map<String, dynamic> jsonUTXO}) async {
+    final utxo = await super.parseUTXO(jsonUTXO: jsonUTXO);
+    final ids = _parsedChecks[jsonUTXO];
+    _parsedChecks[jsonUTXO] = null;
+    return ids == null ? utxo : utxo.withInscriptionCheck(ids);
+  }
+
+  Future<List<String>?> _lookupInscriptions(
+    String txid,
+    int vout,
+    int? height,
+    String? hash, {
+    UTXO? utxo,
+  }) async {
     try {
-      final ids = await _ordAPI.getInscriptionIdsForOutput(txid, vout);
-      return ids.isNotEmpty;
+      return await _inscriptionIds(txid, vout, height, hash, utxo: utxo);
     } catch (e, s) {
       Logging.instance.e(
         "Ord API output check failure!",
         error: e,
         stackTrace: s,
       );
-      return false;
+      return null;
     }
   }
 
+  @override
+  Future<List<UTXO>> automaticInputCandidates({
+    bool checkUnverified = true,
+    void Function(UTXO)? onUnverified,
+    void Function(UTXO)? onInscribed,
+  }) async {
+    if (checkUnverified && _usesOrdIndexer) {
+      for (final utxo in await super.automaticInputCandidates()) {
+        if (utxo.blockedReason != "Ordinal" &&
+            utxo.checkedInscriptionIds == null) {
+          await _lookupInscriptions(
+            utxo.txid,
+            utxo.vout,
+            utxo.blockHeight,
+            utxo.blockHash,
+            utxo: utxo,
+          );
+        }
+      }
+    }
+
+    // A refresh or a user freeze can change a row during the HTTP requests.
+    // Select from the current rows and inscription records in one snapshot.
+    return mainDB.isar.txn(() async {
+      final known =
+          (await mainDB.isar.ordinals
+                  .where()
+                  .walletIdEqualTo(walletId)
+                  .findAll())
+              .map((o) => (o.utxoTXID, o.utxoVOUT))
+              .toSet();
+      final verified = <UTXO>[];
+      for (final utxo in await super.automaticInputCandidates()) {
+        final ids = utxo.checkedInscriptionIds;
+        if (utxo.blockedReason == "Ordinal" ||
+            known.contains((utxo.txid, utxo.vout)) ||
+            (_usesOrdIndexer && ids != null && ids.isNotEmpty)) {
+          onInscribed?.call(utxo);
+        } else if (_usesOrdIndexer && ids == null) {
+          onUnverified?.call(utxo);
+        } else {
+          verified.add(utxo);
+        }
+      }
+      return verified;
+    });
+  }
+
   Future<void> refreshInscriptions() async {
+    if (!_usesOrdIndexer) return;
     try {
       final utxos = await mainDB.getUTXOs(walletId).findAll();
 
-      final List<InscriptionData> allInscriptions = [];
+      final refreshed = <(String, int, String), Ordinal>{};
 
       for (final utxo in utxos) {
         try {
-          final ids = await _ordAPI.getInscriptionIdsForOutput(
+          final ids = await _inscriptionIds(
             utxo.txid,
             utxo.vout,
+            utxo.blockHeight,
+            utxo.blockHash,
+            utxo: utxo,
           );
 
           for (final inscriptionId in ids) {
             try {
               final json = await _ordAPI.getInscriptionData(inscriptionId);
-              allInscriptions.add(
-                InscriptionData.fromOrdJson(
-                  json,
-                  _ordAPI.contentUrl(inscriptionId),
-                ),
+              final data = InscriptionData.fromOrdJson(
+                json,
+                _ordAPI.contentUrl(inscriptionId),
               );
+              if (data.inscriptionId == inscriptionId &&
+                  data.output == "${utxo.txid}:${utxo.vout}") {
+                refreshed[(utxo.txid, utxo.vout, inscriptionId)] =
+                    Ordinal.fromInscriptionData(data, walletId);
+              }
             } catch (e) {
               Logging.instance.w(
                 "Failed to fetch inscription $inscriptionId: $e",
@@ -71,17 +206,28 @@ mixin OrdinalsInterface<T extends ElectrumXCurrencyInterface>
         }
       }
 
-      final ords = allInscriptions
-          .map((e) => Ordinal.fromInscriptionData(e, walletId))
-          .toList();
-
       await mainDB.isar.writeTxn(() async {
-        await mainDB.isar.ordinals
+        // An inscription cannot leave an unspent outpoint. Prune only spent
+        // outputs and keep known metadata across incomplete indexer responses.
+        final unspent = (await mainDB.getUTXOs(walletId).findAll())
+            .map((u) => (u.txid, u.vout))
+            .toSet();
+        final existing = await mainDB.isar.ordinals
             .where()
-            .filter()
             .walletIdEqualTo(walletId)
-            .deleteAll();
-        await mainDB.isar.ordinals.putAll(ords);
+            .findAll();
+        bool stillOwned(Ordinal o) =>
+            unspent.contains((o.utxoTXID, o.utxoVOUT));
+        await mainDB.isar.ordinals.deleteAll([
+          for (final o in existing)
+            if (!stillOwned(o)) o.id,
+        ]);
+        for (final o in existing) {
+          refreshed[(o.utxoTXID, o.utxoVOUT, o.inscriptionId)]?.id = o.id;
+        }
+        await mainDB.isar.ordinals.putAll(
+          refreshed.values.where(stillOwned).toList(),
+        );
       });
     } catch (e, s) {
       Logging.instance.w(
@@ -102,57 +248,32 @@ mixin OrdinalsInterface<T extends ElectrumXCurrencyInterface>
     required String recipientAddress,
     FeeRateType feeRateType = FeeRateType.average,
   }) async {
-    // Temporarily unblock so coinSelection accepts it.
-    final wasBlocked = ordinalUtxo.isBlocked;
-    // utxoForTx is the in-memory object passed to coinSelection; it must have
-    // isBlocked=false or the spendable-outputs filter will reject it.
-    UTXO utxoForTx = ordinalUtxo;
-    if (wasBlocked) {
-      final unblocked = ordinalUtxo.copyWith(
-        isBlocked: false,
-        blockedReason: null,
-      );
-      unblocked.id = ordinalUtxo.id;
-      await mainDB.putUTXO(unblocked);
-      utxoForTx = unblocked;
-    }
+    // Unblock only the copy explicitly selected for this send.
+    final utxoForTx = ordinalUtxo.copyWith(isBlocked: false);
+    final utxoValue = Amount(
+      rawValue: BigInt.from(ordinalUtxo.value),
+      fractionDigits: cryptoCurrency.fractionDigits,
+    );
 
-    try {
-      final utxoValue = Amount(
-        rawValue: BigInt.from(ordinalUtxo.value),
-        fractionDigits: cryptoCurrency.fractionDigits,
-      );
+    final txData = TxData(
+      feeRateType: feeRateType,
+      recipients: [
+        TxRecipient(
+          address: recipientAddress,
+          amount: utxoValue,
+          isChange: false,
+          addressType:
+              cryptoCurrency.getAddressType(recipientAddress) ??
+              AddressType.unknown,
+        ),
+      ],
+      utxos: {StandardInput(utxoForTx)},
+      ignoreCachedBalanceChecks: true,
+      note:
+          "Send ordinal #${(await mainDB.isar.ordinals.where().filter().walletIdEqualTo(walletId).and().utxoTXIDEqualTo(ordinalUtxo.txid).and().utxoVOUTEqualTo(ordinalUtxo.vout).findFirst())?.inscriptionNumber ?? "unknown"}",
+    );
 
-      final txData = TxData(
-        feeRateType: feeRateType,
-        recipients: [
-          TxRecipient(
-            address: recipientAddress,
-            amount: utxoValue,
-            isChange: false,
-            addressType:
-                cryptoCurrency.getAddressType(recipientAddress) ??
-                AddressType.unknown,
-          ),
-        ],
-        utxos: {StandardInput(utxoForTx)},
-        ignoreCachedBalanceChecks: true,
-        note:
-            "Send ordinal #${(await mainDB.isar.ordinals.where().filter().walletIdEqualTo(walletId).and().utxoTXIDEqualTo(ordinalUtxo.txid).and().utxoVOUTEqualTo(ordinalUtxo.vout).findFirst())?.inscriptionNumber ?? "unknown"}",
-      );
-
-      return await prepareSend(txData: txData);
-    } finally {
-      // Re-block regardless of success or failure.
-      if (wasBlocked) {
-        final reblocked = ordinalUtxo.copyWith(
-          isBlocked: true,
-          blockedReason: "Ordinal",
-        );
-        reblocked.id = ordinalUtxo.id;
-        await mainDB.putUTXO(reblocked);
-      }
-    }
+    return await prepareSend(txData: txData);
   }
 
   // =================== Overrides =============================================
@@ -173,7 +294,16 @@ mixin OrdinalsInterface<T extends ElectrumXCurrencyInterface>
     final vout = jsonUTXO["tx_pos"] as int;
     final utxoAmount = jsonUTXO["value"] as int;
 
-    if (await _inscriptionInOutput(txid, vout)) {
+    final ids = _usesOrdIndexer
+        ? await _lookupInscriptions(
+            txid,
+            vout,
+            jsonUTXO["height"] as int?,
+            jsonTX["blockhash"] as String?,
+          )
+        : null;
+    _parsedChecks[jsonUTXO] = ids;
+    if (ids?.isNotEmpty == true) {
       shouldBlock = true;
       blockReason = "Ordinal";
       label = "Ordinal detected at output";

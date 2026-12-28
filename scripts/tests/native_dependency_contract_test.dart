@@ -1,5 +1,5 @@
 // Contract tests for resolved dependencies; run after flutter pub get.
-// dnix is deliberately a transitive dependency of the four native packages.
+// dnix is deliberately a transitive dependency of the native packages.
 // ignore_for_file: depend_on_referenced_packages
 import 'dart:convert';
 import 'dart:io';
@@ -53,6 +53,48 @@ void main() {
       expect(pins.every((pin) => pin.revision.length == 40), isTrue);
     },
   );
+
+  test('Grin metadata and overrides use the nested package directory', () {
+    final grin = readNativeDependencies(project)
+        .singleWhere((dependency) => dependency.name == 'grin_native');
+    expect(
+      grin.metadataUri.toString(),
+      'https://raw.githubusercontent.com/cypherstack/grin_native/'
+      '${grin.revision}/packages/grin_native/dnix.json',
+    );
+    final override = File.fromUri(
+      cache.uri.resolve(
+        'git/grin_native-${grin.revision}/packages/grin_native/.dnix-build',
+      ),
+    );
+    override.parent.createSync(recursive: true);
+    override.writeAsStringSync('dev');
+    final environment = {'PUB_CACHE': cache.path};
+    expect(
+      nativeBuildOverrides(project, 'stack_wallet', environment: environment),
+      [override.path],
+    );
+    for (final app in ['stack_duo', 'campfire']) {
+      expect(
+        nativeBuildOverrides(project, app, environment: environment),
+        isEmpty,
+      );
+    }
+  });
+
+  test('a path after the ref cannot silently select the repository root', () {
+    final template = File.fromUri(
+      project.uri.resolve('scripts/app_config/templates/pubspec.template.yaml'),
+    );
+    final ref = readNativeDependencies(project).first.revision;
+    template.writeAsStringSync(
+      template.readAsStringSync().replaceFirst(
+        ref,
+        '$ref\r\n#      path: subdir',
+      ),
+    );
+    expect(() => readNativeDependencies(project), throwsFormatException);
+  });
 
   test('known version-only pins use explicit reviewed compatibility', () async {
     final actual = await requirement();
@@ -198,10 +240,7 @@ void main() {
             reason: 'Run flutter pub get for Stack Wallet first',
           );
           final root = Directory.fromUri(uri!).parent;
-          expect(
-            root.path,
-            endsWith('${dependency.repository}-${dependency.revision}'),
-          );
+          expect(root.uri.path, endsWith('/${dependency.cachePath}'));
           return jsonDecode(
             File.fromUri(root.uri.resolve('dnix.json')).readAsStringSync(),
           ) as Map<String, dynamic>;
