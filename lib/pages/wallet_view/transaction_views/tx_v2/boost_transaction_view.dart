@@ -121,6 +121,7 @@ class _BoostTransactionViewState extends ConsumerState<BoostTransactionView> {
                   walletId: walletId,
                   onSuccess: () {},
                   // isPaynymTransaction: isPaynymSend, TODO ?
+                  isRbfTransaction: true,
                   routeOnSuccessName: DesktopHomeView.routeName,
                   onSuccessInsteadOfRouteOnSuccess: () {
                     Navigator.of(dialogContext).popUntil(
@@ -142,6 +143,7 @@ class _BoostTransactionViewState extends ConsumerState<BoostTransactionView> {
                   txData: txData!,
                   walletId: walletId,
                   // isPaynymTransaction: isPaynymSend, TODO ?
+                  isRbfTransaction: true,
                   onSuccess: () {},
                   onSuccessInsteadOfRouteOnSuccess: () {
                     Navigator.of(confirmContext).popUntil(
