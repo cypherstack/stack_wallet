@@ -99,14 +99,11 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        final rate = find.byWidgetPredicate(
-          (widget) => widget is SelectableText && widget.data == '~1.3',
-        );
-        expect(rate, size == 100 ? findsOneWidget : findsNothing);
         expect(
-          find.text('sats/vByte'),
+          find.text(' (~1.3 sat/vB)'),
           size == 100 ? findsOneWidget : findsNothing,
         );
+        expect(find.text('sats/vByte'), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

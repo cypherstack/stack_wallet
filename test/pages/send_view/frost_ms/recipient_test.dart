@@ -14,21 +14,13 @@ import 'package:stackwallet/utilities/address_utils.dart';
 import 'package:stackwallet/utilities/amount/amount.dart';
 import 'package:stackwallet/utilities/amount/amount_formatter.dart';
 import 'package:stackwallet/utilities/amount/amount_unit.dart';
-import 'package:stackwallet/utilities/barcode_scanner_interface.dart';
 import 'package:stackwallet/utilities/clipboard_interface.dart';
 import 'package:stackwallet/utilities/util.dart';
-import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
-import 'package:stackwallet/widgets/desktop/qr_code_scanner_dialog.dart';
 
 import '../../../sample_data/theme_json.dart';
-
-/// Monero that validates addresses without the native library.
-class _TestMonero extends Monero {
-  _TestMonero() : super(CryptoCurrencyNetwork.main);
-
-  @override
-  bool validateAddress(String address) => address.startsWith("address");
-}
+import '../../../utilities/fake_scanner.dart';
+import '../support/fake_wallets.dart' show TestMonero;
+import '../support/send_view_harness.dart' show logs;
 
 class _TestLocaleService extends LocaleService {
   String _locale = "en_US";
@@ -42,22 +34,8 @@ class _TestLocaleService extends LocaleService {
   }
 }
 
-/// The mobile camera scanner, returning [rawContent].
-class _FakeScanner implements BarcodeScannerInterface {
-  _FakeScanner(this.rawContent);
-
-  final String rawContent;
-  int scans = 0;
-
-  @override
-  Future<ScanResult> scan({required BuildContext context}) async {
-    scans++;
-    return ScanResult(rawContent: rawContent);
-  }
-}
-
 void main() {
-  final coin = _TestMonero();
+  final coin = TestMonero();
   const RecipientId id = (walletId: "wallet", index: 1);
 
   Amount xmr(String value) => Amount.tryParseCanonicalAmount(
@@ -69,7 +47,7 @@ void main() {
   late FakeClipboard clipboard;
   late ProviderContainer container;
   late List<PaymentUriData> multiRecipientUris;
-  late _FakeScanner scanner;
+  late FakeScanner scanner;
   late List<String> messages;
   late _TestLocaleService localeService;
 
@@ -93,7 +71,7 @@ void main() {
     });
     useLayout(desktop: false);
 
-    scanner = _FakeScanner("monero:address7?tx_amount=0.5&recipient_name=Eve");
+    scanner = FakeScanner("monero:address7?tx_amount=0.5&recipient_name=Eve");
     unit = StateProvider((_) => AmountUnit.normal);
     clipboard = FakeClipboard();
     multiRecipientUris = [];
@@ -164,6 +142,25 @@ void main() {
       find.byKey(const Key("amountInputFieldCryptoTextFieldKey"));
   String text(WidgetTester tester, Finder finder) =>
       tester.widget<TextField>(finder).controller!.text;
+
+  Future<void> enter(WidgetTester tester, String value) async {
+    await tester.enterText(addressField(), value);
+    await tester.pump();
+  }
+
+  Future<void> scan(WidgetTester tester, String content) async {
+    scanner.rawContent = content;
+    await tester.tap(find.byKey(const Key("sendViewScanQrButtonKey")));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> paste(WidgetTester tester, String value) async {
+    await clipboard.setData(ClipboardData(text: value));
+    await tester.tap(
+      find.byKey(const Key("sendViewPasteAddressFieldButtonKey")),
+    );
+    await tester.pumpAndSettle();
+  }
 
   testWidgets("shows the request's name until the address is changed", (
     tester,
@@ -401,6 +398,20 @@ void main() {
     expect(recipient()!.address, "ab");
   });
 
+  testWidgets("stores a typed address without the spaces after it", (
+    tester,
+  ) async {
+    await pumpRecipient(
+      tester,
+      initial: (address: "address5", amount: xmr("1"), label: null),
+    );
+    await enter(tester, "address5 ");
+    await enter(tester, "address5  ");
+
+    expect(recipient()!.address, "address5");
+    expect(text(tester, addressField()), "address5  ");
+  });
+
   const multiRecipientUri =
       "monero:address1;address2?tx_amount=1;2&recipient_name=A;B";
 
@@ -431,8 +442,29 @@ void main() {
     await tester.pump();
 
     expect(find.text("Send to"), findsOneWidget);
-    expect(find.text("Invalid address"), findsOneWidget);
+    expect(
+      find.text(
+        "This payment request pays several recipients, which cannot be sent "
+        "from here",
+      ),
+      findsOneWidget,
+    );
     expect(recipient()!.address, multiRecipientUri);
+  });
+
+  testWidgets("refuses a request with OP_RETURN data", (tester) async {
+    await pumpRecipient(tester);
+    const request = "monero:address7?tx_amount=0.5&op_return=68656c6c6f";
+
+    await enter(tester, request);
+
+    expect(
+      find.text(
+        "The OP_RETURN data of this payment request cannot be sent from here",
+      ),
+      findsOneWidget,
+    );
+    expect(recipient()!.address, request);
   });
 
   testWidgets("clearing the address drops the name", (tester) async {
@@ -451,20 +483,103 @@ void main() {
     expect(recipient(), (address: "", amount: xmr("1"), label: null));
   });
 
-  testWidgets("scans with the mobile scanner on mobile", (tester) async {
+  const requestAndLater =
+      "monero:address5?tx_amount=2&tx_description=Rent\n"
+      "see https://shop.example/?ref=1&tx_amount=500";
+
+  for (final (how, entry) in [("scanned", scan), ("pasted", paste)]) {
+    testWidgets("leaves out the lines after a request $how", (tester) async {
+      await pumpRecipient(tester);
+      await entry(tester, requestAndLater);
+
+      expect(text(tester, addressField()), "address5");
+      expect(recipient()!.amount, xmr("2"));
+    });
+  }
+
+  testWidgets("takes a scanned address from the first line of the code", (
+    tester,
+  ) async {
+    await pumpRecipient(tester);
+    await scan(tester, "address7\nnote");
+
+    expect(recipient()!.address, "address7");
+  });
+
+  testWidgets("takes a pasted address from the first line of the text", (
+    tester,
+  ) async {
+    await pumpRecipient(tester);
+    await paste(tester, "address7\nnote");
+
+    expect(recipient()!.address, "address7");
+  });
+
+  testWidgets("keeps the first line of an address pasted from the keyboard "
+      "over two lines", (tester) async {
+    await pumpRecipient(tester);
+    await enter(tester, "addr\ness7");
+
+    expect(text(tester, addressField()), "addr");
+    expect(recipient()!.address, "addr");
+  });
+
+  for (final (how, entry) in [("scanned", scan), ("pasted", paste)]) {
+    testWidgets("logs no invalid payment request for a $how address", (
+      tester,
+    ) async {
+      await pumpRecipient(tester);
+
+      final logged = await logs(() => entry(tester, "address7"));
+
+      expect(logged, isNot(contains(contains("Invalid payment URI"))));
+    });
+  }
+
+  testWidgets("logs nothing while a request for another coin is typed", (
+    tester,
+  ) async {
+    await pumpRecipient(tester);
+    await enter(tester, "bitcoin:address5?amount");
+
+    final logged = await logs(() async {
+      await enter(tester, "bitcoin:address5?amount=");
+      await enter(tester, "bitcoin:address5?amount=2");
+    });
+
+    expect(logged, isNot(contains(contains("Invalid payment URI"))));
+    expect(logged, isNot(contains(contains("left unapplied"))));
+  });
+
+  testWidgets("logs an invalid request pasted from the keyboard", (
+    tester,
+  ) async {
     await pumpRecipient(tester);
 
-    await tester.tap(find.byKey(const Key("sendViewScanQrButtonKey")));
-    await tester.pumpAndSettle();
+    final logged = await logs(
+      () => enter(tester, "monero:address5?tx_amount=abc"),
+    );
 
-    expect(scanner.scans, 1);
-    expect(find.byType(QrCodeScannerDialog), findsNothing);
-    expect(recipient(), (
-      address: "address7",
-      amount: xmr("0.5"),
-      label: "Eve",
-    ));
+    expect(logged, contains(contains("Invalid payment URI")));
   });
+
+  for (final desktop in [false, true]) {
+    testWidgets("fills in a scanned request "
+        "on ${desktop ? 'desktop' : 'mobile'}", (tester) async {
+      useLayout(desktop: desktop);
+      await pumpRecipient(tester);
+
+      await tester.tap(find.byKey(const Key("sendViewScanQrButtonKey")));
+      await tester.pumpAndSettle();
+
+      expect(scanner.scans, 1);
+      expect(recipient(), (
+        address: "address7",
+        amount: xmr("0.5"),
+        label: "Eve",
+      ));
+    });
+  }
 
   test("keeps each wallet's recipients separate", () {
     const RecipientId other = (walletId: "other", index: 1);
