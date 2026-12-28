@@ -173,3 +173,27 @@ that metadata from the pinned GitHub commits, including for `--print`.
   [If you have Xcode 27.0 betas installed](#if-you-have-xcode-270-betas-installed).
 - If configuration says Nix is missing, check `nix --version` in the same
   terminal that runs `build_app.sh` and Flutter.
+
+## Experimental iOS Simulator builds
+
+On an Apple Silicon Mac with Xcode and an iOS simulator runtime, set
+`STACK_IOS_SIMULATOR=1` for the iOS configuration command. For example,
+from a disposable development checkout with the prerequisites above installed, run
+
+```sh
+STACK_IOS_SIMULATOR=1 ./scripts/build_app.sh -a stack_wallet -p ios -v 0.0.1 -b 1 -d
+flutter pub get
+flutter devices
+flutter run -d <simulator-device-id>
+```
+
+Use only test wallets with this version and build number. Replace
+`stack_wallet` with `stack_duo` for Duo. To return to device builds, configure
+again without the environment variable and run `flutter pub get`. Keep
+simulator-only lockfile updates out of commits.
+
+The simulator option uses older Monero and Wownero packages with arm64
+simulator slices. Duo uses only the Monero override. Intel simulators are
+unsupported. The Monero simulator library lacks
+`MONERO_Wallet_serializeCacheToJson`. A successful launch does not establish
+that wallet creation and synchronization work.
