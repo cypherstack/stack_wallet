@@ -88,7 +88,11 @@ dependencies:
 # %%END_ENABLE_XMR%%
 
 # %%ENABLE_WOW%%
-#  cs_wownero: 2.0.0
+#  cs_wownero:
+#    git:
+#      url: https://github.com/sneurlax/cs_wownero
+#      path: cs_wownero
+#      ref: c778ac1f2d1d6169cbf5dec298fbd13d8be0b231
 #  cs_wownero_flutter_libs: 2.0.3
 # %%END_ENABLE_WOW%%
 

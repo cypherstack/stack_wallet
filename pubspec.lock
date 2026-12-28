@@ -631,10 +631,11 @@ packages:
   cs_wownero:
     dependency: "direct main"
     description:
-      name: cs_wownero
-      sha256: "9ff7a6be0f4524c6b9e5ca1d223df98e9455c7fe3b06f0b519280a175795e925"
-      url: "https://pub.dev"
-    source: hosted
+      path: cs_wownero
+      ref: c778ac1f2d1d6169cbf5dec298fbd13d8be0b231
+      resolved-ref: c778ac1f2d1d6169cbf5dec298fbd13d8be0b231
+      url: "https://github.com/sneurlax/cs_wownero"
+    source: git
     version: "2.0.0"
   cs_wownero_flutter_libs:
     dependency: "direct main"

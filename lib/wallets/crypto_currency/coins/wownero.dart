@@ -3,6 +3,7 @@ import '../../../utilities/default_nodes.dart';
 import '../../../utilities/enums/derive_path_type_enum.dart';
 import '../../../wl_gen/interfaces/cs_wownero_interface.dart';
 import '../crypto_currency.dart';
+import '../intermediate/cryptonote_address.dart';
 import '../intermediate/cryptonote_currency.dart';
 
 class Wownero extends CryptonoteCurrency {
@@ -47,7 +48,7 @@ class Wownero extends CryptonoteCurrency {
 
   @override
   bool validateAddress(String address) {
-    if (address.contains("111")) {
+    if (!hasNonzeroAddressKeys(address)) {
       return false;
     }
     switch (network) {
