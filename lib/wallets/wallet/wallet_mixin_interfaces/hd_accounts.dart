@@ -15,6 +15,7 @@ import '../../../utilities/enums/derive_path_type_enum.dart';
 import '../../crypto_currency/interfaces/electrumx_currency_interface.dart';
 import '../../isar/models/wallet_info.dart';
 import '../../models/account_activity.dart';
+import '../../models/account_address_reuse.dart';
 import '../../models/tx_data.dart';
 import 'accounts_interface.dart';
 import 'electrumx_interface.dart';
@@ -302,9 +303,10 @@ mixin HDAccounts<T extends ElectrumXCurrencyInterface>
       isViewOnly ? super.generateNewChangeAddress() : _advance(1);
 
   Future<void> _rotate(int chain) => _mutex.protect(() async {
-    if (info.otherData[WalletInfoKeys.reuseAddress] == true) return;
+    final preferences = info.otherData;
     final count = _records.length;
     for (var n = 0; n < count; n++) {
+      if (preferences[accountReuseKey(_ref(n).accountId)] == true) continue;
       for (final type in cryptoCurrency.supportedDerivationPathTypes) {
         var current = await _current(n, type, chain);
         if (current == null && type.getAddressType() == info.mainAddressType) {

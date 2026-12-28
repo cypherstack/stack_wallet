@@ -14,6 +14,7 @@ import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/extended_keys
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/input_v2.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/v2/output_v2.dart';
 import 'package:stackwallet/wallets/models/account_activity.dart';
+import 'package:stackwallet/wallets/models/account_address_reuse.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/utxo.dart';
@@ -141,6 +142,49 @@ UTXO funding(Address address, String hash, int value) => UTXO(
   blockTime: 1,
   address: address.value,
 );
+
+Future<void> verifyAccountRotation(HDAccounts wallet, Set<String> used) async {
+  final primary = wallet.accountSession.accounts.single.ref;
+  await wallet.generateNewChangeAddress();
+  final sibling = await wallet.createAccount('Sibling');
+  Future<List<int>> useCurrent(WalletAccountRef ref) async {
+    wallet.accountSession.select(ref);
+    final addresses = [
+      (await wallet.getCurrentReceivingAddress())!,
+      (await wallet.getCurrentChangeAddress())!,
+    ];
+    for (final row in addresses) {
+      used.add(wallet.cryptoCurrency.addressToScriptHash(address: row.value));
+    }
+    return addresses.map((row) => row.derivationIndex).toList();
+  }
+
+  // A pre-upgrade preference only applies to the original account.
+  final old = await useCurrent(primary);
+  expect(await useCurrent(sibling), [0, 0]);
+  await wallet.info.updateOtherData(
+    newEntries: {WalletInfoKeys.reuseAddress: true},
+    isar: wallet.mainDB.isar,
+  );
+  wallet.accountSession.select(null);
+  await wallet.checkReceivingAddressForTransactions();
+  await wallet.checkChangeAddressForTransactions();
+  expect(await useCurrent(primary), old);
+  expect(await useCurrent(sibling), [1, 1]);
+
+  // The same script family/index on a sibling cannot suppress rotation here.
+  await wallet.info.updateOtherData(
+    newEntries: {
+      WalletInfoKeys.reuseAddress: false,
+      accountReuseKey(sibling.accountId): true,
+    },
+    isar: wallet.mainDB.isar,
+  );
+  await wallet.checkReceivingAddressForTransactions();
+  await wallet.checkChangeAddressForTransactions();
+  expect(await useCurrent(primary), old.map((i) => i + 1).toList());
+  expect(await useCurrent(sibling), [1, 1]);
+}
 
 // Expected Electrum script hashes were generated independently with
 // bip_utils and validated against Core descriptors for these branch paths.
@@ -414,6 +458,11 @@ void main() {
     await wallet.checkSaveInitialReceivingAddress();
     await wallet.refreshAccounts();
   });
+
+  test(
+    'receiving and change address reuse only applies to the chosen account',
+    () => verifyAccountRotation(wallet, wallet.used),
+  );
 
   test(
     'watch-only account imports keep their public path and forbid spending',
