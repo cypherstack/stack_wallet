@@ -55,11 +55,7 @@ String? _listenerWallet;
 /// one chain type for the process, and its calls without a wallet used it.
 mwc.MwcNetwork _chain = mwc.MwcNetwork.mainnet;
 
-typedef _Config = ({
-  String handle,
-  String nodeUrl,
-  mwc.MwcWalletConfig wallet,
-});
+typedef _Config = ({String handle, String nodeUrl, mwc.MwcWalletConfig wallet});
 
 /// Reads the configuration JSON the wallet stores, as flutter_libmwc's
 /// library did: an unknown chain is floonet, and the node API secret is the
@@ -85,7 +81,8 @@ Future<_Config> _readConfig(String config) async {
   // network until the node is corrected. Even offline it needs a valid URL.
   final nodeUrl = json['check_node_api_http_addr'] as String;
   final uri = Uri.tryParse(nodeUrl.trim());
-  final usable = uri != null &&
+  final usable =
+      uri != null &&
       (uri.isScheme('http') || uri.isScheme('https')) &&
       uri.host.isNotEmpty &&
       uri.userInfo.isEmpty &&
