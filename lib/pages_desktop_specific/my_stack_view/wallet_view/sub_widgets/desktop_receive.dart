@@ -438,10 +438,12 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
     }
     final String address;
     final selectedType = _walletAddressTypes[_currentIndex];
+    final request = account == null
+        ? null
+        : (source: account.source!, type: selectedType);
     if (account?.wallet is HDAccountsInterface &&
         selectedType != AddressType.mweb) {
-      final request = (source: account!.source!, type: selectedType);
-      final typed = ref.watch(pTypedAccountAddress(request));
+      final typed = ref.watch(pTypedAccountAddress(request!));
       final value = typed.asData?.value;
       if (value == null) {
         final body = Center(
@@ -466,6 +468,8 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
     } else {
       address = ref.watch(pAccountReceivingAddress(walletId));
     }
+    bool isCurrent() =>
+        mounted && receivingAddressIsCurrent(ref, walletId, request, address);
 
     final wallet = ref.watch(
       pWallets.select((value) => value.getWallet(walletId)),
@@ -595,6 +599,7 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
               cursor: SystemMouseCursors.click,
               child: GestureDetector(
                 onTap: () {
+                  if (!isCurrent()) return;
                   clipboard.setData(ClipboardData(text: address));
                   showFloatingFlushBar(
                     type: FlushBarType.info,
@@ -719,6 +724,7 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
           if (!(_slatepackWallet?.receiveQrIsRawAddress ?? false))
             GestureDetector(
               onTap: () async {
+                if (!isCurrent()) return;
                 if (Util.isDesktop) {
                   await showDialog<void>(
                     context: context,
@@ -740,10 +746,18 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
                             child: Navigator(
                               onGenerateRoute: RouteGenerator.generateRoute,
                               onGenerateInitialRoutes: (_, __) => [
-                                RouteGenerator.generateRoute(
-                                  RouteSettings(
+                                RouteGenerator.getRoute(
+                                  shouldUseMaterialRoute:
+                                      RouteGenerator.useMaterialPageRoute,
+                                  builder: (_) => GenerateUriQrCodeView(
+                                    coin: coin,
+                                    receivingAddress: address,
+                                    walletId: walletId,
+                                    account: request,
+                                    token: _token,
+                                  ),
+                                  settings: const RouteSettings(
                                     name: GenerateUriQrCodeView.routeName,
-                                    arguments: (coin, address, _token),
                                   ),
                                 ),
                               ],
@@ -762,6 +776,8 @@ class _DesktopReceiveState extends ConsumerState<DesktopReceive> {
                         builder: (_) => GenerateUriQrCodeView(
                           coin: coin,
                           receivingAddress: address,
+                          walletId: walletId,
+                          account: request,
                           token: _token,
                         ),
                         settings: const RouteSettings(

@@ -456,10 +456,12 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
     }
     final String address;
     final selectedType = _walletAddressTypes[_currentIndex];
+    final request = account == null
+        ? null
+        : (source: account.source!, type: selectedType);
     if (account?.wallet is HDAccountsInterface &&
         selectedType != AddressType.mweb) {
-      final request = (source: account!.source!, type: selectedType);
-      final typed = ref.watch(pTypedAccountAddress(request));
+      final typed = ref.watch(pTypedAccountAddress(request!));
       final value = typed.asData?.value;
       if (value == null) {
         final body = Center(
@@ -484,6 +486,8 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
     } else {
       address = ref.watch(pAccountReceivingAddress(walletId));
     }
+    bool isCurrent() =>
+        mounted && receivingAddressIsCurrent(ref, walletId, request, address);
 
     final wallet = ref.watch(
       pWallets.select((value) => value.getWallet(walletId)),
@@ -699,6 +703,7 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
                       ),
                       child: GestureDetector(
                         onTap: () {
+                          if (!isCurrent()) return;
                           HapticFeedback.lightImpact();
                           clipboard.setData(ClipboardData(text: address));
                           showFloatingFlushBar(
@@ -768,6 +773,7 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
                     PrimaryButton(
                       label: "Copy address",
                       onPressed: () {
+                        if (!isCurrent()) return;
                         HapticFeedback.lightImpact();
                         clipboard.setData(ClipboardData(text: address));
                         showFloatingFlushBar(
@@ -834,6 +840,7 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
                                 CustomTextButton(
                                   text: "Advanced options",
                                   onTap: () async {
+                                    if (!isCurrent()) return;
                                     unawaited(
                                       Navigator.of(context).push(
                                         RouteGenerator.getRoute(
@@ -842,6 +849,8 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
                                           builder: (_) => GenerateUriQrCodeView(
                                             coin: coin,
                                             receivingAddress: address,
+                                            walletId: walletId,
+                                            account: request,
                                             token: _token,
                                           ),
                                           settings: const RouteSettings(

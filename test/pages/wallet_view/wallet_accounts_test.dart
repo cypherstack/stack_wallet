@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
+import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/hd_accounts_interface.dart';
 import 'package:stackwallet/pages/receive_view/receive_view.dart';
 import 'package:stackwallet/pages/wallet_view/sub_widgets/account_address_reuse_tile.dart';
 import 'package:stackwallet/pages/wallet_view/sub_widgets/wallet_accounts.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_receive.dart';
+import 'package:stackwallet/widgets/desktop/primary_button.dart';
 import 'package:stackwallet/widgets/qr.dart';
 import 'package:stackwallet/providers/global/locale_provider.dart';
 import 'package:stackwallet/services/locale_service.dart';
@@ -57,6 +59,8 @@ class _Wallet extends FakeMoneroWallet {
 }
 
 class _TypedWallet extends _Wallet implements HDAccountsInterface {
+  String suffix = '';
+
   @override
   bool get isPrimarySource => accountSession.selected?.ref.accountId == '0';
 
@@ -67,7 +71,7 @@ class _TypedWallet extends _Wallet implements HDAccountsInterface {
   ) async => Address(
     walletId: ref.walletId,
     type: type,
-    value: '${ref.accountId}/${type.name}',
+    value: '${ref.accountId}/${type.name}$suffix',
     subType: AddressSubType.receiving,
     derivationIndex: 0,
     derivationPath: null,
@@ -194,6 +198,93 @@ void main() {
   });
 
   for (final view in coinCases) {
+    final export = find.text(view.desktop ? 'Save' : 'Share');
+    Future<void> generate(WidgetTester tester, Wallet wallet) async {
+      final id = wallet.walletId;
+      await pumpSendView(
+        tester,
+        wallet: wallet,
+        desktop: view.desktop,
+        overrides: [pWalletReceivingAddress(id).overrideWithValue('legacy')],
+        view: view.desktop
+            ? DesktopReceive(walletId: id)
+            : ReceiveView(walletId: id),
+      );
+      final link = find.text(
+        view.desktop ? 'Create new QR code' : 'Advanced options',
+        findRichText: true,
+      );
+      await tester.ensureVisible(link);
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      final button = find.widgetWithText(PrimaryButton, 'Generate QR code');
+      await tester.ensureVisible(button);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(export, findsOneWidget);
+    }
+
+    testWidgets('payment link cannot outlive an account switch on $view', (
+      tester,
+    ) async {
+      final wallet = _Wallet();
+      final session = wallet.accountSession;
+      session.select(session.accounts.last.ref);
+      await generate(tester, wallet);
+      bool showsOldRequest() => tester
+          .widgetList<QR>(find.byType(QR))
+          .any((qr) => qr.data.contains('address1'));
+      expect(showsOldRequest(), isTrue);
+      session.select(session.accounts.first.ref);
+      await tester.pumpAndSettle();
+      expect(showsOldRequest(), isFalse);
+      expect(export, findsNothing);
+    });
+
+    testWidgets('payment link expires on HD address rotation on $view', (
+      tester,
+    ) async {
+      final wallet = _TypedWallet();
+      final session = wallet.accountSession;
+      session.select(session.accounts.last.ref);
+      final source = session.source;
+      await generate(tester, wallet);
+      wallet.suffix = '-new';
+      session.replace(session.accounts);
+      await tester.pumpAndSettle();
+      expect(session.source, same(source));
+      expect(export, findsNothing);
+    });
+
+    testWidgets(
+      'payment link fails closed when accounts become available on $view',
+      (tester) async {
+        final wallet = _Wallet()..legacy = true;
+        wallet.accountSession.replace([wallet.account('0')]);
+        await generate(tester, wallet);
+        wallet.accountSession.replace([
+          wallet.account('0'),
+          wallet.account('1'),
+        ]);
+        await tester.pumpAndSettle();
+        expect(export, findsNothing);
+      },
+    );
+
+    testWidgets('legacy wallets can still generate a payment link on $view', (
+      tester,
+    ) async {
+      final wallet = FakeEthereumWallet();
+      await generate(tester, wallet);
+      expect(
+        tester
+            .widgetList<QR>(find.byType(QR))
+            .any((qr) => qr.data.contains('legacy')),
+        isTrue,
+      );
+    });
+
     testWidgets('receive never uses the aggregate address on $view', (
       tester,
     ) async {
