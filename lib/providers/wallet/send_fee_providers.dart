@@ -22,7 +22,6 @@ import '../../wallets/wallet/wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/sync_dependent_fee_estimate_interface.dart';
 import '../global/wallets_provider.dart';
 import '../ui/fee_rate_type_state_provider.dart';
-import '../ui/preview_tx_button_state_provider.dart';
 import 'public_private_balance_state_provider.dart';
 
 typedef _FeeKey = ({
@@ -47,18 +46,26 @@ class _Request<T extends Object> {
 }
 
 class SendFeeRates {
-  SendFeeRates(this._read, {required this._walletId, required this._isToken})
-    : _feesByRate = {};
+  SendFeeRates(
+    this._read, {
+    required this._walletId,
+    required this._isToken,
+    this._opReturnData,
+  }) : _feesByRate = {};
 
   SendFeeRates._refreshed(SendFeeRates previous)
     : _read = previous._read,
       _walletId = previous._walletId,
       _isToken = previous._isToken,
+      _opReturnData = previous._opReturnData,
       _feesByRate = previous._feesByRate;
 
   final Reader _read;
   final String _walletId;
   final bool _isToken;
+
+  /// Reads the OP_RETURN data of the send form's payment.
+  final String? Function()? _opReturnData;
 
   /// Fees estimated at each fee rate, so fresh rates at the same rate reuse
   /// them, and Spark fees.
@@ -114,7 +121,7 @@ class SendFeeRates {
           ? null
           : amount,
       isSpark: isSpark,
-      opReturnData: coin is Firo && !isSpark ? read(pOpReturnData) : null,
+      opReturnData: coin is Firo && !isSpark ? _opReturnData?.call() : null,
       // The fee depends on the coins the wallet can spend, or only on having
       // some when it ignores the amount.
       spendable: _isFeeAmountIndependent(coin)

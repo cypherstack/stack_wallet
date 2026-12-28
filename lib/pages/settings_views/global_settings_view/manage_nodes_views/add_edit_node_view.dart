@@ -23,7 +23,6 @@ import '../../../../providers/global/secure_store_provider.dart';
 import '../../../../providers/providers.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/assets.dart';
-import '../../../../utilities/barcode_scanner_interface.dart';
 import '../../../../utilities/constants.dart';
 import '../../../../utilities/flutter_secure_storage_interface.dart';
 import '../../../../utilities/logger.dart';
@@ -37,12 +36,14 @@ import '../../../../utilities/util.dart';
 import '../../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../../wallets/crypto_currency/interfaces/electrumx_currency_interface.dart';
 import '../../../../wallets/crypto_currency/intermediate/cryptonote_currency.dart';
+import '../../../../wallets/wallet/supporting/grin/grin_node_url.dart';
+import '../../../../wallets/wallet/supporting/grin/grin_transport.dart'
+    show isOnionHost;
 import '../../../../widgets/background.dart';
 import '../../../../widgets/conditional_parent.dart';
 import '../../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../../widgets/desktop/desktop_dialog.dart';
 import '../../../../widgets/desktop/primary_button.dart';
-import '../../../../widgets/desktop/qr_code_scanner_dialog.dart';
 import '../../../../widgets/desktop/secondary_button.dart';
 import '../../../../widgets/icon_widgets/qrcode_icon.dart';
 import '../../../../widgets/icon_widgets/x_icon.dart';
@@ -340,55 +341,11 @@ class _AddEditNodeViewState extends ConsumerState<AddEditNodeView> {
     if (_scanLock) return;
     _scanLock = true;
     try {
-      if (Util.isDesktop) {
-        try {
-          final qrResult = await showDialog<String>(
-            context: context,
-            builder: (context) => const QrCodeScannerDialog(),
-          );
+      final qrResult = (await ref.read(pBarcodeScanner).scan(context: context))
+          .rawContent;
 
-          if (qrResult == null) {
-            Logging.instance.d("Qr scanning cancelled");
-          } else {
-            try {
-              await _processQrData(qrResult);
-            } catch (e, s) {
-              Logging.instance.e(
-                "Error processing QR code data: ",
-                error: e,
-                stackTrace: s,
-              );
-            }
-          }
-        } catch (e, s) {
-          Logging.instance.e(
-            "Error opening QR code scanner dialog: ",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        try {
-          final result = await ref.read(pBarcodeScanner).scan(context: context);
-          await _processQrData(result.rawContent ?? "");
-        } on PlatformException catch (e, s) {
-          if (mounted) {
-            try {
-              await checkCamPermDeniedMobileAndOpenAppSettings(
-                context,
-                logging: Logging.instance,
-              );
-            } catch (e, s) {
-              Logging.instance.e(
-                "Failed to check cam permissions",
-                error: e,
-                stackTrace: s,
-              );
-            }
-          }
-        } catch (e, s) {
-          Logging.instance.e("$runtimeType._scanQr()", error: e, stackTrace: s);
-        }
+      if (qrResult != null) {
+        await _processQrData(qrResult);
       }
     } finally {
       _scanLock = false;
@@ -838,6 +795,10 @@ class _NodeFormState extends ConsumerState<NodeForm> {
   late TorPlainNetworkOption netOption;
   bool _isPrimary = false;
 
+  /// The network option and SSL settings an onion host replaced, put back
+  /// when the host stops being an onion host.
+  ({TorPlainNetworkOption net, bool ssl, bool sslEnabled})? _beforeOnion;
+
   late final bool enableAuthFields;
 
   void Function(bool canSave, bool canTestConnection)? onChanged;
@@ -859,7 +820,20 @@ class _NodeFormState extends ConsumerState<NodeForm> {
   }
 
   bool get canTestConnection {
-    return _hostController.text.isNotEmpty && isValidNodePort(port);
+    return _hostController.text.isNotEmpty &&
+        isValidNodePort(port) &&
+        _grinHostError == null;
+  }
+
+  /// Why the Grin library would refuse this address, or null.
+  String? get _grinHostError {
+    if (widget.coin is! Grin || _hostController.text.isEmpty) return null;
+    try {
+      grinNodeUrl(host: _hostController.text, port: 0, useSSL: _useSSL);
+      return null;
+    } on GrinNodeUrlException catch (e) {
+      return e.message;
+    }
   }
 
   bool enableField(TextEditingController controller) {
@@ -872,6 +846,23 @@ class _NodeFormState extends ConsumerState<NodeForm> {
 
   bool get shouldBeReadOnly =>
       _inputsReadOnly || widget.node?.isDefault == true;
+
+  bool _isGrinOnion(String host) => widget.coin is Grin && isOnionHost(host);
+
+  /// Puts back the network setting from before a Grin onion host, once
+  /// [host] is no longer one, and the SSL choice if the user made it then.
+  /// A scheme in [host] has set SSL already; without one the box is open,
+  /// whatever scheme the host had before the onion host.
+  void _restoreBeforeOnion(String host) {
+    final before = _beforeOnion;
+    if (before == null) return;
+    _beforeOnion = null;
+    netOption = before.net;
+    if (!host.startsWith("http://") && !host.startsWith("https://")) {
+      if (before.sslEnabled) _useSSL = before.ssl;
+      enableSSLCheckbox = true;
+    }
+  }
 
   void _updateState() {
     if (widget.busy || _changing) return;
@@ -954,13 +945,28 @@ class _NodeFormState extends ConsumerState<NodeForm> {
       } else {
         netOption = TorPlainNetworkOption.both;
       }
+      if (_isGrinOnion(node.host)) {
+        netOption = TorPlainNetworkOption.tor;
+        // Nothing earlier to put back: a clearnet Grin node gets the
+        // defaults of the public nodes.
+        _beforeOnion = (
+          net: TorPlainNetworkOption.both,
+          ssl: true,
+          sslEnabled: true,
+        );
+      }
 
       if (widget.coin is Epiccash) {
         enableSSLCheckbox = !node.host.startsWith("http");
-      } else if (widget.coin is Mimblewimblecoin) {
+      } else if (widget.coin is Mimblewimblecoin || widget.coin is Grin) {
         enableSSLCheckbox = !node.host.startsWith("http");
       } else {
         enableSSLCheckbox = true;
+      }
+      if (_isGrinOnion(node.host)) {
+        // As when the host is typed: onion nodes need plain HTTP.
+        _useSSL = false;
+        enableSSLCheckbox = false;
       }
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1079,7 +1085,10 @@ class _NodeFormState extends ConsumerState<NodeForm> {
                                   child: const XIcon(),
                                   onTap: () async {
                                     _hostController.text = "";
+                                    // As typing the host away would.
+                                    _restoreBeforeOnion("");
                                     _updateState();
+                                    setState(() {});
                                   },
                                 ),
                               ],
@@ -1089,6 +1098,11 @@ class _NodeFormState extends ConsumerState<NodeForm> {
                       : null,
                 ),
             onChanged: (newValue) {
+              final previous = (
+                net: netOption,
+                ssl: _useSSL,
+                sslEnabled: enableSSLCheckbox,
+              );
               // parse port hack
               try {
                 final uri = Uri.parse(newValue);
@@ -1144,7 +1158,7 @@ class _NodeFormState extends ConsumerState<NodeForm> {
                   _useSSL = true;
                 }
               }
-              if (widget.coin is Mimblewimblecoin) {
+              if (widget.coin is Mimblewimblecoin || widget.coin is Grin) {
                 if (newValue.startsWith("https://")) {
                   _useSSL = true;
                   enableSSLCheckbox = false;
@@ -1155,11 +1169,28 @@ class _NodeFormState extends ConsumerState<NodeForm> {
                   enableSSLCheckbox = true;
                 }
               }
+              if (_isGrinOnion(newValue)) {
+                // Onion nodes need Tor and plain HTTP.
+                _beforeOnion ??= previous;
+                netOption = TorPlainNetworkOption.tor;
+                _useSSL = false;
+                enableSSLCheckbox = false;
+              } else {
+                _restoreBeforeOnion(newValue);
+              }
               _updateState();
               setState(() {});
             },
           ),
         ),
+        if (_grinHostError case final error?)
+          Padding(
+            padding: const EdgeInsets.only(left: 12, top: 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(error, style: STextStyles.errorSmall(context)),
+            ),
+          ),
         const SizedBox(height: 8),
         ClipRRect(
           borderRadius: BorderRadius.circular(
@@ -1302,7 +1333,7 @@ class _NodeFormState extends ConsumerState<NodeForm> {
             ),
           ),
         if (enableAuthFields) const SizedBox(height: 8),
-        if (widget.coin is Mimblewimblecoin)
+        if (widget.coin is Mimblewimblecoin || widget.coin is Grin)
           ClipRRect(
             borderRadius: BorderRadius.circular(
               Constants.size.circularBorderRadius,
@@ -1349,7 +1380,8 @@ class _NodeFormState extends ConsumerState<NodeForm> {
               },
             ),
           ),
-        if (widget.coin is Mimblewimblecoin) const SizedBox(height: 8),
+        if (widget.coin is Mimblewimblecoin || widget.coin is Grin)
+          const SizedBox(height: 8),
         if (widget.coin is! CryptonoteCurrency)
           Row(
             children: [
@@ -1500,11 +1532,13 @@ class _NodeFormState extends ConsumerState<NodeForm> {
           ),
         if (widget.coin is! CryptonoteCurrency &&
             widget.coin is! Epiccash &&
-            widget.coin is! Mimblewimblecoin)
+            widget.coin is! Mimblewimblecoin &&
+            widget.coin is! Grin)
           const SizedBox(height: 8),
         if (widget.coin is! CryptonoteCurrency &&
             widget.coin is! Epiccash &&
-            widget.coin is! Mimblewimblecoin)
+            widget.coin is! Mimblewimblecoin &&
+            widget.coin is! Grin)
           Row(
             children: [
               GestureDetector(
@@ -1595,11 +1629,11 @@ class _NodeFormState extends ConsumerState<NodeForm> {
           children: [
             RadioTextButton(
               label: "Only non-TOR traffic",
-              enabled: !_inputsReadOnly,
+              enabled: !_inputsReadOnly && !_isGrinOnion(_hostController.text),
               value: TorPlainNetworkOption.clear,
               groupValue: netOption,
               onChanged: (value) {
-                if (!_inputsReadOnly) {
+                if (!_inputsReadOnly && !_isGrinOnion(_hostController.text)) {
                   setState(() => netOption = TorPlainNetworkOption.clear);
                   _updateState();
                 }
@@ -1612,11 +1646,11 @@ class _NodeFormState extends ConsumerState<NodeForm> {
           children: [
             RadioTextButton(
               label: "Allow both",
-              enabled: !_inputsReadOnly,
+              enabled: !_inputsReadOnly && !_isGrinOnion(_hostController.text),
               value: TorPlainNetworkOption.both,
               groupValue: netOption,
               onChanged: (value) {
-                if (!_inputsReadOnly) {
+                if (!_inputsReadOnly && !_isGrinOnion(_hostController.text)) {
                   setState(() => netOption = TorPlainNetworkOption.both);
                   _updateState();
                 }

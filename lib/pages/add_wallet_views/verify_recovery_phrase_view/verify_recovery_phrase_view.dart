@@ -473,11 +473,7 @@ class _VerifyRecoveryPhraseViewState
     return false;
   }
 
-  Future<void> delete() async {
-    await ref
-        .read(pWallets)
-        .deleteWallet(widget.wallet.info, ref.read(secureStoreProvider));
-  }
+  Future<void> delete() => ref.read(pWallets).discardNewWallet(widget.wallet);
 
   @override
   Widget build(BuildContext context) {

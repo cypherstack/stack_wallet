@@ -69,8 +69,8 @@ ShopInBitPaymentTarget parseShopInBitPaymentTarget({
     fractionDigits = 8;
   }
 
-  Amount? amount;
-  if (amountStr != null && amountStr.isNotEmpty) {
+  Amount? amount = parsed?.amountFor(fractionDigits);
+  if (amount == null && amountStr != null && amountStr.isNotEmpty) {
     amount = Amount.tryParseCanonicalAmount(
       amountStr,
       fractionDigits: fractionDigits,
