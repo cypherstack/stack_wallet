@@ -137,6 +137,8 @@ class _Prefs extends ChangeNotifier implements Prefs {
   @override
   bool get externalCalls => false;
   @override
+  bool get hideBalances => false;
+  @override
   bool get enableCoinControl => false;
   @override
   AmountUnit amountUnit(CryptoCurrency coin) => AmountUnit.normal;

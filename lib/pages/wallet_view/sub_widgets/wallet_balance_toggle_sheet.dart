@@ -24,6 +24,7 @@ import '../../../utilities/text_styles.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
+import '../../../widgets/hideable_balance.dart';
 
 enum _BalanceType { available, full, privateAvailable, privateFull }
 
@@ -203,10 +204,16 @@ class WalletBalanceToggleSheet extends ConsumerWidget {
                 const SizedBox(height: 16),
                 Padding(
                   padding: const EdgeInsets.only(left: 8.0),
-                  child: Text(
-                    "Locked in unfinished transactions: "
-                    "${ref.watch(pAmountFormatter(coin)).format(locked)}",
-                    style: STextStyles.label(context),
+                  child: HideableBalance(
+                    iconSize: 16,
+                    iconColor: Theme.of(context)
+                        .extension<StackColors>()!
+                        .textSubtitle1,
+                    child: Text(
+                      "Locked in unfinished transactions: "
+                      "${ref.watch(pAmountFormatter(coin)).format(locked)}",
+                      style: STextStyles.label(context),
+                    ),
                   ),
                 ),
               ],
@@ -272,12 +279,18 @@ class BalanceSelector<T> extends ConsumerWidget {
               children: [
                 Text(title, style: STextStyles.titleBold12(context)),
                 const SizedBox(height: 2),
-                Text(
-                  ref.watch(pAmountFormatter(coin)).format(balance),
-                  style: STextStyles.itemSubtitle12(context).copyWith(
-                    color: Theme.of(context)
-                        .extension<StackColors>()!
-                        .textSubtitle1,
+                HideableBalance(
+                  iconColor: Theme.of(context)
+                      .extension<StackColors>()!
+                      .textSubtitle1,
+                  iconSize: 16,
+                  child: Text(
+                    ref.watch(pAmountFormatter(coin)).format(balance),
+                    style: STextStyles.itemSubtitle12(context).copyWith(
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .textSubtitle1,
+                    ),
                   ),
                 ),
               ],
