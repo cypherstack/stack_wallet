@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/wallets/wallet/wallet_mixin_interfaces/hd_accounts_interface.dart';
 import 'package:stackwallet/pages/receive_view/receive_view.dart';
+import 'package:stackwallet/pages/wallet_view/sub_widgets/account_address_reuse_tile.dart';
 import 'package:stackwallet/pages/wallet_view/sub_widgets/wallet_accounts.dart';
 import 'package:stackwallet/pages_desktop_specific/my_stack_view/wallet_view/sub_widgets/desktop_receive.dart';
 import 'package:stackwallet/widgets/qr.dart';
@@ -218,6 +219,35 @@ void main() {
       session.select(null);
       await tester.pumpAndSettle();
       expect(find.byType(QR), findsNothing);
+    });
+
+    testWidgets('reuse requires the same account after approval on $view', (
+      tester,
+    ) async {
+      final wallet = _Wallet();
+      final session = wallet.accountSession;
+      await pumpSendView(
+        tester,
+        wallet: wallet,
+        desktop: view.desktop,
+        view: AccountAddressReuseTile(wallet.walletId),
+      );
+      final tile = find.byType(SwitchListTile);
+      expect(tester.widget<SwitchListTile>(tile).onChanged, isNull);
+      session.select(session.accounts.last.ref);
+      await tester.pumpAndSettle();
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Enable reuse for Savings (#1)?'),
+        findsOneWidget,
+      );
+      session.select(session.accounts.first.ref);
+      session.select(session.accounts.last.ref);
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('account labels and localized totals at large text on $view', (

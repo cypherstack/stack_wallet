@@ -16,7 +16,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../../../../db/sqlite/firo_cache.dart';
+import '../../../../../pages/wallet_view/sub_widgets/account_address_reuse_tile.dart';
 import '../../../../../providers/providers.dart';
+import '../../../../../providers/wallet/wallet_accounts.dart';
 import '../../../../../themes/stack_colors.dart';
 import '../../../../../themes/theme_providers.dart';
 import '../../../../../utilities/assets.dart';
@@ -451,6 +453,10 @@ class _MoreFeaturesDialogState extends ConsumerState<MoreFeaturesDialog> {
                         );
 
                       case WalletFeature.reuseAddress:
+                        if (ref.watch(pWalletAccounts(widget.walletId)) !=
+                            null) {
+                          return AccountAddressReuseTile(widget.walletId);
+                        }
                         return _MoreFeaturesItemBase(
                           onPressed: _switchReuseAddressToggled,
                           child: Row(

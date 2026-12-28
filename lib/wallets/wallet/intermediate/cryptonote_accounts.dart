@@ -22,6 +22,7 @@ import '../../../wl_gen/interfaces/cs_salvium_interface.dart'
 import '../../crypto_currency/intermediate/cryptonote_currency.dart';
 import '../../isar/models/wallet_info.dart';
 import '../../models/account_activity.dart';
+import '../../models/account_address_reuse.dart';
 import '../../models/tx_data.dart';
 import '../../models/cryptonote_history.dart';
 import '../wallet_mixin_interfaces/accounts_interface.dart';
@@ -824,9 +825,7 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
   }
 
   Future<void> checkReceivingAddressForTransactions() async {
-    if (wallet == null ||
-        _exited ||
-        info.otherData[WalletInfoKeys.reuseAddress] == true) {
+    if (wallet == null || _exited) {
       return;
     }
     final generation = accountSession.generation;
@@ -844,8 +843,10 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
       if (!active()) return;
       final rows = await accountApi.getAccounts(native);
       var size = rows.fold(0, (s, r) => s + r.addressCount);
+      final prefs = info.otherData;
       for (final row in rows) {
         if (!active()) return;
+        if (prefs[accountReuseKey(row.index.toString())] == true) continue;
         if ((highest[row.index] ?? -1) >= row.addressCount - 1) {
           if (size >= AccountMetadata.maxAddresses) break;
           await accountApi.createSubaddress(native, row.index, '');

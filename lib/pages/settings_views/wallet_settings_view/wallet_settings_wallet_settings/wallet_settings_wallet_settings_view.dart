@@ -15,6 +15,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../models/keys/view_only_wallet_data.dart';
 import '../../../../providers/providers.dart';
+import '../../../../providers/wallet/wallet_accounts.dart';
+import '../../../wallet_view/sub_widgets/account_address_reuse_tile.dart';
 import '../../../../route_generator.dart';
 import '../../../../themes/stack_colors.dart';
 import '../../../../utilities/constants.dart';
@@ -364,6 +366,10 @@ class _WalletSettingsWalletSettingsViewState
                       !isViewOnlyNoAddressGen)
                     const SizedBox(height: 8),
                   if (wallet is MultiAddressInterface &&
+                      !isViewOnlyNoAddressGen &&
+                      ref.watch(pWalletAccounts(widget.walletId)) != null)
+                    AccountAddressReuseTile(widget.walletId)
+                  else if (wallet is MultiAddressInterface &&
                       !isViewOnlyNoAddressGen)
                     RoundedWhiteContainer(
                       padding: const EdgeInsets.all(0),

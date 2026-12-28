@@ -11,6 +11,7 @@ import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info_meta.dart';
+import 'package:stackwallet/wallets/models/account_address_reuse.dart';
 import 'package:stackwallet/wallets/wallet/impl/monero_wallet.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/cryptonote_accounts.dart';
 import 'package:stackwallet/wl_gen/interfaces/cs_monero_interface.dart';
@@ -70,6 +71,11 @@ void main() {
       await first.hideAccount(hidden, true);
       expect(first.info.otherData[AccountMetadata.key] != null, isTrue);
 
+      expect(accountReuseKey('0'), WalletInfoKeys.reuseAddress);
+      await first.info.updateOtherData(
+        newEntries: {accountReuseKey(added.accountId): true},
+        isar: db.isar,
+      );
       final export = await SWB.createStackWalletJSON(secureStorage: secure);
       final decrypted = await roundTrip(export);
       final imported = state();
@@ -83,6 +89,9 @@ void main() {
       expect(second.walletId, isNot(first.walletId));
       final restored = second.accountSession;
       expect(restored.source, isNull);
+      expect(second.info.otherData[accountReuseKey('0')], isNot(true));
+      expect(second.info.otherData[accountReuseKey('1')], isTrue);
+      expect(second.info.otherData[accountReuseKey('2')], isNot(true));
       expect(
         restored.accounts[0].receivingAddress == sourceAccount.receivingAddress,
         isTrue,

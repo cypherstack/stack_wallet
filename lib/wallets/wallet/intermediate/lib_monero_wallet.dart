@@ -31,7 +31,6 @@ import '../../../wl_gen/interfaces/cs_monero_interface.dart';
 import '../../../wl_gen/interfaces/cs_salvium_interface.dart'
     show WrappedWallet;
 import '../../crypto_currency/intermediate/cryptonote_currency.dart';
-import '../../isar/models/wallet_info.dart';
 import 'cryptonote_accounts.dart';
 import '../wallet.dart';
 import '../wallet_mixin_interfaces/accounts_interface.dart';
@@ -1085,9 +1084,7 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
       Logging.instance.t(
         "$runtimeType refresh() await checkReceivingAddressForTransactions();",
       );
-      if (info.otherData[WalletInfoKeys.reuseAddress] != true) {
-        await checkReceivingAddressForTransactions();
-      }
+      await checkReceivingAddressForTransactions();
     },
     readHeights: csMonero.getSyncHeights,
     isSynced: csMonero.isSynced,
