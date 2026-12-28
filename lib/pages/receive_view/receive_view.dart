@@ -147,7 +147,7 @@ class _ReceiveViewState extends ConsumerState<ReceiveView> {
                 chain: 0,
                 index: 0,
               );
-              if (testPath.startsWith(voData.xPubs.first.path)) {
+              if (testPath.startsWith(voData.xPubs.first.branchTemplate)) {
                 type = t;
                 break;
               }

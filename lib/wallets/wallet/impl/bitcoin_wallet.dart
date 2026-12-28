@@ -1,6 +1,9 @@
 import 'package:isar_community/isar.dart';
 
+import '../../../models/input.dart';
 import '../../../models/isar/models/blockchain_data/address.dart';
+import '../../../models/isar/models/blockchain_data/utxo.dart';
+import '../../models/tx_data.dart';
 import '../../../utilities/amount/amount.dart';
 import '../../crypto_currency/crypto_currency.dart';
 import '../../crypto_currency/interfaces/paynym_currency_interface.dart';
@@ -10,6 +13,7 @@ import '../wallet_mixin_interfaces/cpfp_interface.dart';
 import '../wallet_mixin_interfaces/electrumx_interface.dart';
 import '../wallet_mixin_interfaces/extended_keys_interface.dart';
 import '../wallet_mixin_interfaces/paynym_interface.dart';
+import '../wallet_mixin_interfaces/hd_accounts.dart';
 import '../wallet_mixin_interfaces/rbf_interface.dart';
 
 class BitcoinWallet<T extends PaynymCurrencyInterface> extends Bip39HDWallet<T>
@@ -19,7 +23,9 @@ class BitcoinWallet<T extends PaynymCurrencyInterface> extends Bip39HDWallet<T>
         CoinControlInterface,
         PaynymInterface<T>,
         RbfInterface<T>,
-        CpfpInterface<T> {
+        CpfpInterface<T>,
+        HDAccounts<T>,
+        HDAccountsRbf<T> {
   @override
   int get isarTransactionVersion => 2;
 
@@ -52,6 +58,45 @@ class BitcoinWallet<T extends PaynymCurrencyInterface> extends Bip39HDWallet<T>
   }
 
   // ===========================================================================
+
+  // BIP47 uses this wallet's original notification key. It has no sibling
+  // relationship to the hardened BIP44/49/84/86 payment accounts.
+  @override
+  Future<TxData> preparePaymentCodeSend({required TxData txData}) async {
+    if (!isPrimarySource) throw StateError('Select the primary PayNym account');
+    final source = captureHdSource(txData.accountSource);
+    return super.preparePaymentCodeSend(
+      txData: txData.copyWith(accountSource: source),
+    );
+  }
+
+  @override
+  Future<TxData> prepareNotificationTx({
+    required BigInt selectedTxFeeRate,
+    required String targetPaymentCodeString,
+    int additionalOutputs = 0,
+    List<UTXO>? utxos,
+  }) async {
+    if (!isPrimarySource) throw StateError('Select the primary PayNym account');
+    final source = captureHdSource(accountSession.source);
+    final inputs = utxos ?? await automaticInputCandidates();
+    await checkHdInputs(inputs.map(StandardInput.new), source);
+    final draft = await super.prepareNotificationTx(
+      selectedTxFeeRate: selectedTxFeeRate,
+      targetPaymentCodeString: targetPaymentCodeString,
+      additionalOutputs: additionalOutputs,
+      utxos: inputs,
+    );
+    return bindHdDraft(draft, source);
+  }
+
+  @override
+  Future<TxData> broadcastNotificationTx({required TxData txData}) async {
+    if (!isPrimarySource) throw StateError('Select the primary PayNym account');
+    await checkHdInputs(txData.utxos!, txData.accountSource);
+    requireHdDraft(txData);
+    return super.broadcastNotificationTx(txData: txData);
+  }
 
   @override
   Amount roughFeeEstimate(

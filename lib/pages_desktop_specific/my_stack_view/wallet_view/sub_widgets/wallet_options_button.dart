@@ -35,6 +35,7 @@ import '../../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../../wallets/wallet/impl/grin_wallet.dart';
 import '../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
+import '../../../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/extended_keys_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/slatepack_interface.dart';
 import '../../../../wallets/wallet/wallet_mixin_interfaces/spark_interface.dart';
@@ -221,19 +222,25 @@ class WalletOptionsButton extends ConsumerWidget {
 
               break;
             case _WalletOptions.showXpub:
+              final wallet =
+                  ref.read(pWallets).getWallet(walletId)
+                      as ExtendedKeysInterface;
+              if (!canExportSelectedAccount(context, wallet)) break;
+              final session = wallet is AccountsInterface
+                  ? (wallet as AccountsInterface).accountSession
+                  : null;
+              final source = session?.source;
               await _auth(context, "Show xpub(s)", () async {
+                if (session?.source != source) return;
                 final xpubData = await showLoading(
                   delay: const Duration(milliseconds: 800),
-                  whileFuture:
-                      (ref.read(pWallets).getWallet(walletId)
-                              as ExtendedKeysInterface)
-                          .getXPubs(),
+                  whileFuture: wallet.getXPubs(),
                   context: context,
                   message: "Loading xpubs",
                   rootNavigator: Util.isDesktop,
                 );
 
-                if (context.mounted) {
+                if (context.mounted && xpubData != null) {
                   final result = await showDialog<bool?>(
                     context: context,
                     barrierDismissible: false,

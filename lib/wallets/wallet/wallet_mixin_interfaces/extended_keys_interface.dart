@@ -1,5 +1,6 @@
 import '../../../models/keys/xpriv_data.dart';
 import '../../crypto_currency/interfaces/electrumx_currency_interface.dart';
+import 'accounts_interface.dart';
 import 'electrumx_interface.dart';
 
 abstract class XKey {
@@ -11,8 +12,17 @@ abstract class XKey {
 }
 
 class XPub extends XKey {
-  XPub({required super.path, required this.encoded});
+  XPub({required super.path, required this.encoded, this.source});
   final String encoded;
+  final AccountSource? source;
+
+  /// The script-family selector uses account zero as its path template. An
+  /// imported account xpub already represents the hardened parent. Only its
+  /// non-hardened chain and address index will be derived from that node.
+  String get branchTemplate =>
+      RegExp(r"^m/[0-9]+'/[0-9]+'/[0-9]+'$").hasMatch(path)
+      ? "${path.substring(0, path.lastIndexOf('/') + 1)}0'"
+      : path;
 
   @override
   String toString() => "XPub { path: $path, encoded: $encoded }";
@@ -28,8 +38,11 @@ class XPriv extends XKey {
 
 mixin ExtendedKeysInterface<T extends ElectrumXCurrencyInterface>
     on ElectrumXInterface<T> {
+  List<String> get publicExportPaths =>
+      cryptoCurrency.supportedHardenedDerivationPaths;
+
   Future<({List<XPub> xpubs, String fingerprint})> getXPubs() async {
-    final paths = cryptoCurrency.supportedHardenedDerivationPaths;
+    final paths = publicExportPaths;
 
     final master = await getRootHDNode();
     final fingerprint = master.fingerprint.toRadixString(16);
@@ -46,10 +59,7 @@ mixin ExtendedKeysInterface<T extends ElectrumXCurrencyInterface>
       );
     });
 
-    return (
-      fingerprint: fingerprint,
-      xpubs: await Future.wait(futures),
-    );
+    return (fingerprint: fingerprint, xpubs: await Future.wait(futures));
   }
 
   Future<XPrivData> getXPrivs() async {
@@ -63,9 +73,7 @@ mixin ExtendedKeysInterface<T extends ElectrumXCurrencyInterface>
 
       return XPriv(
         path: path,
-        encoded: node.encode(
-          cryptoCurrency.networkParams.privHDPrefix,
-        ),
+        encoded: node.encode(cryptoCurrency.networkParams.privHDPrefix),
       );
     });
 
@@ -75,9 +83,7 @@ mixin ExtendedKeysInterface<T extends ElectrumXCurrencyInterface>
       xprivs: [
         XPriv(
           path: "Master",
-          encoded: master.encode(
-            cryptoCurrency.networkParams.privHDPrefix,
-          ),
+          encoded: master.encode(cryptoCurrency.networkParams.privHDPrefix),
         ),
         ...(await Future.wait(futures)),
       ],

@@ -12,6 +12,7 @@ import '../../../electrumx_rpc/cached_electrumx_client.dart';
 import '../../../electrumx_rpc/electrumx_client.dart';
 import '../../../models/coinlib/exp2pkh_address.dart';
 import '../../../models/input.dart';
+import '../../../models/balance.dart';
 import '../../../models/isar/models/blockchain_data/v2/input_v2.dart';
 import '../../../models/isar/models/blockchain_data/v2/output_v2.dart';
 import '../../../models/isar/models/blockchain_data/v2/transaction_v2.dart';
@@ -153,7 +154,10 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     bool checkUnverified = true,
     void Function(UTXO)? onUnverified,
     void Function(UTXO)? onInscribed,
-  }) => mainDB
+  }) => availableUnspentOutputs();
+
+  // Scope the candidate list before any coin-specific checks or lookups.
+  Future<List<UTXO>> availableUnspentOutputs() => mainDB
       .getUTXOs(walletId)
       .filter()
       .isBlockedEqualTo(false)
@@ -1267,14 +1271,21 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
 
   //============================================================================
 
+  // Scan a full gap after the last address known to be issued, even if a
+  // backup contains no transaction history for that address.
+  int recoveryCursor(DerivePathType type, int chain, int account) => -1;
+
   Future<({List<Address> addresses, int index})> checkGapsBatched(
     int txCountBatchSize,
     coinlib.HDKey node,
     DerivePathType type,
-    int chain,
-  ) async {
+    int chain, {
+    int account = 0,
+    int issuedThrough = -1,
+  }) async {
     final List<Address> addressArray = [];
     int gapCounter = 0;
+    final issued = max(issuedThrough, recoveryCursor(type, chain, account));
     int highestIndexWithHistory = -1;
 
     for (
@@ -1290,6 +1301,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
 
       for (int j = 0; j < txCountBatchSize; j++) {
         final derivePath = cryptoCurrency.constructDerivePath(
+          account: account,
           derivePathType: type,
           chain: chain,
           index: index + j,
@@ -1339,16 +1351,13 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
       for (int k = 0; k < txCountBatchSize; k++) {
         final count = counts[k];
 
-        if (count > 0) {
+        if (count > 0 || index + k <= issued) {
           // update highest
           highestIndexWithHistory = index + k;
 
           // reset counter
           gapCounter = 0;
-        }
-
-        // increase counter when no tx history found
-        if (count == 0) {
+        } else if (count == 0) {
           gapCounter++;
         }
       }
@@ -1361,11 +1370,14 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
   Future<({List<Address> addresses, int index})> checkGapsLinearly(
     coinlib.HDKey node,
     DerivePathType type,
-    int chain,
-  ) async {
+    int chain, {
+    int account = 0,
+    int issuedThrough = -1,
+  }) async {
     final List<Address> addressArray = [];
     int gapCounter = 0;
     int index = 0;
+    final issued = max(issuedThrough, recoveryCursor(type, chain, account));
     int highestIndexWithHistory = -1;
 
     for (; gapCounter < cryptoCurrency.maxUnusedAddressGap; index++) {
@@ -1374,6 +1386,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
       );
 
       final derivePath = cryptoCurrency.constructDerivePath(
+        account: account,
         derivePathType: type,
         chain: chain,
         index: index,
@@ -1419,7 +1432,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
       addressArray.add(address);
 
       // check and add appropriate addresses
-      if (count > 0) {
+      if (count > 0 || index <= issued) {
         highestIndexWithHistory = index;
         // reset counter
         gapCounter = 0;
@@ -1801,10 +1814,14 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     }
   }
 
+  Balance get sourceBalance => info.cachedBalance;
+
+  Future<List<UTXO>> feeCandidates() => mainDB.getUTXOs(walletId).findAll();
+
   @override
   Future<Amount> estimateFeeFor(Amount amount, BigInt feeRate) async {
-    final available = info.cachedBalance.spendable;
-    final utxos = _spendableUTXOs(await mainDB.getUTXOs(walletId).findAll());
+    final available = sourceBalance.spendable;
+    final utxos = _spendableUTXOs(await feeCandidates());
 
     if (available == amount) {
       return amount - (await _sweepAllEstimate(feeRate, utxos));
@@ -2003,6 +2020,11 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     }
   }
 
+  Future<void> discoverHdAccounts(
+    coinlib.HDKey root, {
+    required bool canBatch,
+  }) async {}
+
   @override
   Future<void> recover({required bool isRescan}) async {
     if (isViewOnly) {
@@ -2068,6 +2090,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
         ]);
 
         await mainDB.updateOrPutAddresses(addressesToStore);
+        await discoverHdAccounts(root, canBatch: canBatch);
 
         if (this is PaynymInterface) {
           final notificationAddress = await (this as PaynymInterface)
@@ -2249,7 +2272,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
       final balance =
           txData.type == TxType.mweb || txData.type == TxType.mwebPegOut
           ? info.cachedBalanceSecondary
-          : info.cachedBalance;
+          : sourceBalance;
       final feeRateType = txData.feeRateType;
       final customSatsPerVByte = txData.satsPerVByte;
       final feeRateAmount = txData.feeRateAmount;
@@ -2645,7 +2668,10 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
               index: 0,
             );
             if (path.startsWith(
-              (data as ExtendedKeysViewOnlyWalletData).xPubs.first.path,
+              (data as ExtendedKeysViewOnlyWalletData)
+                  .xPubs
+                  .first
+                  .branchTemplate,
             )) {
               receiveFutures.add(
                 canBatch
@@ -2669,7 +2695,10 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
               index: 0,
             );
             if (path.startsWith(
-              (data as ExtendedKeysViewOnlyWalletData).xPubs.first.path,
+              (data as ExtendedKeysViewOnlyWalletData)
+                  .xPubs
+                  .first
+                  .branchTemplate,
             )) {
               changeFutures.add(
                 canBatch

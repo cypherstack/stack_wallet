@@ -9,6 +9,7 @@ import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
 import 'package:stackwallet/utilities/enums/derive_path_type_enum.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
+import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/impl/bitcoin_wallet.dart';
 
 import '../support/isar_test_utils.dart';
@@ -44,7 +45,7 @@ void main() {
     );
     addTearDown(() => directory.delete(recursive: true));
     isar = await Isar.open(
-      [AddressSchema, TransactionSchema],
+      [AddressSchema, TransactionSchema, WalletInfoSchema],
       directory: directory.path,
       name: 'address-index-test',
       inspector: false,
@@ -52,6 +53,15 @@ void main() {
     addTearDown(() => isar.close());
     await MainDB.instance.initMainDB(mock: isar);
     wallet = _Wallet();
+    await isar.writeTxn(
+      () => isar.walletInfo.put(
+        WalletInfo.createNew(
+          coin: wallet.cryptoCurrency,
+          walletIdOverride: wallet.walletId,
+          name: 'address-index-test',
+        ),
+      ),
+    );
   });
 
   Address address(

@@ -193,6 +193,23 @@ class FakeBitcoinWallet extends FakeWallet<Bitcoin>
     implements BitcoinWallet<Bitcoin> {
   FakeBitcoinWallet() : super(Bitcoin(CryptoCurrencyNetwork.main), testFees);
 
+  @override
+  late final accountSession = AccountSession(walletId)
+    ..replace([
+      WalletAccount(
+        ref: WalletAccountRef(walletId, '0'),
+        label: '',
+        balance: info.cachedBalance,
+        receivingAddress: '',
+      ),
+    ]);
+
+  @override
+  Set<AccountOperation> get accountOperations => {AccountOperation.spend};
+
+  @override
+  bool get isPrimarySource => true;
+
   /// A 100-vbyte transaction.
   @override
   BigInt rawFee(Amount amount, BigInt feeRate) =>
