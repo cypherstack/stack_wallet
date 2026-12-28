@@ -224,11 +224,13 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
   late final String address;
   late final Trade trade;
 
-  Future<void> _send({bool? shouldSendPublicFiroFunds}) async {
+  Future<void> _send(
+    AccountSnapshot? accounts, {
+    bool? shouldSendPublicFiroFunds,
+  }) async {
     final coin = ref.read(pWalletCoin(walletId));
 
-    final accounts = ref.read(pWalletAccounts(walletId));
-    if (accounts != null && !accounts.canSpend) return;
+    if (accounts != null && (!accounts.canSpend || !accounts.isCurrent)) return;
     bool wasCancelled = false;
     try {
       final wallet = ref.read(pWallets).getWallet(walletId);
@@ -264,7 +266,7 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
       // Currently most external wallets need to fully sync before they can
       // which will cause errors and things and stuff
       // TODO come back to this some day
-      if (wallet is ExternalWallet) {
+      if (wallet is ExternalWallet && accounts == null) {
         await wallet.init();
         await wallet.open();
       }
@@ -412,11 +414,12 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
 
   @override
   Widget build(BuildContext context) {
+    return walletAccountAction(ref, walletId, _card);
+  }
+
+  Widget _card(AccountSnapshot? accounts) {
     final coin = ref.watch(pWalletCoin(walletId));
 
-    final accounts = ref.watch(pWalletAccounts(walletId));
-    if (accounts != null && !accounts.canSpend)
-      return WalletAccountSelector(walletId);
     final isFiro = coin is Firo;
 
     return RoundedWhiteContainer(
@@ -447,7 +450,9 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
                   ),
                   onPressed: () async {
                     if (mounted) {
-                      unawaited(_send(shouldSendPublicFiroFunds: false));
+                      unawaited(
+                        _send(accounts, shouldSendPublicFiroFunds: false),
+                      );
                     }
                   },
                   child: Container(
@@ -511,7 +516,7 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
                 ),
                 onPressed: () async {
                   if (mounted) {
-                    unawaited(_send(shouldSendPublicFiroFunds: true));
+                    unawaited(_send(accounts, shouldSendPublicFiroFunds: true));
                   }
                 },
                 child: Container(
@@ -577,7 +582,7 @@ class _SendFromCardState extends ConsumerState<SendFromCard> {
             ),
             onPressed: () async {
               if (mounted) {
-                unawaited(_send());
+                unawaited(_send(accounts));
               }
             },
             child: child,

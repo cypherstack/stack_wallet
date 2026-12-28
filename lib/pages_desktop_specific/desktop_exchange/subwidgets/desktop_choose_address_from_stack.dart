@@ -257,11 +257,17 @@ class _WalletRow extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    return walletAccountAction(
+      ref,
+      walletId,
+      (accounts) => _row(context, ref, accounts),
+      receive: true,
+    );
+  }
+
+  Widget _row(BuildContext context, WidgetRef ref, AccountSnapshot? accounts) {
     final coin = ref.watch(pWalletCoin(walletId));
 
-    final accounts = ref.watch(pWalletAccounts(walletId));
-    if (accounts != null && !accounts.canReceive)
-      return WalletAccountSelector(walletId);
     final label = accounts == null
         ? ref.watch(pWalletName(walletId))
         : "${ref.watch(pWalletName(walletId))} • ${accountName(accounts.selected!)}";
@@ -271,27 +277,26 @@ class _WalletRow extends ConsumerWidget {
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
         child: Row(
           children: [
-            Row(
-              children: [
-                WalletInfoCoinIcon(coin: coin),
-                const SizedBox(width: 12),
-                Text(
-                  label,
-                  style: STextStyles.desktopTextExtraExtraSmall(context)
-                      .copyWith(
-                        color: Theme.of(context)
-                            .extension<StackColors>()!
-                            .textDark,
-                      ),
+            WalletInfoCoinIcon(coin: coin),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: STextStyles.desktopTextExtraExtraSmall(context).copyWith(
+                  color: Theme.of(context).extension<StackColors>()!.textDark,
                 ),
-              ],
+              ),
             ),
-            const Spacer(),
-            _BalanceDisplay(walletId: walletId),
+            _BalanceDisplay(
+              walletId: walletId,
+              balanceType: accounts == null ? null : BalanceType.public,
+            ),
             const SizedBox(width: 80),
             CustomTextButton(
               text: "Select wallet",
               onTap: () async {
+                if (accounts != null && !accounts.hasCurrentAddress) return;
                 final wallet = ref.read(pWallets).getWallet(walletId);
                 final address =
                     accounts?.selected?.receivingAddress ??

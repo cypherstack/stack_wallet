@@ -619,27 +619,39 @@ class _SendFromButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    String buttonTitle = "Send from ${AppConfig.appName}";
-
     final tuple = ref.read(exchangeSendFromWalletIdStateProvider.state).state;
     if (tuple != null &&
         model.sendTicker.toLowerCase() == tuple.item2.ticker.toLowerCase()) {
       final walletName = ref.read(pWallets).getWallet(tuple.item1).info.name;
-      final accounts = ref.watch(pWalletAccounts(tuple.item1));
-      if (accounts != null && !accounts.canSpend) {
-        return WalletAccountSelector(tuple.item1);
-      }
-      buttonTitle = accounts == null
-          ? "Send from $walletName"
-          : "Send from ${accountName(accounts.selected!)}";
+      return walletAccountAction(
+        ref,
+        tuple.item1,
+        (accounts) => _button(
+          context,
+          tuple,
+          accounts,
+          accounts == null
+              ? "Send from $walletName"
+              : "Send from ${accountName(accounts.selected!)}",
+        ),
+      );
     }
+    return _button(context, tuple, null, "Send from ${AppConfig.appName}");
+  }
 
+  Widget _button(
+    BuildContext context,
+    Tuple2<String, CryptoCurrency>? tuple,
+    AccountSnapshot? accounts,
+    String buttonTitle,
+  ) {
     return SecondaryButton(
       label: buttonTitle,
       onPressed: () async {
         if (tuple != null &&
             model.sendTicker.toLowerCase() ==
                 tuple.item2.ticker.toLowerCase()) {
+          if (accounts != null && !accounts.isCurrent) return;
           await confirmSend(tuple);
         } else {
           final payInDecimal = model.payInDecimal;

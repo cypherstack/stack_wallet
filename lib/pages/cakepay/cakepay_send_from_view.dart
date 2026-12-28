@@ -190,9 +190,8 @@ class _CakePaySendFromCard extends ConsumerStatefulWidget {
 }
 
 class _CakePaySendFromCardState extends ConsumerState<_CakePaySendFromCard> {
-  Future<void> _send() async {
-    final accounts = ref.read(pWalletAccounts(widget.walletId));
-    if (accounts != null && !accounts.canSpend) return;
+  Future<void> _send(AccountSnapshot? accounts) async {
+    if (accounts != null && (!accounts.canSpend || !accounts.isCurrent)) return;
     final coin = ref.read(pWalletCoin(widget.walletId));
     final Amount? sendAmount = widget.amount;
 
@@ -256,7 +255,7 @@ class _CakePaySendFromCardState extends ConsumerState<_CakePaySendFromCard> {
         ),
       );
 
-      if (wallet is ExternalWallet) {
+      if (wallet is ExternalWallet && accounts == null) {
         await wallet.init();
         await wallet.open();
       }
@@ -348,9 +347,10 @@ class _CakePaySendFromCardState extends ConsumerState<_CakePaySendFromCard> {
 
   @override
   Widget build(BuildContext context) {
-    final accounts = ref.watch(pWalletAccounts(widget.walletId));
-    if (accounts != null && !accounts.canSpend)
-      return WalletAccountSelector(widget.walletId);
+    return walletAccountAction(ref, widget.walletId, _card);
+  }
+
+  Widget _card(AccountSnapshot? accounts) {
     final coin = ref.watch(pWalletCoin(widget.walletId));
 
     return RoundedWhiteContainer(
@@ -366,7 +366,7 @@ class _CakePaySendFromCardState extends ConsumerState<_CakePaySendFromCard> {
           ),
         ),
         onPressed: () async {
-          if (mounted) unawaited(_send());
+          if (mounted) unawaited(_send(accounts));
         },
         child: Row(
           children: [

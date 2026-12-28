@@ -25,6 +25,14 @@ class AccountSnapshot {
       wallet is! HDAccountsInterface ||
       (wallet as HDAccountsInterface).isPrimarySource;
 
+  // A callback can still refer to the previous frame after a switch.
+  bool get isCurrent =>
+      source != null && identical(wallet.accountSession.source, source);
+  bool get hasCurrentAddress =>
+      isCurrent &&
+      selected?.receivingAddress ==
+          wallet.accountSession.selected?.receivingAddress;
+
   bool get canSpend =>
       selected != null &&
       wallet.accountOperations.contains(AccountOperation.spend);

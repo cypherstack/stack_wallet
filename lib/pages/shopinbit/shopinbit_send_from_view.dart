@@ -242,9 +242,8 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
   late final int apiTicketId;
   late final EthContract? tokenContract;
 
-  Future<void> _send() async {
-    final accounts = ref.read(pWalletAccounts(walletId));
-    if (accounts != null && !accounts.canSpend) return;
+  Future<void> _send(AccountSnapshot? accounts) async {
+    if (accounts != null && (!accounts.canSpend || !accounts.isCurrent)) return;
     final coin = ref.read(pWalletCoin(walletId));
 
     final int fractionDigits = tokenContract != null
@@ -320,7 +319,7 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
         ),
       );
 
-      if (parentWallet is ExternalWallet) {
+      if (parentWallet is ExternalWallet && accounts == null) {
         await parentWallet.init();
         await parentWallet.open();
       }
@@ -446,9 +445,10 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
 
   @override
   Widget build(BuildContext context) {
-    final accounts = ref.watch(pWalletAccounts(walletId));
-    if (accounts != null && !accounts.canSpend)
-      return WalletAccountSelector(walletId);
+    return walletAccountAction(ref, walletId, _card);
+  }
+
+  Widget _card(AccountSnapshot? accounts) {
     final coin = ref.watch(pWalletCoin(walletId));
 
     return RoundedWhiteContainer(
@@ -465,7 +465,7 @@ class _ShopInBitSendFromCardState extends ConsumerState<ShopInBitSendFromCard> {
         ),
         onPressed: () async {
           if (mounted) {
-            unawaited(_send());
+            unawaited(_send(accounts));
           }
         },
         child: Row(

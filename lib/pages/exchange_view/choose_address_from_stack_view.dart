@@ -17,6 +17,7 @@ import '../wallet_view/sub_widgets/wallet_accounts.dart';
 import '../../providers/providers.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
+import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/show_loading.dart';
 import '../../utilities/text_styles.dart';
@@ -143,11 +144,17 @@ class _WalletAddressSelectCardState
     extends ConsumerState<_WalletAddressSelectCard> {
   @override
   Widget build(BuildContext context) {
+    return walletAccountAction(
+      ref,
+      widget.walletId,
+      (a) => _card(context, a),
+      receive: true,
+    );
+  }
+
+  Widget _card(BuildContext context, AccountSnapshot? accounts) {
     final coin = ref.watch(pWalletCoin(widget.walletId));
 
-    final accounts = ref.watch(pWalletAccounts(widget.walletId));
-    if (accounts != null && !accounts.canReceive)
-      return WalletAccountSelector(widget.walletId);
     final label = accounts == null
         ? ref.watch(pWalletName(widget.walletId))
         : "${ref.watch(pWalletName(widget.walletId))} • ${accountName(accounts.selected!)}";
@@ -163,6 +170,7 @@ class _WalletAddressSelectCardState
         padding: const EdgeInsets.all(0),
         elevation: 0,
         onPressed: () async {
+          if (accounts != null && !accounts.hasCurrentAddress) return;
           final wallet = ref.read(pWallets).getWallet(widget.walletId);
 
           final data = (
@@ -194,7 +202,15 @@ class _WalletAddressSelectCardState
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 2),
-                    WalletInfoRowBalance(walletId: widget.walletId),
+                    if (accounts == null)
+                      WalletInfoRowBalance(walletId: widget.walletId)
+                    else
+                      Text(
+                        ref
+                            .watch(pAmountFormatter(coin))
+                            .format(accounts.selected!.balance.total),
+                        style: STextStyles.itemSubtitle(context),
+                      ),
                   ],
                 ),
               ),

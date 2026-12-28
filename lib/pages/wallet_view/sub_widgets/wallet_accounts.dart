@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../providers/wallet/wallet_accounts.dart';
 import '../../../utilities/amount/amount_formatter.dart';
+import '../../../utilities/logger.dart';
+import '../../../wallets/wallet/intermediate/external_wallet.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 
@@ -39,6 +43,146 @@ class WalletAccountSelector extends ConsumerWidget {
           const Icon(Icons.expand_more),
         ],
       ),
+    );
+  }
+}
+
+/// Exchange and shop lists may contain closed wallets. Only open the wallet
+/// the user asks for, and keep the picker available after a selection.
+Widget walletAccountAction(
+  WidgetRef ref,
+  String walletId,
+  Widget Function(AccountSnapshot? accounts) action, {
+  bool receive = false,
+}) {
+  final accounts = ref.watch(pWalletAccounts(walletId));
+  if (accounts == null) return action(null);
+  final name = ref.watch(pWalletName(walletId));
+  if (!receive && ref.watch(pWalletInfo(walletId)).isViewOnly) {
+    return Text('$name • View only');
+  }
+  return _AccountAction(
+    key: ValueKey(accounts.wallet.accountSession),
+    wallet: accounts.wallet,
+    walletName: name,
+    child: (receive ? accounts.canReceive : accounts.canSpend)
+        ? action(accounts)
+        : null,
+  );
+}
+
+class _AccountAction extends StatefulWidget {
+  const _AccountAction({
+    required super.key,
+    required this.wallet,
+    required this.walletName,
+    required this.child,
+  });
+
+  final AccountsInterface wallet;
+  final String walletName;
+  final Widget? child;
+
+  @override
+  State<_AccountAction> createState() => _AccountActionState();
+}
+
+class _AccountActionState extends State<_AccountAction>
+    with AutomaticKeepAliveClientMixin {
+  bool _loading = false;
+  bool _failed = false;
+  ExternalWallet? _opened;
+
+  // A list recycling an offscreen row must not invalidate a draft.
+  @override
+  bool get wantKeepAlive => _loading || _opened != null;
+
+  Future<void> _exit(ExternalWallet wallet) async {
+    try {
+      if (!wallet.shouldAutoSync) await wallet.exit();
+    } catch (error) {
+      Logging.instance.w(
+        'Closing an account picker wallet (${error.runtimeType})',
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    final opened = _opened;
+    if (opened != null && !_loading) unawaited(_exit(opened));
+    super.dispose();
+  }
+
+  Future<void> _choose() async {
+    if (_loading) return;
+    final wallet = widget.wallet;
+    if (wallet.accountSession.accounts.isEmpty || _failed) {
+      setState(() {
+        _loading = true;
+        _failed = false;
+      });
+      updateKeepAlive();
+      try {
+        if (wallet case final ExternalWallet external) {
+          await external.init();
+          if (!mounted) return;
+          _opened = external;
+          await external.open();
+        } else {
+          await wallet.refreshAccounts();
+        }
+        if (wallet.accountSession.accounts.isEmpty) {
+          throw StateError('No accounts available');
+        }
+      } catch (_) {
+        _failed = true;
+      } finally {
+        final opened = _opened;
+        if (opened != null && (!mounted || _failed)) {
+          _opened = null;
+          await _exit(opened);
+        }
+        if (mounted) {
+          setState(() => _loading = false);
+          updateKeepAlive();
+        }
+      }
+    }
+    if (!mounted || _failed || ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _AccountDialog(wallet.accountSession.walletId),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextButton(
+          onPressed: _loading ? null : _choose,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.walletName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Text(_loading ? 'Loading accounts…' : 'Accounts'),
+              const Icon(Icons.expand_more),
+            ],
+          ),
+        ),
+        if (_failed) const Text('Unable to open accounts. Try again.'),
+        if (!_loading && !_failed && widget.child != null) widget.child!,
+      ],
     );
   }
 }
