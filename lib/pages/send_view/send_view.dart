@@ -342,7 +342,7 @@ class _SendViewState extends ConsumerState<SendView>
     }
     try {
       // wait for keyboard to disappear
-      FocusScope.of(context).unfocus();
+      FocusManager.instance.primaryFocus?.unfocus();
       await Future<void>.delayed(const Duration(milliseconds: 100));
       if (!mounted) return;
       final wallet = ref.read(pWallets).getWallet(walletId);
