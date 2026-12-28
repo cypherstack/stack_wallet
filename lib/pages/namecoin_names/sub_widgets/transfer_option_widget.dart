@@ -9,7 +9,6 @@ import '../../../models/isar/models/blockchain_data/utxo.dart';
 import '../../../providers/providers.dart';
 import '../../../utilities/address_utils.dart';
 import '../../../utilities/amount/amount.dart';
-import '../../../utilities/barcode_scanner_interface.dart';
 import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/constants.dart';
 import '../../../utilities/logger.dart';
@@ -228,62 +227,37 @@ class _TransferOptionWidgetState extends ConsumerState<TransferOptionWidget> {
   }
 
   Future<void> _scanQr() async {
-    try {
-      if (FocusScope.of(context).hasFocus) {
-        FocusScope.of(context).unfocus();
-        await Future<void>.delayed(const Duration(milliseconds: 75));
-      }
-
-      final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
-      if (qrResult.rawContent == null) return;
-
-      final coin = ref.read(pWalletCoin(walletId));
-
-      Logging.instance.d("qrResult content: ${qrResult.rawContent}");
-
-      final paymentData = AddressUtils.parsePaymentUri(
-        qrResult.rawContent!,
-        logging: Logging.instance,
-      );
-
-      if (paymentData != null &&
-          paymentData.coin?.uriScheme == coin.uriScheme) {
-        // auto fill address
-        _address = paymentData.address.trim();
-        _addressController.text = _address!;
-
-        _setValidAddressProviders(_address);
-
-        // now check for non standard encoded basic address
-      } else {
-        _address = qrResult.rawContent!.split("\n").first.trim();
-        _addressController.text = _address ?? "";
-
-        _setValidAddressProviders(_address);
-      }
-    } on PlatformException catch (e, s) {
-      if (mounted) {
-        try {
-          await checkCamPermDeniedMobileAndOpenAppSettings(
-            context,
-            logging: Logging.instance,
-          );
-        } catch (e, s) {
-          Logging.instance.e(
-            "Failed to check cam permissions",
-            error: e,
-            stackTrace: s,
-          );
-        }
-      } else {
-        Logging.instance.e(
-          "Failed to get camera permissions while trying to scan qr code in"
-          " $runtimeType",
-          error: e,
-          stackTrace: s,
-        );
-      }
+    if (FocusScope.of(context).hasFocus) {
+      FocusScope.of(context).unfocus();
+      await Future<void>.delayed(const Duration(milliseconds: 75));
     }
+
+    if (!mounted) return;
+    final qrResult = await ref.read(pBarcodeScanner).scan(context: context);
+    if (!mounted || qrResult.rawContent == null) return;
+
+    if (!_applyRequestIn(qrResult.rawContent!)) {
+      // now check for non standard encoded basic address
+      _address = AddressUtils.firstLine(qrResult.rawContent!);
+      _addressController.text = _address ?? "";
+
+      _setValidAddressProviders(_address);
+    }
+  }
+
+  bool _applyRequestIn(String text) {
+    final coin = ref.read(pWalletCoin(walletId));
+
+    final paymentData = AddressUtils.paymentRequestFor(coin, text);
+
+    if (paymentData != null) {
+      // auto fill address
+      _address = paymentData.address.trim();
+      _addressController.text = _address!;
+
+      _setValidAddressProviders(_address);
+    }
+    return paymentData != null;
   }
 
   @override
@@ -382,16 +356,12 @@ class _TransferOptionWidgetState extends ConsumerState<TransferOptionWidget> {
                                         .getData(Clipboard.kTextPlain);
                                     if (data?.text != null &&
                                         data!.text!.isNotEmpty) {
-                                      String content = data.text!.trim();
-                                      if (content.contains("\n")) {
-                                        content = content.substring(
-                                          0,
-                                          content.indexOf("\n"),
-                                        );
-                                      }
+                                      final content = AddressUtils.firstLine(
+                                        data.text!,
+                                      );
 
-                                      _addressController.text = content.trim();
-                                      _address = content.trim();
+                                      _addressController.text = content;
+                                      _address = content;
 
                                       _setValidAddressProviders(_address);
                                     }
