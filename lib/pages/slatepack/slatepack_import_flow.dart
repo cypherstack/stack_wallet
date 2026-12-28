@@ -494,9 +494,9 @@ abstract final class SlatepackImportFlow {
     );
     if (confirmed != true || !context.mounted) return false;
 
-    // Finalizing a send signs the payment, so Grin asks for the same unlock
-    // as a send or an invoice payment. Finalizing an invoice receives.
-    if (!invoice && wallet.cryptoCurrency is Grin) {
+    // Finalizing a send signs the payment, so it asks for the same unlock as
+    // a send or an invoice payment. Finalizing an invoice receives.
+    if (!invoice) {
       final unlocked = await authenticateSlatepackSpend(
         context,
         coin: wallet.cryptoCurrency,
@@ -579,23 +579,20 @@ abstract final class SlatepackImportFlow {
   /// A finalized transaction whose broadcast the node did not acknowledge.
   /// Offers repost where the wallet can do it.
   ///
-  /// For Grin a failed post can mean the node refused the transaction or
-  /// took it and the answer was lost, so it is not called unbroadcast.
+  /// A failed post can mean the node refused the transaction or took it and
+  /// the answer was lost, so it is not called unbroadcast.
   static Future<void> notPosted(
     BuildContext context,
     SlatepackInterface wallet,
     String slateId,
   ) async {
-    final grin = wallet.cryptoCurrency is Grin;
-    final title = grin
-        ? "Broadcast not acknowledged"
-        : "Finalized, not broadcast";
-    final message = grin
-        ? "The transaction is finalized, but the node did not acknowledge "
-              "it. The node may still have it, and it can then confirm. The "
-              "wallet checks on each refresh."
-        : "The transaction is finalized but the node did not accept it yet.";
-    final cancelNote = grin
+    const title = "Broadcast not acknowledged";
+    const message =
+        "The transaction is finalized, but the node did not acknowledge it. "
+        "The node may still have it, and it can then confirm. The wallet "
+        "checks on each refresh.";
+    // Only Grin keeps Cancel back while the transaction can still confirm.
+    final cancelNote = wallet.cryptoCurrency is Grin
         ? " If it has not confirmed after "
               "${SlatepackTxInfo.unacknowledgedWaitBlocks} blocks, you can "
               "cancel it there."
