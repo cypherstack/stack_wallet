@@ -318,7 +318,8 @@ class FakeFiroWallet extends FakeWallet<Firo> implements FiroWallet<Firo> {
 }
 
 /// The published Zcash backend provides just the existing wallet UI.
-mixin LegacyZcashAccounts on FakeWallet<Zcash> {
+mixin LegacyZcashAccounts {
+  String get walletId;
   late final AccountSession accountSession = AccountSession(walletId);
   Set<AccountOperation> get accountOperations => const {};
 }

@@ -28,6 +28,7 @@ import 'package:stackwallet/wallets/wallet/intermediate/zcash_send.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 
 import '../../sample_data/theme_json.dart';
+import '../send_view/support/fake_wallets.dart' show LegacyZcashAccounts;
 
 final _coin = Zcash(CryptoCurrencyNetwork.main);
 
@@ -262,7 +263,7 @@ class _Prefs extends ChangeNotifier implements Prefs {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _Wallet extends Fake implements ZcashWallet {
+class _Wallet extends Fake with LegacyZcashAccounts implements ZcashWallet {
   final cancelled = <TxData>[];
   final answer = Completer<void>();
   Set<String>? outpoints;
