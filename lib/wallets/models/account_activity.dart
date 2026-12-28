@@ -65,6 +65,34 @@ extension AccountTransaction on TransactionV2 {
     if (activity == null) return null;
     final data = jsonDecode(otherData!) as Map<String, dynamic>;
     final sent = activity.debit > BigInt.zero || activity.fee > BigInt.zero;
+    final entries = data[AccountActivity.key] as Map<String, dynamic>;
+    final entry = entries[account.accountId] as Map<String, dynamic>;
+    if (entry case {
+      'inputIndices': final List<dynamic> inputsForAccount,
+      'outputIndices': final List<dynamic> outputsForAccount,
+    }) {
+      final ownedInputs = inputsForAccount.cast<int>().toSet();
+      final ownedOutputs = outputsForAccount.cast<int>().toSet();
+      // Keep the actual on-chain ordering for transaction details and RBF.
+      // Only the selected account's inputs and outputs count as our own.
+      return copyWith(
+        type: sent ? TransactionType.outgoing : TransactionType.incoming,
+        inputs: [
+          for (final (i, input) in inputs.indexed)
+            input.copyWith(walletOwns: ownedInputs.contains(i)),
+        ],
+        outputs: [
+          for (final (i, output) in outputs.indexed)
+            output.copyWith(walletOwns: ownedOutputs.contains(i)),
+        ],
+        otherData: jsonEncode({
+          ...data,
+          TxV2OdKeys.accountDisplayAmount:
+              (sent ? activity.debit : activity.credit).toString(),
+          TxV2OdKeys.accountDisplayFee: activity.fee.toString(),
+        }),
+      )..id = id;
+    }
     final digits = getFee(fractionDigits: 0).fractionDigits;
     String amount(BigInt raw) =>
         Amount(rawValue: raw, fractionDigits: digits).toJsonString();

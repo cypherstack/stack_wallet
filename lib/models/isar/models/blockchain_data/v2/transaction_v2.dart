@@ -150,6 +150,13 @@ class TransactionV2 implements WalletTransaction {
   }
 
   Amount getFee({required int fractionDigits}) {
+    final projected = _getFromOtherData(key: TxV2OdKeys.accountDisplayFee);
+    if (projected is String) {
+      return Amount(
+        rawValue: BigInt.parse(projected),
+        fractionDigits: fractionDigits,
+      );
+    }
     // check for override fee
     final fee = _getOverrideFee();
     if (fee != null) {
@@ -170,7 +177,18 @@ class TransactionV2 implements WalletTransaction {
     return Amount(rawValue: inSum - outSum, fractionDigits: fractionDigits);
   }
 
+  Amount? _accountAmount(int fractionDigits, TransactionType direction) {
+    final projected = _getFromOtherData(key: TxV2OdKeys.accountDisplayAmount);
+    if (projected is! String) return null;
+    return Amount(
+      rawValue: type == direction ? BigInt.parse(projected) : BigInt.zero,
+      fractionDigits: fractionDigits,
+    );
+  }
+
   Amount getAmountReceivedInThisWallet({required int fractionDigits}) {
+    final projected = _accountAmount(fractionDigits, TransactionType.incoming);
+    if (projected != null) return projected;
     if (_isMonero()) {
       if (type == TransactionType.incoming) {
         return _getMoneroAmount()!;
@@ -201,6 +219,12 @@ class TransactionV2 implements WalletTransaction {
     required int fractionDigits,
     required bool subtractFee,
   }) {
+    final projected = _accountAmount(fractionDigits, TransactionType.outgoing);
+    if (projected != null) {
+      return subtractFee || type != TransactionType.outgoing
+          ? projected
+          : projected + getFee(fractionDigits: fractionDigits);
+    }
     if (_isMonero()) {
       if (type == TransactionType.outgoing) {
         return _getMoneroAmount()!;
@@ -477,6 +501,9 @@ abstract final class TxV2OdKeys {
   static const isCancelled = "isCancelled";
   static const contractAddress = "contractAddress";
   static const nonce = "nonce";
+  // Transient display projections. Never persisted on canonical rows.
+  static const accountDisplayFee = '_accountDisplayFee';
+  static const accountDisplayAmount = '_accountDisplayAmount';
   static const overrideFee = "overrideFee";
   static const moneroAmount = "moneroAmount";
   static const moneroAccountIndex = "moneroAccountIndex";
