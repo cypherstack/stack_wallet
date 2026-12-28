@@ -16,6 +16,7 @@ import 'package:stackwallet/models/node_model.dart';
 import 'package:stackwallet/services/node_service.dart';
 import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
 import 'package:stackwallet/utilities/prefs.dart';
+import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/crypto_currency/intermediate/bip39_currency.dart';
 import 'package:stackwallet/wallets/isar/models/frost_wallet_info.dart';
@@ -35,6 +36,10 @@ void main() {
   setUpAll(() async {
     await initializeTestIsar();
     await coinlib.loadCoinlib();
+    // Grin creates native wallet files even during offline creation.
+    final root = await Directory.systemTemp.createTemp('wallet-options-');
+    addTearDown(() => root.delete(recursive: true));
+    StackFileSystem.setDesktopOverrideDir(root.path);
   });
   setUp(() async {
     final dir = await Directory.systemTemp.createTemp('word_counts_');
@@ -89,6 +94,7 @@ void main() {
       );
     }
     await wallet.init();
+    if (coin is Grin) addTearDown(wallet.exit);
     return (await wallet.getCurrentReceivingAddress())?.value;
   }
 
