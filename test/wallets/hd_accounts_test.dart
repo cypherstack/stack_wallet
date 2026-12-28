@@ -672,30 +672,72 @@ void main() {
     },
   );
 
+  Future<TxData> preparePayment() async {
+    final address = (await wallet.getCurrentReceivingAddress())!;
+    final coin = funding(address, '7a' * 32, 10000000);
+    await MainDB.instance.putUTXOs([coin]);
+    await wallet.updateBalance();
+    final second = await wallet.createAccount('Recipient');
+    wallet.accountSession.select(wallet.accountSession.accounts.first.ref);
+    return wallet.prepareSend(
+      txData: TxData(
+        accountSource: wallet.accountSession.source,
+        feeRateAmount: BigInt.from(10000),
+        recipients: [
+          TxRecipient(
+            address: wallet.accountSession.lookup(second).receivingAddress,
+            addressType: address.type,
+            amount: Amount(rawValue: BigInt.from(1000000), fractionDigits: 8),
+            isChange: false,
+          ),
+        ],
+        utxos: {StandardInput(coin)},
+      ),
+    );
+  }
+
+  test(
+    'rejects a frozen outpoint even through a stale unblocked copy',
+    () async {
+      final draft = await preparePayment();
+      final input = draft.usedUTXOs!.single as StandardInput;
+      await MainDB.instance.putUTXO(input.utxo.copyWith(isBlocked: true));
+      await expectLater(
+        wallet.checkHdInputs([input], draft.accountSource),
+        throwsStateError,
+      );
+      await expectLater(
+        wallet.prepareSend(txData: draft.copyWith(utxos: {input})),
+        throwsStateError,
+      );
+      await expectLater(wallet.confirmSend(txData: draft), throwsStateError);
+    },
+  );
+
+  test('review binds signed recipients, fee, inputs and source', () async {
+    final draft = await preparePayment();
+    final recipient = draft.recipients!.firstWhere((r) => !r.isChange);
+    for (final changed in [
+      draft.copyWith(fee: recipient.amount),
+      draft.copyWith(recipients: [recipient.copyWith(amount: draft.fee)]),
+      draft.copyWith(recipients: [recipient.copyWith(address: 'changed')]),
+      draft.copyWith(recipients: [recipient.copyWith(isChange: true)]),
+      draft.copyWith(usedUTXOs: []),
+      draft.copyWith(openAlias: 'different'),
+      draft.copyWith(raw: 'changed'),
+    ]) {
+      await expectLater(wallet.confirmSend(txData: changed), throwsStateError);
+    }
+    expect(() => draft.recipients!.clear(), throwsUnsupportedError);
+    expect(() => draft.usedUTXOs!.clear(), throwsUnsupportedError);
+    wallet.requireHdDraft(draft.copyWith(note: 'Local note', noteOnChain: ''));
+    expect(() => wallet.requireHdDraft(draft), throwsStateError);
+  });
+
   test(
     'cancelling a prepared HD payment invalidates the signed draft',
     () async {
-      final address = (await wallet.getCurrentReceivingAddress())!;
-      final coin = funding(address, '7a' * 32, 10000000);
-      await MainDB.instance.putUTXOs([coin]);
-      await wallet.updateBalance();
-      final second = await wallet.createAccount('Recipient');
-      wallet.accountSession.select(wallet.accountSession.accounts.first.ref);
-      final draft = await wallet.prepareSend(
-        txData: TxData(
-          accountSource: wallet.accountSession.source,
-          feeRateAmount: BigInt.from(10000),
-          recipients: [
-            TxRecipient(
-              address: wallet.accountSession.lookup(second).receivingAddress,
-              addressType: address.type,
-              amount: Amount(rawValue: BigInt.from(1000000), fractionDigits: 8),
-              isChange: false,
-            ),
-          ],
-          utxos: {StandardInput(coin)},
-        ),
-      );
+      final draft = await preparePayment();
       await wallet.cancelSend(txData: draft.copyWith(note: 'Optional note'));
       expect(() => wallet.requireHdDraft(draft), throwsStateError);
     },

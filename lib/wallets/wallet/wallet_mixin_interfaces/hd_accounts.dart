@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:coinlib_flutter/coinlib_flutter.dart' as coinlib;
+import 'package:flutter/foundation.dart' show protected;
 import 'package:isar_community/isar.dart';
 import 'package:mutex/mutex.dart';
 
@@ -335,7 +336,7 @@ mixin HDAccounts<T extends ElectrumXCurrencyInterface>
 
   @override
   Future<void> exit() async {
-    _prepared.clear();
+    _prepared = Expando();
     _session?.invalidate();
     await super.exit();
   }
@@ -577,7 +578,7 @@ mixin HDAccounts<T extends ElectrumXCurrencyInterface>
       _edit(account, {'hidden': hidden});
 
   void _invalidatePayments() {
-    _prepared.clear();
+    _prepared = Expando();
     _session?.invalidateDrafts();
   }
 
@@ -783,35 +784,65 @@ mixin HDAccounts<T extends ElectrumXCurrencyInterface>
     return result;
   }
 
-  // Hold a bounded list of raw transactions actually prepared under a
-  // particular selection. A copied TxData with a fresh source token cannot
-  // rebind a stale transaction to this session.
-  final _prepared = <String, AccountSource>{};
+  // TxData.copyWith keeps the original recipient and input lists when the UI
+  // adds a local note. Freeze those lists and use the recipient list as a
+  // per-payment identity. An abandoned review can be garbage collected.
+  Expando<TxData> _prepared = Expando();
 
+  @protected
   TxData bindHdDraft(TxData draft, AccountSource source) {
     accountSession.requireSource(source);
-    final raw = draft.raw;
-    if (raw == null || raw.isEmpty) throw StateError('Missing signed payment');
-    if (_prepared.length >= 16) _prepared.remove(_prepared.keys.first);
-    _prepared[raw] = source;
-    return draft.copyWith(accountSource: source);
+    if (draft.raw?.isNotEmpty != true || draft.recipients?.isNotEmpty != true) {
+      throw StateError('Missing signed payment');
+    }
+    final bound = draft.copyWith(
+      accountSource: source,
+      recipients: List.unmodifiable(draft.recipients!),
+      usedUTXOs: draft.usedUTXOs == null
+          ? null
+          : List.unmodifiable(draft.usedUTXOs!),
+      utxos: draft.utxos == null ? null : Set.unmodifiable(draft.utxos!),
+    );
+    _prepared[bound.recipients!] = bound;
+    return bound;
   }
 
   void requireHdDraft(TxData draft) {
     accountSession.requireSource(draft.accountSource);
-    if (_prepared[draft.raw] != draft.accountSource) {
+    final recipients = draft.recipients;
+    final original = recipients == null ? null : _prepared[recipients];
+    if (original == null ||
+        original.accountSource != draft.accountSource ||
+        original.raw != draft.raw ||
+        original.type != draft.type ||
+        original.fee != draft.fee ||
+        original.vSize != draft.vSize ||
+        original.feeRateType != draft.feeRateType ||
+        original.feeRateAmount != draft.feeRateAmount ||
+        original.satsPerVByte != draft.satsPerVByte ||
+        original.amountWithoutChange != draft.amountWithoutChange ||
+        original.changeAddress != draft.changeAddress ||
+        original.openAlias != draft.openAlias ||
+        original.paynymAccountLite != draft.paynymAccountLite ||
+        original.opReturnData != draft.opReturnData ||
+        (original.noteOnChain ?? '') != (draft.noteOnChain ?? '') ||
+        !identical(original.usedUTXOs, draft.usedUTXOs) ||
+        !identical(original.utxos, draft.utxos) ||
+        !identical(original.tempTx, draft.tempTx)) {
       throw StateError('Review this account payment again');
     }
-    _prepared.remove(draft.raw);
+    _prepared[recipients!] = null;
   }
 
   @override
   Future<void> cancelSend({required TxData txData}) async {
-    if (_prepared[txData.raw] == txData.accountSource) {
-      _prepared.remove(txData.raw);
-    }
+    final recipients = txData.recipients;
+    if (recipients != null) _prepared[recipients] = null;
     await super.cancelSend(txData: txData);
   }
+
+  @protected
+  bool allowsBlockedHdInput(UTXO candidate, UTXO live) => false;
 
   Future<void> checkHdInputs(
     Iterable<BaseInput> inputs,
@@ -821,28 +852,31 @@ mixin HDAccounts<T extends ElectrumXCurrencyInterface>
     final n = _number(ref);
     final ownership = await _ownership();
     for (final input in inputs) {
-      if (input is MwebInput && n == 0) continue;
       if (input is! StandardInput ||
           input.utxo.walletId != walletId ||
           ownership[input.address] != n) {
         throw StateError('Input belongs to a different or unknown account');
       }
       final u = input.utxo;
+      final live = await mainDB.isar.utxos.getByTxidWalletIdVout(
+        u.txid,
+        walletId,
+        u.vout,
+      );
+      if (live != null && live.isBlocked && !allowsBlockedHdInput(u, live)) {
+        throw StateError('This output is frozen');
+      }
       // A replacement uses the original inputs authenticated independently by
-      // verifyPendingSpend, which are no longer in the unspent output table.
-      if (this is! RbfInterface<T> ||
-          !(this as RbfInterface<T>).isReplacementInput(u)) {
-        final live = await mainDB.isar.utxos.getByTxidWalletIdVout(
-          u.txid,
-          walletId,
-          u.vout,
-        );
-        if (live == null ||
-            live.address != u.address ||
-            live.value != u.value ||
-            live.used == true) {
-          throw StateError('Output no longer belongs to the selected account');
-        }
+      // verifyPendingSpend, which can be absent from the unspent output table.
+      if (this is RbfInterface<T> &&
+          (this as RbfInterface<T>).isReplacementInput(u)) {
+        continue;
+      }
+      if (live == null ||
+          live.address != u.address ||
+          live.value != u.value ||
+          live.used == true) {
+        throw StateError('Output no longer belongs to the selected account');
       }
     }
     accountSession.requireSource(source);
