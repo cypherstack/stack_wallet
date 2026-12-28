@@ -10,15 +10,18 @@ List<CryptoCurrency> creationCoins() {
   final mainnet = AppConfig.coins.where(
     (coin) => coin.network == CryptoCurrencyNetwork.main,
   );
+  final identifiers = AppConfig.suffix == 'Duo'
+      ? const ['bitcoin', 'monero']
+      : defaultWordCounts.keys;
   expect(
     mainnet.map((coin) => coin.identifier).toSet(),
-    {...defaultWordCounts.keys, 'bitcoinFrost'},
+    {...identifiers, 'bitcoinFrost'},
     reason:
         'Every configured main coin needs an explicit creation case. '
         'Bitcoin FROST requires a separate multisig suite.',
   );
   return [
-    for (final id in defaultWordCounts.keys)
+    for (final id in identifiers)
       mainnet.singleWhere((coin) => coin.identifier == id),
   ];
 }

@@ -282,6 +282,16 @@ void main() {
       }
       final back = fixture['returnAddress'] as String;
       expect(w.cryptoCurrency.validateAddress(back), isTrue);
+      // Freeze a different output for this disposable restore. Check that
+      // coin control neither thaws it nor silently includes another account.
+      String? frozen;
+      Future<void> expectFrozen() async {
+        final key = frozen;
+        if (key == null) return;
+        final outputs = await csMonero.getOutputs(native, refresh: true);
+        expect(outputs.any((o) => o.keyImage == key && o.isFrozen), isTrue);
+      }
+
       final TxData draft;
       if (phase == 'transfer') {
         expect(balances[2], BigInt.zero);
@@ -289,6 +299,16 @@ void main() {
         final input = unlocked.firstWhere(
           (o) => o.accountIndex == 1 && o.isUnlocked && !o.isFrozen,
         );
+        frozen = unlocked
+            .where(
+              (o) =>
+                  o.accountIndex == 1 &&
+                  o.keyImage != input.keyImage &&
+                  !o.isFrozen,
+            )
+            .firstOrNull
+            ?.keyImage;
+        if (frozen != null) await csMonero.freezeOutput(native, frozen);
         final selected = own.singleWhere((u) => u.keyImage == input.keyImage);
         final preview = await w.prepareSend(
           txData: payment(transfer, inputs: {StandardInput(selected)}),
@@ -296,9 +316,12 @@ void main() {
         session.select(first);
         session.select(second);
         await expectLater(w.confirmSend(txData: preview), throwsStateError);
+        await expectFrozen();
         draft = payment(transfer, inputs: {StandardInput(selected)});
       } else if (phase == 'mixed') {
         expect(balances[2], greaterThan(BigInt.zero));
+        frozen = other.first.keyImage!;
+        await csMonero.freezeOutput(native, frozen);
         draft = payment([
           recipient(addresses[2][1] as String, BigInt.from(5000000000)),
           recipient(addresses[2][2] as String, BigInt.from(6000000000)),
@@ -318,8 +341,11 @@ void main() {
       final fee = preview.fee!.raw;
       expect(fee, greaterThan(BigInt.zero));
       expect(fee, lessThan(BigInt.from(1000000000)));
+      await expectFrozen();
       await w.confirmSend(txData: preview);
       await expectLater(w.confirmSend(txData: preview), throwsStateError);
+      await expectFrozen();
+      if (frozen != null) await csMonero.thawOutput(native, frozen);
       // ignore: avoid_print
       print('STAGE sent=$phase amount=${preview.amount!.raw} fee=$fee');
     },
