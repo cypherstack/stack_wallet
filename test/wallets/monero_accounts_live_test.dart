@@ -290,6 +290,16 @@ void main() {
         await expectLater(w.extendAccountScan(260, 0), throwsRangeError);
         await expectLater(w.extendAccountScan(1, 9000), throwsRangeError);
         final saved = session.lookup(second).receivingAddress;
+        final coin = own.where((u) => !u.isBlocked).firstOrNull;
+        if (coin != null) {
+          await w.setOutputsFrozen([coin], frozen: true);
+          final balance = session.lookup(second).balance;
+          expect(balance.blockedTotal.raw, BigInt.from(coin.value));
+          expect(balance.total.raw, balances[1]);
+          expect(session.lookup(third).balance.total.raw, balances[2]);
+          expect(session.lookup(third).balance.blockedTotal.raw, BigInt.zero);
+          expect(w.info.cachedBalance.total.raw, sum);
+        }
         await w.renameAccount(second, 'Operations');
         final unused = await w.createAccount('Never funded');
         await w.hideAccount(unused, true);
@@ -302,6 +312,29 @@ void main() {
         expect(session.lookup(second).receivingAddress == saved, isTrue);
         expect(session.lookup(unused).label, 'Never funded');
         expect(session.lookup(unused).hidden, isTrue);
+        if (coin != null) {
+          final frozen = (await isar.utxos.where().findAll()).singleWhere(
+            (u) => u.keyImage == coin.keyImage,
+          );
+          expect(frozen.isBlocked, isTrue);
+          final outputs = await csMonero.getOutputs(native, refresh: true);
+          expect(
+            outputs.any((o) => o.keyImage == coin.keyImage && o.isFrozen),
+            isTrue,
+          );
+          expect(
+            session.lookup(second).balance.blockedTotal.raw,
+            BigInt.from(coin.value),
+          );
+          session.select(third);
+          await expectLater(
+            w.setOutputsFrozen([frozen], frozen: false),
+            throwsStateError,
+          );
+          session.select(second);
+          await w.setOutputsFrozen([frozen], frozen: false);
+          expect(session.lookup(second).balance.blockedTotal.raw, BigInt.zero);
+        }
         expect(w.info.cachedBalance.total.raw, sum);
         return;
       }
