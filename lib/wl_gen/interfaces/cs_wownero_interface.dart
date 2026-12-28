@@ -4,14 +4,17 @@ import 'cs_salvium_interface.dart' show WrappedWallet;
 
 export '../generated/cs_wownero_interface_impl.dart';
 
-abstract class CsWowneroInterface {
+abstract class CsWowneroInterface implements CsAccountApi {
   const CsWowneroInterface();
 
   void setUseCsWowneroLoggerInternal(bool enable);
 
   // tx prio forwarding
+  @override
   int getTxPriorityHigh();
+  @override
   int getTxPriorityMedium();
+  @override
   int getTxPriorityNormal();
 
   bool walletExists(String path);
@@ -61,13 +64,12 @@ abstract class CsWowneroInterface {
 
   String getTxKey(WrappedWallet wallet, String txid);
 
-  Future<void> save(WrappedWallet wallet);
-
   String getPublicViewKey(WrappedWallet wallet);
   String getPrivateViewKey(WrappedWallet wallet);
   String getPublicSpendKey(WrappedWallet wallet);
   String getPrivateSpendKey(WrappedWallet wallet);
 
+  @override
   Future<bool> isSynced(WrappedWallet wallet);
   void startSyncing(WrappedWallet wallet);
   void stopSyncing(WrappedWallet wallet);
@@ -103,8 +105,10 @@ abstract class CsWowneroInterface {
   });
 
   BigInt? getBalance(WrappedWallet wallet, {int accountIndex = 0});
+  @override
   BigInt? getUnlockedBalance(WrappedWallet wallet, {int accountIndex = 0});
 
+  @override
   Future<List<CsTransaction>> getAllTxs(
     WrappedWallet wallet, {
     bool refresh = false,
@@ -116,6 +120,7 @@ abstract class CsWowneroInterface {
     bool refresh = false,
   });
 
+  @override
   Future<CsPendingTransaction> createTx(
     WrappedWallet wallet, {
     required CsRecipient output,
@@ -127,6 +132,7 @@ abstract class CsWowneroInterface {
     required int currentHeight,
   });
 
+  @override
   Future<CsPendingTransaction> createTxMultiDest(
     WrappedWallet wallet, {
     required List<CsRecipient> outputs,
@@ -138,16 +144,15 @@ abstract class CsWowneroInterface {
     required int currentHeight,
   });
 
+  @override
   Future<void> commitTx(WrappedWallet wallet, CsPendingTransaction tx);
 
+  @override
   Future<List<CsOutput>> getOutputs(
     WrappedWallet wallet, {
     bool refresh = false,
     bool includeSpent = false,
   });
-
-  Future<void> freezeOutput(WrappedWallet wallet, String keyImage);
-  Future<void> thawOutput(WrappedWallet wallet, String keyImage);
 
   List<String> getWowneroWordList(String language, int seedLength);
 

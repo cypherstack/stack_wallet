@@ -1,6 +1,4 @@
 //ON
-import 'dart:ffi';
-
 import 'package:cs_wownero/cs_wownero.dart' as lib_wownero;
 import 'package:cs_wownero/src/deprecated/get_height_by_date.dart'
     as cs_wownero_deprecated;
@@ -87,6 +85,65 @@ class _CsWowneroInterfaceImpl extends CsWowneroInterface {
 
   @override
   int getTxPriorityNormal() => lib_wownero.TransactionPriority.normal.value;
+
+  @override
+  Future<List<CsAccount>> getAccounts(WrappedWallet wallet) async => [
+    for (final a in await wallet.get<lib_wownero.Wallet>().getAccounts())
+      (
+        index: a.index,
+        label: a.label,
+        addressCount: a.addressCount,
+        balance: a.balance,
+        unlockedBalance: a.unlockedBalance,
+      ),
+  ];
+
+  @override
+  Future<int> createAccount(WrappedWallet wallet, String label) async =>
+      (await wallet.get<lib_wownero.Wallet>().createAccount(label: label))
+          .index;
+
+  @override
+  Future<void> renameAccount(WrappedWallet wallet, int index, String label) =>
+      wallet.get<lib_wownero.Wallet>().setAccountLabel(index, label);
+
+  @override
+  Future<int> createSubaddress(
+    WrappedWallet wallet,
+    int account,
+    String label,
+  ) async => (await wallet.get<lib_wownero.Wallet>().createSubaddress(
+    account,
+    label: label,
+  )).index;
+
+  @override
+  Future<String> addressLabel(
+    WrappedWallet wallet,
+    int account,
+    int index,
+  ) async => wallet
+      .get<lib_wownero.Wallet>()
+      .getAddress(accountIndex: account, addressIndex: index)
+      .label;
+
+  @override
+  Future<void> setAddressLabel(
+    WrappedWallet wallet,
+    int account,
+    int index,
+    String label,
+  ) => wallet.get<lib_wownero.Wallet>().setSubaddressLabel(
+    account,
+    index,
+    label,
+  );
+
+  @override
+  Future<void> discardTx(WrappedWallet wallet, CsPendingTransaction tx) =>
+      wallet.get<lib_wownero.Wallet>().discardTx(
+        tx.value as lib_wownero.PendingTransaction,
+      );
 
   @override
   String getAddress(
@@ -295,6 +352,11 @@ class _CsWowneroInterfaceImpl extends CsWowneroInterface {
     return transactions
         .map(
           (e) => CsTransaction(
+            isFailed: e.isFailed,
+            isPoolPending: e.isPoolPending,
+            transfers: [
+              for (final t in e.transfers) CsRecipient(t.address, t.amount),
+            ],
             displayLabel: e.displayLabel,
             description: e.description,
             fee: e.fee,
@@ -327,6 +389,11 @@ class _CsWowneroInterfaceImpl extends CsWowneroInterface {
     return transactions
         .map(
           (e) => CsTransaction(
+            isFailed: e.isFailed,
+            isPoolPending: e.isPoolPending,
+            transfers: [
+              for (final t in e.transfers) CsRecipient(t.address, t.amount),
+            ],
             displayLabel: e.displayLabel,
             description: e.description,
             fee: e.fee,
@@ -393,12 +460,8 @@ class _CsWowneroInterfaceImpl extends CsWowneroInterface {
       pending,
       pending.amount,
       pending.fee,
-      wow_wallet_ffi
-          .getPendingTransactionTxid(
-            Pointer<Void>.fromAddress(pending.pointerAddress),
-            separator: ';',
-          )
-          .split(';'),
+      pending.txids,
+      accountIndex: pending.accountIndex,
     );
   }
 
@@ -450,12 +513,8 @@ class _CsWowneroInterfaceImpl extends CsWowneroInterface {
       pending,
       pending.amount,
       pending.fee,
-      wow_wallet_ffi
-          .getPendingTransactionTxid(
-            Pointer<Void>.fromAddress(pending.pointerAddress),
-            separator: ';',
-          )
-          .split(';'),
+      pending.txids,
+      accountIndex: pending.accountIndex,
     );
   }
 
@@ -478,6 +537,8 @@ class _CsWowneroInterfaceImpl extends CsWowneroInterface {
     return outputs
         .map(
           (e) => CsOutput(
+            accountIndex: e.accountIndex,
+            addressIndex: e.addressIndex,
             address: e.address,
             hash: e.hash,
             keyImage: e.keyImage,

@@ -473,13 +473,28 @@ class TestMonero extends Monero {
 
 abstract class FakeSyncDependentFeeWallet<T extends CryptonoteCurrency>
     extends FakeWallet<T>
-    implements Wallet<CryptonoteCurrency> {
+    implements Wallet<CryptonoteCurrency>, AccountsInterface {
   /// Cryptonote wallets give their tx priorities as fee rates.
   FakeSyncDependentFeeWallet(T coin) : super(coin, _feeRates(1, 2, 3));
 
   // The send views of the test-first commit take the Average priority from
   // the wallet.
   int getTxPriorityMedium() => 2;
+
+  @override
+  late final accountSession = AccountSession(walletId)
+    ..replace([
+      WalletAccount(
+        ref: WalletAccountRef(walletId, '0'),
+        label: 'Primary',
+        balance: info.cachedBalance,
+        receivingAddress: 'address0',
+      ),
+    ]);
+
+  @override
+  Set<AccountOperation> get accountOperations =>
+      AccountOperation.values.toSet();
 
   /// The real wallet estimates a zero fee until it has synchronized.
   bool isSynced = true;
@@ -496,21 +511,6 @@ abstract class FakeSyncDependentFeeWallet<T extends CryptonoteCurrency>
 class FakeMoneroWallet extends FakeSyncDependentFeeWallet<Monero>
     implements MoneroWallet {
   FakeMoneroWallet() : super(TestMonero());
-
-  @override
-  late final accountSession = AccountSession(walletId)
-    ..replace([
-      WalletAccount(
-        ref: WalletAccountRef(walletId, '0'),
-        label: 'Primary',
-        balance: info.cachedBalance,
-        receivingAddress: 'address0',
-      ),
-    ]);
-
-  @override
-  Set<AccountOperation> get accountOperations =>
-      AccountOperation.values.toSet();
 
   @override
   bool get supportsMultiRecipient => true;
