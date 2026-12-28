@@ -7,12 +7,13 @@
  *
  */
 
+import 'dart:async';
+
 import 'package:event_bus/event_bus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/svg.dart';
 
-import '../../../pages/send_view/sub_widgets/transaction_fee_selection_sheet.dart';
 import '../../../pages/token_view/solana_token_contract_details_view.dart';
 import '../../../pages/token_view/sub_widgets/token_transaction_list_widget_sol.dart';
 import '../../../services/event_bus/events/global/wallet_sync_status_changed_event.dart';
@@ -20,7 +21,6 @@ import '../../../themes/stack_colors.dart';
 import '../../../utilities/assets.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../wallets/isar/providers/solana/current_sol_token_wallet_provider.dart';
-import '../../../wallets/isar/providers/solana/solana_wallet_provider.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../widgets/coin_ticker_tag.dart';
 import '../../../widgets/custom_buttons/blue_text_button.dart';
@@ -55,9 +55,11 @@ class _DesktopTokenViewState extends ConsumerState<DesktopSolTokenView> {
 
   @override
   void initState() {
-    // Get the initial sync status from the Solana wallet's refresh mutex.
-    final solanaWallet = ref.read(pSolanaWallet(widget.walletId));
-    initialSyncStatus = solanaWallet?.refreshMutex.isLocked ?? false
+    final tokenWallet = ref.read(pCurrentSolanaTokenWallet);
+    if (tokenWallet != null && !tokenWallet.refreshMutex.isLocked) {
+      unawaited(tokenWallet.refresh());
+    }
+    initialSyncStatus = tokenWallet == null || tokenWallet.refreshMutex.isLocked
         ? WalletSyncStatus.syncing
         : WalletSyncStatus.synced;
     super.initState();
@@ -88,12 +90,11 @@ class _DesktopTokenViewState extends ConsumerState<DesktopSolTokenView> {
                   Assets.svg.arrowLeft,
                   width: 18,
                   height: 18,
-                  color: Theme.of(
-                    context,
-                  ).extension<StackColors>()!.topNavIconPrimary,
+                  color: Theme.of(context)
+                      .extension<StackColors>()!
+                      .topNavIconPrimary,
                 ),
                 onPressed: () {
-                  ref.refresh(feeSheetSessionCacheProvider);
                   Navigator.of(context).pop();
                 },
               ),
@@ -210,9 +211,9 @@ class _DesktopTokenViewState extends ConsumerState<DesktopSolTokenView> {
                   child: Text(
                     "My wallet",
                     style: STextStyles.desktopTextExtraSmall(context).copyWith(
-                      color: Theme.of(
-                        context,
-                      ).extension<StackColors>()!.textFieldActiveSearchIconLeft,
+                      color: Theme.of(context)
+                          .extension<StackColors>()!
+                          .textFieldActiveSearchIconLeft,
                     ),
                   ),
                 ),
