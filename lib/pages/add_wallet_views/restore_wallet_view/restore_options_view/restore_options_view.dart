@@ -138,6 +138,7 @@ class _RestoreOptionsViewState extends ConsumerState<RestoreOptionsView> {
   void dispose() {
     _dateController.dispose();
     _blockHeightController.dispose();
+    _blockHeightFocusNode.dispose();
     textFieldFocusNode.dispose();
     passwordController.dispose();
     passwordFocusNode.dispose();
@@ -307,10 +308,12 @@ class _RestoreOptionsViewState extends ConsumerState<RestoreOptionsView> {
     }
   }
 
-  Future<void> _doUriRestore(WalletUriData data, int fallbackHeight) async {
+  // Embedded heights prefill the form. Respect a later manual correction or
+  // a switch back to the start date selected by the user.
+  Future<void> _doUriRestore(WalletUriData data, int restoreHeight) async {
+    final wallets = ref.read(pWallets);
+    final storage = ref.read(secureStoreProvider);
     if (!Platform.isLinux && !isDesktop) await WakelockPlus.enable();
-
-    final restoreHeight = data.height ?? fallbackHeight;
 
     try {
       final Map<String, dynamic> otherDataJson;
@@ -356,7 +359,7 @@ class _RestoreOptionsViewState extends ConsumerState<RestoreOptionsView> {
         );
       }
 
-      late final Wallet wallet;
+      Wallet? wallet;
       try {
         var node = ref
             .read(nodeServiceChangeNotifierProvider)
@@ -425,7 +428,24 @@ class _RestoreOptionsViewState extends ConsumerState<RestoreOptionsView> {
             isar: ref.read(mainDBProvider).isar,
           );
         }
+        if (!mounted) throw StateError("Restore interrupted");
+        wallets.addWallet(wallet);
       } catch (e, s) {
+        // Cleanup cannot depend on the dialog being shown or acknowledged.
+        // discardNewWallet also stops the native wallet before deleting files.
+        var discarded = false;
+        try {
+          if (wallet == null) {
+            await wallets.deleteWallet(info, storage);
+          } else {
+            await wallets.discardNewWallet(wallet);
+          }
+          discarded = true;
+        } catch (cleanupError) {
+          Logging.instance.w(
+            "Wallet URI cleanup failed (${cleanupError.runtimeType})",
+          );
+        }
         Logging.instance.e(
           "Wallet URI restore failed (${e.runtimeType})",
           stackTrace: s,
@@ -437,6 +457,7 @@ class _RestoreOptionsViewState extends ConsumerState<RestoreOptionsView> {
             useSafeArea: false,
             barrierDismissible: true,
             builder: (context) => RestoreFailedDialog(
+              cleanupOnDismiss: !discarded,
               errorMessage: "Wallet restore failed. Check the recovery details and try again.",
               walletId: info.walletId,
               walletName: info.name,
@@ -448,7 +469,6 @@ class _RestoreOptionsViewState extends ConsumerState<RestoreOptionsView> {
 
       if (!mounted) return;
 
-      ref.read(pWallets).addWallet(wallet);
       closeRestoringDialog();
       await showDialog<dynamic>(
         context: context,
@@ -1244,6 +1264,7 @@ class _UriRestoreOptionState extends ConsumerState<UriRestoreOption> {
     if (parsed?.height != null) {
       ref.read(_pIsUsingDate.notifier).state = false;
       widget.blockHeightController.text = parsed!.height.toString();
+      _blockFieldEmpty = false;
     }
 
     widget.onParsed(parsed);
@@ -1271,6 +1292,7 @@ class _UriRestoreOptionState extends ConsumerState<UriRestoreOption> {
           child: TextField(
             controller: _uriController,
             focusNode: _uriFocusNode,
+            obscureText: true,
             autocorrect: false,
             enableSuggestions: false,
             smartDashesType: SmartDashesType.disabled,
@@ -1299,8 +1321,6 @@ class _UriRestoreOptionState extends ConsumerState<UriRestoreOption> {
                     ),
                   ),
                 ),
-            maxLines: 3,
-            minLines: 1,
             onChanged: _onUriChanged,
           ),
         ),

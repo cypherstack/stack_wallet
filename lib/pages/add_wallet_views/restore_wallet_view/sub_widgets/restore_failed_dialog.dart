@@ -25,11 +25,13 @@ class RestoreFailedDialog extends ConsumerStatefulWidget {
     required this.errorMessage,
     required this.walletName,
     required this.walletId,
+    this.cleanupOnDismiss = true,
   });
 
   final String errorMessage;
   final String walletName;
   final String walletId;
+  final bool cleanupOnDismiss;
 
   @override
   ConsumerState<RestoreFailedDialog> createState() =>
@@ -62,19 +64,21 @@ class _RestoreFailedDialogState extends ConsumerState<RestoreFailedDialog> {
           style: Theme.of(context)
               .extension<StackColors>()!
               .getSecondaryEnabledButtonStyle(context),
-          child: Text(
-            "Ok",
-            style: STextStyles.itemSubtitle12(context),
-          ),
+          child: Text("Ok", style: STextStyles.itemSubtitle12(context)),
           onPressed: () async {
+            if (!widget.cleanupOnDismiss) {
+              Navigator.of(context).pop();
+              return;
+            }
             try {
-              await ref.read(pWallets).deleteWallet(
+              await ref
+                  .read(pWallets)
+                  .deleteWallet(
                     ref.read(pWalletInfo(walletId)),
                     ref.read(secureStoreProvider),
                   );
-            } catch (e, s) {
-              Logging.instance.e("Error while getting wallet info in restore failed dialog\n"
-                "Error: $e\nStack trace: $s");
+            } catch (e) {
+              Logging.instance.e("Restore cleanup failed (${e.runtimeType})");
             } finally {
               if (mounted) {
                 Navigator.of(context).pop();

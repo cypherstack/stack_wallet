@@ -150,7 +150,7 @@ void main() {
         firoAddress,
         {"amount": "10.0123", "message": "Some kind of message!"},
       ),
-      "firo:$firoAddress?amount=10.0123&message=Some+kind+of+message%21",
+      "firo:$firoAddress?amount=10.0123&message=Some%20kind%20of%20message!",
     );
   });
 
@@ -266,6 +266,46 @@ void main() {
         ),
         throwsUnsupportedError,
       );
+    });
+
+    test(
+      "rejects ambiguous fields and keeps recovery out of payment parsing",
+      () {
+        for (final query in [
+          "seed=a&seed=b",
+          "seed=a&mnemonic_seed=b",
+          "seed=a&height=1&HEIGHT=2",
+          "seed=a&address=b",
+        ]) {
+          expect(
+            () => WalletUriData.fromUriString("monero_wallet:?$query"),
+            throwsFormatException,
+          );
+        }
+        expect(
+          AddressUtils.parsePaymentUri("monero-wallet:?seed=example"),
+          isNull,
+        );
+      },
+    );
+
+    test("rejects a wrong-network address even with a mnemonic", () {
+      expect(
+        () => WalletUriData.fromUriString(
+          "monero_wallet:$moneroAddress?seed=example",
+          addressValidator: (_) => false,
+        ),
+        throwsFormatException,
+      );
+    });
+
+    test("normalizes a multiline seed without disclosing it", () {
+      final data = WalletUriData.fromUriString(
+        "monero_wallet:?seed=alpha%0A%20beta&height=12",
+      );
+      expect(data.seed, "alpha beta");
+      expect(data.height, 12);
+      expect(data.toString(), isNot(contains("alpha")));
     });
 
     test("does not expose secrets in diagnostics", () {

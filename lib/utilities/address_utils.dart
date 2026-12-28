@@ -109,7 +109,7 @@ class AddressUtils {
         : null;
     if (!isOfApp || refusal != null) {
       if (kDebugMode) {
-        logging?.d("Payment request left unapplied: $request");
+        logging?.d("Payment request left unapplied");
       }
       return (request: null, refusal: refusal);
     }
@@ -223,14 +223,18 @@ class AddressUtils {
     final parsed = Uri.tryParse(compatible);
     if (parsed == null) return null;
     final Map<String, dynamic> parsedData = {"address": parsed.path};
-    for (final entry in parsed.queryParameters.entries) {
-      var value = entry.value;
+    for (final entry in parsed.queryParametersAll.entries) {
+      final key = entry.key.toLowerCase().replaceAll("-", "_");
+      if (entry.value.length != 1 || parsedData.containsKey(key)) {
+        throw const FormatException("Ambiguous wallet URI");
+      }
+      var value = entry.value.single;
       if (value.length >= 2 &&
           ((value.startsWith('"') && value.endsWith('"')) ||
               (value.startsWith("'") && value.endsWith("'")))) {
         value = value.substring(1, value.length - 1);
       }
-      parsedData[entry.key.toLowerCase().replaceAll("-", "_")] = value;
+      parsedData[key] = value;
     }
 
     parsedData["coin"] = selectedCoin;
@@ -439,7 +443,11 @@ class WalletUriData {
     final address = optionalString("address");
     final spendKey = optionalString("spend_key");
     final viewKey = optionalString("view_key");
-    final seed = optionalString("seed") ?? optionalString("mnemonic_seed");
+    if (json.containsKey("seed") && json.containsKey("mnemonic_seed")) {
+      throw const FormatException("Ambiguous wallet seed.");
+    }
+    final seed = (optionalString("seed") ?? optionalString("mnemonic_seed"))
+        ?.replaceAll(RegExp(r"\s+"), " ");
     final heightValue = json["height"];
     final rawHeight = heightValue == null
         ? null
@@ -488,10 +496,12 @@ class WalletUriData {
     final addressPattern = RegExp(
       r"^[123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz]{95}$",
     );
-    if (hasKeys && !addressPattern.hasMatch(address!)) {
+    if (address != null && !addressPattern.hasMatch(address)) {
       throw const FormatException("Invalid wallet address.");
     }
-    if (hasKeys && addressValidator != null && !addressValidator(address!)) {
+    if (address != null &&
+        addressValidator != null &&
+        !addressValidator(address)) {
       throw const FormatException("Invalid wallet address.");
     }
 

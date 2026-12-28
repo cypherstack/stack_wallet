@@ -242,8 +242,19 @@ class TestMoneroWallet extends MoneroWallet {
     subType: AddressSubType.receiving,
   );
 
+  // The lifecycle tests have no daemon. An open now queues the same poll
+  // as an ordinary refresh, even when the previous refresh is still active.
   @override
-  Future<void> refresh() async {}
+  Future<void> runRefreshWithSyncStatusPoll({
+    required Future<void> Function() prepareRefresh,
+    required Future<void> Function() refreshData,
+    required Future<({int syncHeight, int nodeHeight})> Function(
+      WrappedWallet wallet,
+    )
+    readHeights,
+    required Future<bool> Function(WrappedWallet wallet) isSynced,
+    bool queueIfBusy = false,
+  }) async {}
 
   @override
   Future<void> updateNode() {
