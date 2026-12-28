@@ -1,10 +1,13 @@
 {
-  "_comment": "Temporary Xcode release-build compatibility for exact package commits that pin only the version. Prefer toolchains.xcodeBuild upstream. New commits must be reviewed; never copy these records automatically.",
+  "_comment": "Review each hosted version against its exact source before recording it. Prefer toolchains.xcodeBuild upstream. Review new Xcode compatibility records for each commit.",
+  "hostedSources": {
+    "mimblewimblecoin_native@0.0.1": "https://github.com/cypherstack/mimblewimblecoin_native/tree/ba835e7ddce9399d9b173932a26b9149a5c2e896/packages/mimblewimblecoin_native"
+  },
   "xcodeBuilds": {
     "437278b3d12b6a3c9141d1ec785f9247cb099ce7": { "version": "27.0", "build": "27A266a" },
     "f364e3077edb806c29c41f73cf11bd41c7cf1907": { "version": "27.0", "build": "27A266a" },
     "224e5abe65913da3cdaf453605807a088227f1f9": { "version": "27.0", "build": "27A266a" },
-    "733e46e6a01717aab7f7d816b6c9387f14484216": { "version": "27.0", "build": "27A266a" },
+    "ba835e7ddce9399d9b173932a26b9149a5c2e896": { "version": "27.0", "build": "27A266a" },
     "76f455f4f06106fe763e4c67d0050a4b4269a385": { "version": "27.0", "build": "27A266a" }
   }
 }

@@ -33,7 +33,7 @@ Stack Wallet uses [dnix](https://github.com/cypherstack/dnix) for five native pa
 
 | App | dnix packages |
 |---|---|
-| Stack Wallet | `frostdart`, `tor_ffi_plugin`, `flutter_libepiccash`, `flutter_libmwc`, `grin_native` |
+| Stack Wallet | `frostdart`, `tor_ffi_plugin`, `flutter_libepiccash`, `mimblewimblecoin_native`, `grin_native` |
 | Stack Duo | `frostdart`, `tor_ffi_plugin` |
 | Campfire | `tor_ffi_plugin` |
 

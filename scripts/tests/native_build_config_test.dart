@@ -16,7 +16,7 @@ void main() {
     'frostdart',
     'tor_ffi_plugin',
     'flutter_libepiccash',
-    'flutter_libmwc',
+    'mimblewimblecoin_native',
     'grin_native',
   };
   late Directory root;
@@ -221,6 +221,12 @@ void main(List<String> args) {
         File(p.join(root.path, 'pubspec.yaml')).readAsStringSync(),
       ) as YamlMap;
       final dependencies = (pubspec['dependencies'] as YamlMap).keys.toSet();
+      final devDependencies = pubspec['dev_dependencies'] as YamlMap;
+      expect(dependencies, isNot(contains('mimblewimblecoin_workspace')));
+      expect(
+        devDependencies.containsKey('mimblewimblecoin_workspace'),
+        app == 'stack_wallet',
+      );
       // All apps import the Grin API, even when the native hook is disabled.
       expect(dependencies.intersection(allPackages), {
         ...enabledDnixPackages(app),
