@@ -35,7 +35,9 @@ import '../../../../widgets/detail_item.dart';
 import '../../../../widgets/fee_slider.dart';
 import '../../../../widgets/rounded_white_container.dart';
 import '../../../../widgets/stack_dialog.dart';
+import '../../../home_view/home_view.dart';
 import '../../../send_view/confirm_transaction_view.dart';
+import '../../wallet_view.dart';
 
 class BoostTransactionView extends ConsumerStatefulWidget {
   const BoostTransactionView({super.key, required this.transaction});
@@ -90,6 +92,7 @@ class _BoostTransactionViewState extends ConsumerState<BoostTransactionView> {
         ),
         context: context,
         message: "Preparing RBF Transaction...",
+        rootNavigator: true,
         onException: (e) => ex = e,
       );
 
@@ -110,8 +113,8 @@ class _BoostTransactionViewState extends ConsumerState<BoostTransactionView> {
           unawaited(
             showDialog(
               context: context,
-              builder: (context) => DesktopDialog(
-                maxHeight: MediaQuery.of(context).size.height - 64,
+              builder: (dialogContext) => DesktopDialog(
+                maxHeight: MediaQuery.of(dialogContext).size.height - 64,
                 maxWidth: 580,
                 child: ConfirmTransactionView(
                   txData: txData!,
@@ -120,6 +123,13 @@ class _BoostTransactionViewState extends ConsumerState<BoostTransactionView> {
                   // isPaynymTransaction: isPaynymSend, TODO ?
                   isRbfTransaction: true,
                   routeOnSuccessName: DesktopHomeView.routeName,
+                  onSuccessInsteadOfRouteOnSuccess: () {
+                    Navigator.of(dialogContext).popUntil(
+                      (route) =>
+                          route.settings.name == DesktopHomeView.routeName ||
+                          route.isFirst,
+                    );
+                  },
                 ),
               ),
             ),
@@ -129,12 +139,20 @@ class _BoostTransactionViewState extends ConsumerState<BoostTransactionView> {
             Navigator.of(context).push(
               RouteGenerator.getRoute(
                 shouldUseMaterialRoute: RouteGenerator.useMaterialPageRoute,
-                builder: (_) => ConfirmTransactionView(
+                builder: (confirmContext) => ConfirmTransactionView(
                   txData: txData!,
                   walletId: walletId,
                   // isPaynymTransaction: isPaynymSend, TODO ?
                   isRbfTransaction: true,
                   onSuccess: () {},
+                  onSuccessInsteadOfRouteOnSuccess: () {
+                    Navigator.of(confirmContext).popUntil(
+                      (route) =>
+                          route.settings.name == WalletView.routeName ||
+                          route.settings.name == HomeView.routeName ||
+                          route.isFirst,
+                    );
+                  },
                 ),
                 settings: const RouteSettings(
                   name: ConfirmTransactionView.routeName,

@@ -26,6 +26,7 @@ import '../../../utilities/constants.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
+import '../../../widgets/amount_keypad/amount_keypad_host.dart';
 import '../../../widgets/background.dart';
 import '../../../widgets/custom_buttons/app_bar_icon_button.dart';
 import '../../../widgets/date_picker/date_picker.dart';
@@ -433,12 +434,7 @@ class _TransactionSearchViewState
               controller: _amountTextEditingController,
               focusNode: amountTextFieldFocusNode,
               onChanged: (_) => setState(() {}),
-              keyboardType: Util.isDesktop
-                  ? null
-                  : const TextInputType.numberWithOptions(
-                      signed: false,
-                      decimal: true,
-                    ),
+              keyboardType: AmountKeypadHost.keyboardType,
               inputFormatters: [
                 AmountInputFormatter(
                   controller: _amountTextEditingController,

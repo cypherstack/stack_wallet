@@ -9,7 +9,6 @@ import 'package:meta/meta.dart';
 
 import '../../../db/drift/database.dart';
 import '../../../electrumx_rpc/cached_electrumx_client.dart';
-import '../../../electrumx_rpc/client_manager.dart';
 import '../../../electrumx_rpc/electrumx_client.dart';
 import '../../../models/coinlib/exp2pkh_address.dart';
 import '../../../models/input.dart';
@@ -25,6 +24,7 @@ import '../../../utilities/enums/fee_rate_type_enum.dart';
 import '../../../utilities/extensions/extensions.dart';
 import '../../../utilities/logger.dart';
 import '../../../utilities/paynym_is_api.dart';
+import '../../../utilities/tor_plain_net_option_enum.dart';
 import '../../crypto_currency/coins/firo.dart';
 import '../../crypto_currency/interfaces/electrumx_currency_interface.dart';
 import '../../isar/models/wallet_info.dart';
@@ -149,6 +149,17 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     return results;
   }
 
+  Future<List<UTXO>> automaticInputCandidates({
+    bool checkUnverified = true,
+    void Function(UTXO)? onUnverified,
+    void Function(UTXO)? onInscribed,
+  }) => mainDB
+      .getUTXOs(walletId)
+      .filter()
+      .isBlockedEqualTo(false)
+      .group((q) => q.usedIsNull().or().usedEqualTo(false))
+      .findAll();
+
   Future<TxData> coinSelection({
     required TxData txData,
     required bool coinControl,
@@ -156,6 +167,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     required bool isSendAllCoinControlUtxos,
     List<BaseInput>? utxos,
     BigInt? minimumFeeAmount,
+    bool checkUnverified = false,
   }) async {
     Logging.instance.d("Starting coinSelection ----------");
 
@@ -185,6 +197,8 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     final selectedTxFeeRate = txData.feeRateAmount!;
 
     final List<BaseInput> availableOutputs;
+    final unverified = <UTXO>[];
+    final inscribed = <UTXO>[];
 
     if (txData.type == TxType.mweb || txData.type == TxType.mwebPegOut) {
       if (utxos == null) {
@@ -200,9 +214,11 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     } else {
       availableOutputs =
           utxos ??
-          (await mainDB.getUTXOs(walletId).findAll())
-              .map((e) => StandardInput(e))
-              .toList();
+          (await automaticInputCandidates(
+            checkUnverified: checkUnverified,
+            onUnverified: unverified.add,
+            onInscribed: inscribed.add,
+          )).map((e) => StandardInput(e)).toList();
     }
 
     final currentChainHeight = await chainHeight;
@@ -230,13 +246,64 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
       (p, e) => p + e.value,
     );
 
+    Future<TxData> selectionFailed(
+      String message, {
+      BigInt? fee,
+      bool tooLarge = false,
+    }) async {
+      BigInt confirmedValue(List<UTXO> outputs) => outputs
+          .where(
+            (u) => u.isConfirmed(
+              currentChainHeight,
+              cryptoCurrency.minConfirms,
+              cryptoCurrency.minCoinbaseConfirms,
+            ),
+          )
+          .fold(BigInt.zero, (sum, u) => sum + BigInt.from(u.value));
+      final needed = satoshiAmountToSend + (fee ?? BigInt.zero);
+      final pending = confirmedValue(unverified);
+      // Try the already verified inputs with the real fee first. Additional
+      // inputs can change both the selection and its fee.
+      if (!checkUnverified &&
+          pending > BigInt.zero &&
+          spendableSatoshiValue + pending >= satoshiAmountToSend) {
+        return coinSelection(
+          txData: txData,
+          coinControl: coinControl,
+          isSendAll: isSendAll,
+          isSendAllCoinControlUtxos: isSendAllCoinControlUtxos,
+          utxos: utxos,
+          minimumFeeAmount: minimumFeeAmount,
+          checkUnverified: true,
+        );
+      }
+      if (tooLarge) throw Exception(message);
+      if (pending > BigInt.zero && spendableSatoshiValue + pending >= needed) {
+        throw Exception(
+          "Some funds are waiting for an inscription check. "
+          "Try again later, or use coin control to select outputs you know "
+          "are free of inscriptions.",
+        );
+      }
+      final protected = confirmedValue(inscribed);
+      if (protected > BigInt.zero &&
+          spendableSatoshiValue + pending + protected >= needed) {
+        throw Exception(
+          "Automatic sends skip outputs marked as containing inscriptions, "
+          "even after you unfreeze them. To spend one, select it with "
+          "coin control.",
+        );
+      }
+      throw Exception(message);
+    }
+
     if (spendableSatoshiValue < satoshiAmountToSend) {
-      throw Exception("Insufficient balance");
+      return selectionFailed("Insufficient balance");
     } else if (spendableSatoshiValue == satoshiAmountToSend &&
         !isSendAll &&
         !isSendAllCoinControlUtxos &&
         !txData.subtractFeeFromAmount) {
-      throw Exception("Insufficient balance to pay transaction fee");
+      return selectionFailed("Insufficient balance to pay transaction fee");
     }
 
     if (coinControl) {
@@ -286,6 +353,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
           satsPerVByte: satsPerVByte,
           feeRatePerKB: selectedTxFeeRate,
           changeAddress: await changeAddress(),
+          selectionFailed: selectionFailed,
         );
       } on ElectrumFeeInsufficientFunds catch (e) {
         Logging.instance.w(
@@ -385,7 +453,10 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
         );
       } on ElectrumFeeInsufficientFunds catch (e) {
         if (coinControl || inputsBeingConsumed >= spendableOutputs.length) {
-          throw Exception("Insufficient balance to pay transaction fee");
+          return selectionFailed(
+            "Insufficient balance to pay transaction fee",
+            fee: e.requiredFee,
+          );
         }
         Logging.instance.w(
           "Cannot pay tx fee (${e.requiredFee} sats) -"
@@ -490,7 +561,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
         );
 
       case DerivePathType.bip86:
-        return coinlib.TaprootKeyInput(prevOut: prevOut);
+        return coinlib.TaprootKeyInput(prevOut: prevOut, sequence: sequence);
 
       default:
         throw UnsupportedError(
@@ -509,6 +580,12 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     required int? satsPerVByte,
     required BigInt feeRatePerKB,
     required Address changeAddress,
+    required Future<TxData> Function(
+      String message, {
+      BigInt? fee,
+      bool tooLarge,
+    })
+    selectionFailed,
   }) async {
     final List<BaseInput> candidateInputs = await addSigningKeys(
       spendableOutputs,
@@ -572,10 +649,16 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     );
 
     if (selection.tooLarge) {
-      throw Exception("Selected transaction would be too large");
+      return selectionFailed(
+        "Selected transaction would be too large",
+        tooLarge: true,
+      );
     }
     if (!selection.ready) {
-      throw Exception("Selection of coins was not successful");
+      return selectionFailed(
+        "Selection of coins was not successful",
+        fee: selection.fee,
+      );
     }
 
     // Going back from InputCandidates to BaseInput
@@ -1033,9 +1116,21 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
         await _initializeServerVersionAndCheckGenesisHash();
       }
 
-      return await ClientManager.sharedInstance.getChainHeightFor(
-        cryptoCurrency,
-      );
+      // The network restriction the shared header subscription enforced.
+      if (prefs.useTor) {
+        if (electrumXClient.netType == TorPlainNetworkOption.clear) {
+          throw Exception(
+            "Non-TOR only client for ${cryptoCurrency.identifier} found.",
+          );
+        }
+      } else if (electrumXClient.netType == TorPlainNetworkOption.tor) {
+        throw Exception(
+          "TOR only client for ${cryptoCurrency.identifier} found.",
+        );
+      }
+
+      final tip = await electrumXClient.getBlockHeadTip();
+      return tip["height"] as int;
     } catch (e, s) {
       if (retries > 0) {
         retries--;
@@ -1094,6 +1189,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
       port: node.port,
       name: node.name,
       useSSL: node.useSSL,
+      trustedCertificatePem: node.trustedCertificatePem,
       id: node.id,
       torEnabled: node.torEnabled,
       clearnetEnabled: node.clearnetEnabled,
@@ -1110,6 +1206,7 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
             name: e.name,
             id: e.id,
             useSSL: e.useSSL,
+            trustedCertificatePem: e.trustedCertificatePem,
             torEnabled: e.torEnabled,
             clearnetEnabled: e.clearnetEnabled,
           ),
@@ -1117,19 +1214,15 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
         .toList();
 
     final newNode = await _getCurrentElectrumXNode();
+    ElectrumXClient? previous;
     try {
-      await electrumXClient.closeAdapter();
-    } catch (e, s) {
-      if (e.toString().contains("initialized")) {
-        // Ignore.  This should happen every first time the wallet is opened.
-      } else {
-        Logging.instance.e(
-          "Error closing electrumXClient",
-          error: e,
-          stackTrace: s,
-        );
-      }
+      previous = electrumXClient;
+    } catch (e) {
+      // Not initialized: this happens every first time the wallet is opened.
+      if (!e.toString().contains("initialized")) rethrow;
     }
+    // Replace before closing, so an overlapping update closes this client
+    // instead of overwriting it while it is still open.
     electrumXClient = ElectrumXClient.from(
       node: newNode,
       prefs: prefs,
@@ -1139,6 +1232,37 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
     electrumXCachedClient = CachedElectrumXClient.from(
       electrumXClient: electrumXClient,
     );
+    try {
+      await previous?.closeAdapter();
+    } catch (e, s) {
+      Logging.instance.e(
+        "Error closing electrumXClient",
+        error: e,
+        stackTrace: s,
+      );
+    }
+  }
+
+  @override
+  Future<void> exit() async {
+    await super.exit();
+    // This wallet no longer syncs. Its connection closes once a refresh in
+    // progress ends; the client reconnects if the wallet is opened again.
+    unawaited(releaseConnectionWhenIdle());
+  }
+
+  @visibleForTesting
+  Future<void> releaseConnectionWhenIdle() async {
+    try {
+      await refreshMutex.protect(() async {});
+      if (!shouldAutoSync) await electrumXClient.disconnect();
+    } catch (e, s) {
+      Logging.instance.w(
+        "Releasing the Electrum connection of $walletId",
+        error: e,
+        stackTrace: s,
+      );
+    }
   }
 
   //============================================================================
@@ -1775,6 +1899,9 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
           // keep checking until address with no tx history is set as current
           await checkReceivingAddressForTransactions();
         }
+      } else if (!isViewOnly &&
+          info.otherData[WalletInfoKeys.reuseAddress] != true) {
+        await _checkOtherReceivingAddressesForTransactions();
       }
     } catch (e, s) {
       Logging.instance.e(
@@ -1782,6 +1909,43 @@ mixin ElectrumXInterface<T extends ElectrumXCurrencyInterface>
         "($cryptoCurrency): $e\n$s",
       );
       rethrow;
+    }
+  }
+
+  /// Does for the other supported derivation paths what
+  /// [checkReceivingAddressForTransactions] does for the main one: while the
+  /// latest saved receiving address has history, the next one is generated
+  /// and saved. A path without a saved receiving address is left alone.
+  Future<void> _checkOtherReceivingAddressesForTransactions() async {
+    for (final type in cryptoCurrency.supportedDerivationPathTypes) {
+      final addressType = type.getAddressType();
+
+      // Saved addresses are looked up by address type, so a path that shares
+      // the main address type (bch44, eCash44) cannot be told apart here.
+      if (addressType == info.mainAddressType) continue;
+
+      while (true) {
+        final current = await mainDB.isar.addresses
+            .where()
+            .walletIdEqualTo(walletId)
+            .filter()
+            .typeEqualTo(addressType)
+            .subTypeEqualTo(AddressSubType.receiving)
+            .sortByDerivationIndexDesc()
+            .findFirst();
+        if (current == null) break;
+
+        final txCount = await fetchTxCount(
+          addressScriptHash: cryptoCurrency.addressToScriptHash(
+            address: current.value,
+          ),
+        );
+        if (txCount == 0) break;
+
+        await mainDB.updateOrPutAddresses([
+          await generateNextReceivingAddress(derivePathType: type),
+        ]);
+      }
     }
   }
 
