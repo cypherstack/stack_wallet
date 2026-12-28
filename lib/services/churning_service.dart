@@ -230,6 +230,9 @@ class ChurningService extends ChangeNotifier {
     final height = await wallet.chainHeight;
 
     if (!_sourceCurrent || !_running) throw StateError('Churn cancelled');
+    final w = wallet;
+    if (w is CryptonoteAccounts) await w.checkFrozenInputs(_source);
+    if (!_running) throw StateError('Churn cancelled');
     final pending = await wallet.internalCreateTx(
       output: CsRecipient(
         address,
@@ -242,11 +245,16 @@ class ChurningService extends ChangeNotifier {
       currentHeight: height,
     );
 
-    final w = wallet;
-    if (w is CryptonoteAccounts &&
-        (!_running || !_sourceCurrent || pending.accountIndex != _account)) {
-      await w.accountApi.discardTx(w.wallet!, pending);
-      throw StateError('Churn cancelled');
+    if (w is CryptonoteAccounts) {
+      try {
+        await w.checkFrozenInputs(_source);
+        if (!_running || !_sourceCurrent || pending.accountIndex != _account) {
+          throw StateError('Churn cancelled');
+        }
+      } catch (_) {
+        if (w.wallet != null) await w.accountApi.discardTx(w.wallet!, pending);
+        rethrow;
+      }
     }
     await wallet.internalCommitTx(pending);
   }

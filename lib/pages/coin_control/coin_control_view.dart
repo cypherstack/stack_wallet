@@ -45,6 +45,7 @@ import '../../widgets/icon_widgets/x_icon.dart';
 import '../../widgets/rounded_container.dart';
 import '../../widgets/rounded_white_container.dart';
 import '../../widgets/toggle.dart';
+import 'set_outputs_frozen.dart';
 import 'utxo_card.dart';
 import 'utxo_details_view.dart';
 
@@ -135,6 +136,10 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
   Widget build(BuildContext context) {
     final accounts = ref.watch(pWalletAccounts(widget.walletId));
     if (accounts != null) {
+      if (widget.type == CoinControlViewType.manage &&
+          _source?.ref == accounts.source?.ref) {
+        _source = accounts.source;
+      }
       _source ??= accounts.source;
       if (!accounts.canSpend || !identical(_source, accounts.source)) {
         return Scaffold(
@@ -146,12 +151,6 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
       }
     }
     debugPrint("BUILD: $runtimeType");
-
-    final minConfirms = ref
-        .watch(pWallets)
-        .getWallet(widget.walletId)
-        .cryptoCurrency
-        .minConfirms;
 
     final coin = ref.watch(pWalletCoin(widget.walletId));
     final currentHeight = ref.watch(pWalletChainHeight(widget.walletId));
@@ -680,22 +679,18 @@ class _CoinControlViewState extends ConsumerState<CoinControlView> {
                       child: SecondaryButton(
                         label: _showBlocked ? "Unfreeze" : "Freeze",
                         onPressed: () async {
-                          if (_showBlocked) {
-                            await MainDB.instance.putUTXOs(
-                              _selectedBlocked
-                                  .map((e) => e.copyWith(isBlocked: false))
-                                  .toList(),
-                            );
-                            _selectedBlocked.clear();
-                          } else {
-                            await MainDB.instance.putUTXOs(
-                              _selectedAvailable
-                                  .map((e) => e.copyWith(isBlocked: true))
-                                  .toList(),
-                            );
-                            _selectedAvailable.clear();
+                          final selected = _showBlocked
+                              ? _selectedBlocked
+                              : _selectedAvailable;
+                          if (await setOutputsFrozen(
+                                context,
+                                ref,
+                                selected,
+                                frozen: !_showBlocked,
+                              ) &&
+                              mounted) {
+                            setState(selected.clear);
                           }
-                          setState(() {});
                         },
                       ),
                     ),

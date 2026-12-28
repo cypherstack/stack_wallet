@@ -36,6 +36,7 @@ import '../../widgets/desktop/secondary_button.dart';
 import '../../widgets/icon_widgets/utxo_status_icon.dart';
 import '../../widgets/rounded_container.dart';
 import '../wallet_view/transaction_views/transaction_details_view.dart' as tdv;
+import 'set_outputs_frozen.dart';
 
 class UtxoDetailsView extends ConsumerStatefulWidget {
   const UtxoDetailsView({
@@ -65,8 +66,13 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
   bool _popWithRefresh = false;
 
   Future<void> _toggleFreeze() async {
-    _popWithRefresh = true;
-    await MainDB.instance.putUTXO(utxo!.copyWith(isBlocked: !utxo!.isBlocked));
+    final current = utxo;
+    if (current != null &&
+        await setOutputsFrozen(context, ref, [
+          current,
+        ], frozen: !current.isBlocked)) {
+      _popWithRefresh = true;
+    }
   }
 
   bool _isConfirmed(UTXO utxo, int currentChainHeight, Wallet wallet) {
@@ -517,7 +523,7 @@ class _UtxoDetailsViewState extends ConsumerState<UtxoDetailsView> {
 }
 
 class _Div extends StatelessWidget {
-  const _Div({super.key});
+  const _Div();
 
   @override
   Widget build(BuildContext context) {

@@ -2,6 +2,8 @@
 
 Configure Stack Wallet using the same published Flutter SDK, generated interfaces, native assets and test configuration as CI. The native host must be able to load the packaged Monero library. On Linux add the directory containing `monero_libwallet2_api_c.so` and the directory containing `libsecp256k1.so` to `LD_LIBRARY_PATH`. Run `bash scripts/tests/monero_accounts.sh` for deterministic offline checks. The normal [wallet creation runner](wallet_creation_integration_tests.md) also checks account selection and receiving after reopening a disposable Monero wallet.
 
+Frozen outputs stay in the local wallet cache and coin control database. Seeds and encrypted backups do not preserve these flags. After restoring, check each account in coin control and freeze the desired outputs again before sending. If a rescan loses a native flag while coin control still marks that output as frozen, spending in that account stops until you explicitly unfreeze it.
+
 ## Disposable stagenet fixture
 
 Use a fresh wallet and valueless coins only. Run a synchronized stagenet daemon behind loopback port 39881. Use a separate authenticated wallet RPC on loopback as the reference. Never send it a real seed. Keep the fixture on private storage outside the checkout with owner-only permissions. Do not share native logs or command traces. The launcher limits its output to aggregate test results and atomic amounts.

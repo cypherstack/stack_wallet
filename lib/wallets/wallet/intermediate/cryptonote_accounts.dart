@@ -137,15 +137,15 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
     return accountIndex(accountSession.requireSource(source));
   }
 
-  Balance _balance(BigInt total, BigInt unlocked) {
+  Balance _balance(BigInt total, BigInt unlocked, BigInt frozen) {
     Amount amount(BigInt raw) =>
         Amount(rawValue: raw, fractionDigits: cryptoCurrency.fractionDigits);
     final available = info.isViewOnly ? BigInt.zero : unlocked;
     return Balance(
-      total: amount(total),
+      total: amount(total + frozen),
       spendable: amount(available),
       pendingSpendable: amount(total - available),
-      blockedTotal: amount(BigInt.zero),
+      blockedTotal: amount(frozen),
     );
   }
 
@@ -169,8 +169,118 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
 
   final _prepareSendMutex = Mutex();
 
+  // After a rescan, wallet2 can lose its frozen flags. An Isar block is a
+  // veto only. It can never authorize spending, freezing or thawing a coin.
+  Future<bool Function(CsOutput)?> _cachedBlocks() async {
+    final blocked = await mainDB
+        .getUTXOs(walletId)
+        .filter()
+        .isBlockedEqualTo(true)
+        .findAll();
+    if (blocked.isEmpty) return null;
+    final points = {for (final u in blocked) (u.txid, u.vout)};
+    final images = {for (final u in blocked) u.keyImage};
+    return (CsOutput o) =>
+        points.contains((o.hash, o.vout)) || images.contains(o.keyImage);
+  }
+
+  Future<void> checkFrozenInputs(AccountSource? source) async {
+    final major = requireSpendAccount(source);
+    final native = wallet!;
+    final blocked = await _cachedBlocks();
+    if (blocked != null) {
+      final outputs = await accountApi.getOutputs(native, refresh: true);
+      for (final o in outputs) {
+        if (o.accountIndex == major && !o.spent && !o.isFrozen && blocked(o)) {
+          throw StateError('Frozen outputs changed. Review coin control.');
+        }
+      }
+    }
+    requireSpendAccount(source);
+  }
+
+  /// Coin control is the only writer of wallet2's frozen flags. In particular,
+  /// never thaw a native output in response to an initial database snapshot.
+  Future<void> setOutputsFrozen(
+    Iterable<UTXO> outputs, {
+    required bool frozen,
+  }) {
+    final source = accountSession.source;
+    final selected = outputs.toList();
+    return _prepareSendMutex.protect(
+      () => _accountLock.protect(() async {
+        final major = requireSpendAccount(source);
+        final native = wallet!;
+        final current = {
+          for (final u in await mainDB.getUTXOs(walletId).findAll())
+            (u.txid, u.vout): u,
+        };
+        final live = <String, CsOutput>{};
+        for (final o in await accountApi.getOutputs(native, refresh: true)) {
+          if (live.containsKey(o.keyImage)) {
+            throw StateError('Ambiguous native key image');
+          }
+          live[o.keyImage] = o;
+        }
+        final changes = <UTXO>[];
+        final images = <String>{};
+        for (final u in selected) {
+          final row = current[(u.txid, u.vout)];
+          final image = u.keyImage;
+          if (row == null ||
+              u.accountRef != source!.ref ||
+              row.accountRef != source.ref ||
+              image == null ||
+              image.isEmpty ||
+              image != row.keyImage ||
+              !images.add(image) ||
+              row.isBlocked == frozen ||
+              u.isBlocked == frozen) {
+            throw StateError('Stale or invalid output selection');
+          }
+          final output = live[image];
+          if (output == null ||
+              output.spent ||
+              output.accountIndex != major ||
+              output.hash != u.txid ||
+              output.vout != u.vout ||
+              output.value != BigInt.from(row.value) ||
+              row.value != u.value) {
+            throw StateError('Output unavailable in this account');
+          }
+          changes.add(row.copyWith(isBlocked: frozen));
+        }
+        if (changes.isEmpty) return;
+        await discardAccountDraft();
+        requireSpendAccount(source);
+        accountSession.invalidateDrafts();
+        final next = accountSession.source;
+        if (next?.ref != source?.ref) throw StateError('Account changed');
+        // Keep a veto even if the native operation, save or app is interrupted.
+        if (frozen) await mainDB.putUTXOs(changes);
+        for (final image in images) {
+          requireSpendAccount(next);
+          if (live[image]!.isFrozen != frozen) {
+            if (frozen) {
+              await accountApi.freezeOutput(native, image);
+            } else {
+              await accountApi.thawOutput(native, image);
+            }
+          }
+        }
+        requireSpendAccount(next);
+        await accountApi.save(native);
+        requireSpendAccount(next);
+        if (!frozen) await mainDB.putUTXOs(changes);
+        await _refreshAccounts();
+      }),
+    );
+  }
+
   Future<Amount> get availableBalance async {
-    final major = requireSpendAccount(accountSession.source);
+    final source = accountSession.source;
+    await checkFrozenInputs(source);
+    final major = requireSpendAccount(source);
     return Amount(
       rawValue: await _unlocked(wallet!, major),
       fractionDigits: cryptoCurrency.fractionDigits,
@@ -252,6 +362,7 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
       return input;
     }).toList();
     if (inputs != null && inputs.isEmpty) throw StateError('Select inputs');
+    await checkFrozenInputs(source);
     final unlocked = await _unlocked(native, major);
     final selected =
         inputs?.fold(BigInt.zero, (sum, i) => sum + i.value) ?? unlocked;
@@ -345,6 +456,12 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
             txData.fee?.fractionDigits != cryptoCurrency.fractionDigits ||
             !listEquals(draft.review.recipients, txData.recipients)) {
           throw StateError('Draft expired. Review the payment again.');
+        }
+        try {
+          await checkFrozenInputs(draft.source);
+        } catch (_) {
+          await discardAccountDraft();
+          rethrow;
         }
         if (!await accountApi.isSynced(draft.owner) ||
             !identical(draft.tx, _draft?.tx) ||
@@ -440,7 +557,7 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
   });
 
   @override
-  Future<bool> updateUTXOs() async {
+  Future<bool> updateUTXOs() => _accountLock.protect(() async {
     final native = wallet;
     if (native == null) return false;
     final List<UTXO> outputArray = [];
@@ -498,7 +615,7 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
     await mainDB.updateUTXOs(walletId, outputArray);
 
     return true;
-  }
+  });
 
   @override
   Future<void> updateBalance({bool shouldUpdateUtxos = true}) async {
@@ -598,10 +715,28 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
       }
       rows = await accountApi.getAccounts(native);
     }
+    // All three pinned wallet2 implementations omit frozen outputs from
+    // balance and unlocked_balance. Add them back exactly once to total only.
+    final frozen = <int, BigInt>{}, conflicts = <int, BigInt>{};
+    final cached = await _cachedBlocks();
+    final seen = <(String, int)>{};
+    for (final o in await accountApi.getOutputs(native, refresh: true)) {
+      if (o.spent ||
+          (!o.isFrozen && cached?.call(o) != true) ||
+          !seen.add((o.hash, o.vout))) {
+        continue;
+      }
+      final i = o.accountIndex;
+      if (i < 0 || i >= rows.length) {
+        throw StateError('Unknown account for a frozen output');
+      }
+      final values = o.isFrozen ? frozen : conflicts;
+      values[i] = (values[i] ?? BigInt.zero) + o.value;
+    }
     final accounts = <WalletAccount>[];
     final metadata = <AccountMetadata>[];
     final addresses = <Address>[];
-    var total = BigInt.zero, available = BigInt.zero;
+    var total = BigInt.zero, available = BigInt.zero, blocked = BigInt.zero;
     for (final row in rows) {
       final i = row.index;
       if (i != accounts.length || row.addressCount < 1) {
@@ -620,9 +755,21 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
       _cursors[i] = last;
       final address = await addressFor(index: last, account: i);
       addresses.add(address);
-      total += row.balance;
-      available += row.unlockedBalance;
-      if (row.balance > BigInt.zero || rows.length == 1) _hidden.remove(i);
+      // A cached block missing from wallet2 is already in its balance.
+      // Move only the verified output value and veto this account's spending.
+      final veto = conflicts[i] ?? BigInt.zero;
+      final conflict = veto > row.balance ? row.balance : veto;
+      final remaining = row.balance - conflict;
+      final unlocked = conflict == BigInt.zero
+          ? row.unlockedBalance
+          : BigInt.zero;
+      final frozenValue = (frozen[i] ?? BigInt.zero) + conflict;
+      total += remaining;
+      available += unlocked;
+      blocked += frozenValue;
+      if (remaining + frozenValue > BigInt.zero || rows.length == 1) {
+        _hidden.remove(i);
+      }
       metadata.add(
         AccountMetadata(row.label, last, _hidden.contains(i), labels),
       );
@@ -630,7 +777,7 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
         WalletAccount(
           ref: accountRef(i),
           label: row.label,
-          balance: _balance(row.balance, row.unlockedBalance),
+          balance: _balance(remaining, unlocked, frozenValue),
           receivingAddress: address.value,
           hidden: _hidden.contains(i),
         ),
@@ -645,7 +792,7 @@ mixin CryptonoteAccounts<T extends CryptonoteCurrency> on CryptonoteWallet<T>
     final overLimit =
         rows.length > AccountMetadata.maxAccounts ||
         size > AccountMetadata.maxAddresses;
-    final balance = _balance(total, available).toJsonIgnoreCoin();
+    final balance = _balance(total, available, blocked).toJsonIgnoreCoin();
     final db = mainDB.isar;
     await db.writeTxn(() async {
       final current = await db.walletInfo

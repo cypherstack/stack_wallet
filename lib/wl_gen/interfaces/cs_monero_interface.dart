@@ -58,6 +58,9 @@ abstract interface class CsAccountApi {
     String label,
   );
   Future<void> discardTx(WrappedWallet wallet, CsPendingTransaction tx);
+  Future<void> freezeOutput(WrappedWallet wallet, String keyImage);
+  Future<void> thawOutput(WrappedWallet wallet, String keyImage);
+  Future<void> save(WrappedWallet wallet);
 
   Future<List<CsTransaction>> getAllTxs(
     WrappedWallet wallet, {
@@ -140,8 +143,6 @@ abstract class CsMoneroInterface implements CsAccountApi {
     required String signature,
   });
 
-  Future<void> save(WrappedWallet wallet);
-
   Future<String> getPublicViewKey(WrappedWallet wallet);
   Future<String> getPrivateViewKey(WrappedWallet wallet);
   Future<String> getPublicSpendKey(WrappedWallet wallet);
@@ -195,9 +196,6 @@ abstract class CsMoneroInterface implements CsAccountApi {
     required Set<String> txids,
     bool refresh = false,
   });
-
-  Future<void> freezeOutput(WrappedWallet wallet, String keyImage);
-  Future<void> thawOutput(WrappedWallet wallet, String keyImage);
 
   List<String> getMoneroWordList(String language);
 

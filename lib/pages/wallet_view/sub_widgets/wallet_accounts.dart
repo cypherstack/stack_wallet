@@ -7,6 +7,7 @@ import '../../../providers/wallet/wallet_accounts.dart';
 import '../../../utilities/amount/amount_formatter.dart';
 import '../../../utilities/logger.dart';
 import '../../../wallets/wallet/intermediate/external_wallet.dart';
+import '../../../wallets/wallet/intermediate/cryptonote_accounts.dart';
 import '../../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../../wallets/wallet/wallet_mixin_interfaces/accounts_interface.dart';
 
@@ -399,6 +400,9 @@ class _AccountDialogState extends ConsumerState<_AccountDialog> {
                         [
                           if (account.hidden) 'Hidden',
                           'Total ${formatter.format(account.balance.total)}',
+                          if (account.balance.blockedTotal.raw > BigInt.zero)
+                            'Frozen '
+                                '${formatter.format(account.balance.blockedTotal)}',
                           if (!viewOnly)
                             'Unlocked ${formatter.format(account.balance.spendable)}',
                         ].join('\n'),
@@ -446,6 +450,15 @@ class _AccountDialogState extends ConsumerState<_AccountDialog> {
                       title: const Text('Show hidden accounts'),
                       value: _showHidden,
                       onChanged: (value) => setState(() => _showHidden = value),
+                    ),
+                  if (!viewOnly && wallet is CryptonoteAccounts)
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(16, 8, 16, 16),
+                      child: Text(
+                        'Frozen outputs stay on this device. After a seed or '
+                        'backup restore, review coin control and freeze them '
+                        'again before sending.',
+                      ),
                     ),
                   if (_error != null) ListTile(title: Text(_error!)),
                   if (_busy) const LinearProgressIndicator(),

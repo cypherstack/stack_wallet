@@ -12,7 +12,6 @@ import '../../../app_config.dart';
 import '../../../db/hive/db.dart';
 import '../../../models/input.dart';
 import '../../../models/isar/models/blockchain_data/address.dart';
-import '../../../models/isar/models/blockchain_data/utxo.dart';
 import '../../../models/keys/cw_key_data.dart';
 import '../../../models/keys/view_only_wallet_data.dart';
 import '../../../models/node_model.dart';
@@ -85,26 +84,6 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     ) async {
       await updateNode();
     });
-  }
-
-  StreamSubscription<List<UTXO>>? _streamSub;
-  void _watchOutputs() {
-    _streamSub ??= mainDB.isar.utxos
-        .where()
-        .walletIdEqualTo(walletId)
-        .watch(fireImmediately: true)
-        .listen((utxos) async {
-          final native = wallet;
-          if (native == null) return;
-          try {
-            await onUTXOsChanged(utxos);
-            if (identical(wallet, native)) {
-              await updateBalance(shouldUpdateUtxos: false);
-            }
-          } catch (e, s) {
-            Logging.instance.e('Updating outputs', error: e, stackTrace: s);
-          }
-        });
   }
 
   final lib_monero_compat.WalletType compatType;
@@ -240,7 +219,6 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
 
   void _setListener() {
     _listenForTor();
-    _watchOutputs();
     if (wallet != null && !csMonero.hasListeners(wallet!)) {
       csMonero.addListener(
         wallet!,
@@ -639,8 +617,6 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     _pendingRefreshExitGeneration = null;
     await discardAccountDraft();
     accountSession.invalidate();
-    await _streamSub?.cancel();
-    _streamSub = null;
     unawaited(_torStatusListener?.cancel());
     _torStatusListener = null;
     unawaited(_torPreferenceListener?.cancel());
@@ -772,55 +748,6 @@ abstract class LibMoneroWallet<T extends CryptonoteCurrency>
     } catch (e, s) {
       Logging.instance.w("onNewBlock(): ", error: e, stackTrace: s);
     }
-  }
-
-  final _utxosUpdateLock = Mutex();
-  Future<void> onUTXOsChanged(List<UTXO> utxos) async {
-    if (wallet == null) {
-      Logging.instance.w(
-        "onUTXOsChanged triggered while cs_monero wallet is null. If this "
-        "occurs while not in a monero wallet this warning can be "
-        "ignored.",
-      );
-      return;
-    }
-
-    await _utxosUpdateLock.protect(() async {
-      final cwUtxos = await csMonero.getOutputs(wallet!, refresh: true);
-
-      // bool changed = false;
-
-      for (final cw in cwUtxos) {
-        final match = utxos.where(
-          (e) =>
-              e.keyImage != null &&
-              e.keyImage!.isNotEmpty &&
-              e.keyImage == cw.keyImage,
-        );
-
-        if (match.isNotEmpty) {
-          final u = match.first;
-
-          if (u.isBlocked) {
-            if (!cw.isFrozen) {
-              accountSession.invalidateDrafts();
-              await csMonero.freezeOutput(wallet!, cw.keyImage);
-              // changed = true;
-            }
-          } else {
-            if (cw.isFrozen) {
-              accountSession.invalidateDrafts();
-              await csMonero.thawOutput(wallet!, cw.keyImage);
-              // changed = true;
-            }
-          }
-        }
-      }
-
-      // if (changed) {
-      //   await libMoneroWallet?.updateUTXOs();
-      // }
-    });
   }
 
   void onNewTransaction() {

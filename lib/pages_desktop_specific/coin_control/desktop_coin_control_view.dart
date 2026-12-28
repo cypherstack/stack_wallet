@@ -89,6 +89,7 @@ class _DesktopCoinControlViewState
   Widget build(BuildContext context) {
     final accounts = ref.watch(pWalletAccounts(widget.walletId));
     if (accounts != null) {
+      if (_source?.ref == accounts.source?.ref) _source = accounts.source;
       _source ??= accounts.source;
       if (!accounts.canSpend || !identical(_source, accounts.source)) {
         return Scaffold(
