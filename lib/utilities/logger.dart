@@ -14,6 +14,7 @@ import 'dart:core';
 import 'dart:isolate';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:logger/logger.dart';
 
 import 'util.dart';
@@ -136,9 +137,27 @@ class Logging {
       return;
     }
 
-    if (Util.isTestEnv || Util.isArmLinux) {
-      toFile = false;
-    }
+    logToIsolate(
+      level,
+      message,
+      time: time,
+      error: error,
+      stackTrace: stackTrace,
+      toFile: toFile && !Util.isArmLinux,
+    );
+  }
+
+  /// Exercise the production dispatch path even when the test harness
+  /// normally routes log calls directly to the console.
+  @visibleForTesting
+  void logToIsolate(
+    Level level,
+    dynamic message, {
+    DateTime? time,
+    Object? error,
+    StackTrace? stackTrace,
+    required bool toFile,
+  }) {
     try {
       _sendPort.send((
         LogEvent(
@@ -150,8 +169,16 @@ class Logging {
         ),
         toFile,
       ));
-    } catch (e, s) {
-      t("Isolates suck", error: e, stackTrace: s);
+    } catch (e) {
+      try {
+        // ignore: avoid_print
+        print(
+          "${level.name} [$time] $message"
+          ", ERROR: $error"
+          ", STRACE: $stackTrace"
+          ", LOGGING FAILED: $e",
+        );
+      } catch (_) {}
     }
   }
 
