@@ -70,7 +70,7 @@ bash scripts/grin_symbol_gate.sh build/linux/x64/release/bundle
 
 ## Zcash integration tests
 
-The unit tests in `test/wallets/zcash_*_test.dart` use fakes and need no node.
+The unit tests in `test/wallets/zcash_*_test.dart` use fakes in place of a node.
 
 `integration_test/zcash/zcash_regtest_test.dart` drives `ZcashWallet`, with
 the app's own `zcash-ffi` library, against a private regtest chain. It starts

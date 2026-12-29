@@ -11,6 +11,7 @@ import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_state.dart'
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
 
 void main() {
+  final account = _account(zcash.ZcashNetwork.mainnet);
   late Directory directory;
   late FakeSecureStorage secrets;
 
@@ -23,153 +24,104 @@ void main() {
     await directory.delete(recursive: true);
   });
 
-  zcash.ZcashWalletSyncState walletState({String fingerprint = 'account-a'}) =>
-      zcash.ZcashWalletSyncState.atBirthday(
-        nextHeight: 100,
-        network: zcash.ZcashAddressNetwork.mainnet,
-        accountFingerprint: fingerprint,
-      );
-
-  test(
-    'one database keeps reservations intact across checkpoint reset',
-    () async {
-      final path = '${directory.path}/wallet.db';
-      final store = ZcashEncryptedWalletStateStore(
-        path: path,
-        walletId: 'wallet-1',
-        network: 'main',
-        accountFingerprint: 'account-a',
-        secureStorage: secrets,
-      );
-      final sends = ZcashEncryptedPendingSendStore(
-        path: path,
-        walletId: 'wallet-1',
-        network: 'main',
-        accountFingerprint: 'account-a',
-        secureStorage: secrets,
-      );
-      final txid = '77' * 32;
-      final held = '${'51' * 32}:1';
-      await sends.updateMoves(
-        (moves) => moves[txid] = ZcashMoveRecord(
-          feeZatoshis: 15000,
-          expiryHeight: 120,
-          outpoints: {held},
-          awaitingReply: true,
-        ),
-      );
-      await store.save(
-        ZcashPersistedWalletState(
-          syncState: walletState(),
-          observedChainHeight: 99,
-        ),
-      );
-      expect((await store.load())!.observedChainHeight, 99);
-      await store.reset();
-      expect(await store.load(), isNull);
-      final stillHeld = (await sends.loadMoves())[txid]!;
-      expect(stillHeld.outpoints, {held});
-      expect(stillHeld.awaitingReply, isTrue);
-      expect(await secrets.keys, hasLength(1));
-    },
+  ZcashEncryptedWalletStateStore open({
+    String name = 'wallet.db',
+    SecureStorageInterface? keys,
+  }) => ZcashEncryptedWalletStateStore(
+    path: '${directory.path}/$name',
+    walletId: 'wallet-1',
+    network: 'main',
+    accountFingerprint: account.fingerprint,
+    secureStorage: keys ?? secrets,
   );
 
-  test('encrypted state reopens at the persisted birthday', () async {
-    final path = '${directory.path}/wallet.db';
-    final store = ZcashEncryptedWalletStateStore(
-      path: path,
+  /// Makes the account in [store], with 100 as its first block.
+  Future<void> initialize(ZcashEncryptedWalletStateStore store) =>
+      store.initialize(
+        ufvk: account.ufvk,
+        birthday: {'height': 99, 'hash': '99' * 32},
+      );
+
+  test('one database keeps the moves on file across a reset', () async {
+    final store = open();
+    final sends = ZcashEncryptedPendingSendStore(
+      path: store.path,
       walletId: 'wallet-1',
       network: 'main',
-      accountFingerprint: 'account-a',
+      accountFingerprint: account.fingerprint,
       secureStorage: secrets,
     );
-    await store.save(
-      ZcashPersistedWalletState(
-        syncState: walletState(),
-        observedChainHeight: 99,
-        transparentHistoryFrontiers: const {'t1fixture': 99},
+    final txid = '77' * 32;
+    await sends.updateMoves(
+      (moves) => moves[txid] = ZcashMoveRecord(
+        feeZatoshis: 15000,
+        expiryHeight: 120,
+        orchardNote: '51' * 32,
+        awaitingReply: true,
       ),
     );
-
-    final reopened = await store.load();
-
-    expect(reopened, isNotNull);
-    expect(reopened!.syncState.nextHeight, 100);
-    expect(reopened.observedChainHeight, 99);
-    expect(reopened.syncState.accountFingerprint, 'account-a');
-    expect(reopened.transparentHistoryFrontiers, {'t1fixture': 99});
+    // There is no account yet.
+    expect(await store.load(), isNull);
+    await initialize(store);
+    await store.reset();
+    expect((await store.load())!.observedChainHeight, 99);
+    final kept = (await sends.loadMoves())[txid]!;
+    expect(kept.orchardNote, '51' * 32);
+    expect(kept.awaitingReply, isTrue);
+    expect(await secrets.keys, hasLength(1));
   });
 
-  test(
-    'persisted state contains no plaintext and rejects corruption',
-    () async {
-      final path = '${directory.path}/wallet.db';
-      final store = ZcashEncryptedWalletStateStore(
-        path: path,
-        walletId: 'wallet-1',
-        network: 'main',
-        accountFingerprint: 'account-a-sensitive',
-        secureStorage: secrets,
-      );
-      await store.save(
-        ZcashPersistedWalletState(
-          syncState: walletState(fingerprint: 'account-a-sensitive'),
-          observedChainHeight: 99,
-        ),
-      );
+  test('a new account reopens at its birthday, with nothing in it', () async {
+    final store = open();
+    await initialize(store);
+    await store.close();
 
-      await store.close();
-      final bytes = await File(path).readAsBytes();
-      final encoded = latin1.decode(bytes);
-      expect(encoded, isNot(contains('account-a-sensitive')));
-      expect(encoded, isNot(contains('observed_chain_height')));
-      expect(encoded, isNot(startsWith('SQLite format 3')));
-      bytes[100] ^= 1;
-      await File(path).writeAsBytes(bytes, flush: true);
+    final reopened = (await open().load())!;
+    expect(reopened.syncState.nextHeight, 100);
+    expect(reopened.observedChainHeight, 99);
+    expect(reopened.syncState.accountFingerprint, account.fingerprint);
+    expect(reopened.syncState.balance().totalZatoshis, 0);
+    expect(reopened.syncState.history().entries, isEmpty);
+    expect(reopened.syncState.transparent, isEmpty);
+    expect(reopened.spendableIronwood, 0);
+  });
 
-      final reopened = ZcashEncryptedWalletStateStore(
-        path: path,
-        walletId: 'wallet-1',
-        network: 'main',
-        accountFingerprint: 'account-a-sensitive',
-        secureStorage: secrets,
-      );
-      await expectLater(
-        reopened.load(),
-        throwsA(isA<ZcashStatePersistenceException>()),
-      );
-    },
-  );
+  test('the database file has no plaintext and rejects corruption', () async {
+    final store = open();
+    await initialize(store);
+    await store.close();
+    final bytes = await File(store.path).readAsBytes();
+    final encoded = latin1.decode(bytes);
+    expect(encoded, isNot(contains(account.fingerprint)));
+    expect(encoded, isNot(contains(account.ufvk)));
+    expect(encoded, isNot(startsWith('SQLite format 3')));
+    bytes[100] ^= 1;
+    await File(store.path).writeAsBytes(bytes, flush: true);
+
+    await expectLater(
+      open().load(),
+      throwsA(isA<ZcashStatePersistenceException>()),
+    );
+  });
 
   test(
     'missing or changed keys revoke access without replacing data',
     () async {
-      final path = '${directory.path}/wallet.db';
-      final store = ZcashEncryptedWalletStateStore(
-        path: path,
-        walletId: 'wallet-1',
-        network: 'main',
-        accountFingerprint: 'account-a',
-        secureStorage: secrets,
-      );
-      final state = ZcashPersistedWalletState(
-        syncState: walletState(),
-        observedChainHeight: 99,
-      );
-      await store.save(state);
+      final store = open();
+      await initialize(store);
       final keyName = zcashWalletDatabaseKey('wallet-1');
       final encoded = (await secrets.read(key: keyName))!;
-      final before = await File(path).readAsBytes();
+      final before = await File(store.path).readAsBytes();
       await secrets.delete(key: keyName);
       final refused = throwsA(isA<ZcashStatePersistenceException>());
-      await expectLater(store.save(state), refused);
+      await expectLater(initialize(store), refused);
       expect(await secrets.read(key: keyName), isNull);
       await secrets.write(
         key: keyName,
         value: base64Encode(List.filled(32, 5)),
       );
       await expectLater(store.load(), refused);
-      expect(await File(path).readAsBytes(), before);
+      expect(await File(store.path).readAsBytes(), before);
       await secrets.write(key: keyName, value: encoded);
       expect((await store.load())!.observedChainHeight, 99);
       await store.close();
@@ -180,28 +132,16 @@ void main() {
   test(
     'closing a stale view again leaves the reopened wallet active',
     () async {
-      ZcashEncryptedWalletStateStore open() => ZcashEncryptedWalletStateStore(
-        path: '${directory.path}/wallet.db',
-        walletId: 'wallet-1',
-        network: 'main',
-        accountFingerprint: 'account-a',
-        secureStorage: secrets,
-      );
       final stale = open();
-      await stale.save(
-        ZcashPersistedWalletState(
-          syncState: walletState(),
-          observedChainHeight: 99,
-        ),
-      );
+      await initialize(stale);
       await stale.close();
 
       final live = open();
       addTearDown(live.close);
       late Future<void> closing;
-      await live.updateDocument((checkpoint) {
+      await live.updateDocument((document) {
         closing = stale.close();
-        return checkpoint;
+        return document;
       });
       await closing;
       expect((await live.load())!.observedChainHeight, 99);
@@ -210,22 +150,10 @@ void main() {
 
   test('an app lock revokes the database during a write and prevents '
       'reopening until unlock', () async {
-    ZcashEncryptedWalletStateStore open() => ZcashEncryptedWalletStateStore(
-      path: '${directory.path}/wallet.db',
-      walletId: 'wallet-1',
-      network: 'main',
-      accountFingerprint: 'account-a',
-      secureStorage: secrets,
-    );
     final store = open();
     addTearDown(store.close);
     addTearDown(ZcashWalletDatabase.unlockApplication);
-    await store.save(
-      ZcashPersistedWalletState(
-        syncState: walletState(),
-        observedChainHeight: 99,
-      ),
-    );
+    await initialize(store);
     final refused = throwsA(isA<ZcashStatePersistenceException>());
     late Future<void> locking;
     await expectLater(
@@ -261,27 +189,18 @@ void main() {
   test('a wallet whose key could not be kept, or was left without its '
       'database, is made again', () async {
     final keep = _LosingSecrets();
-    ZcashEncryptedWalletStateStore open() => ZcashEncryptedWalletStateStore(
-      path: '${directory.path}/zcash/wallet-1.db',
-      walletId: 'wallet-1',
-      network: 'main',
-      accountFingerprint: 'account-a',
-      secureStorage: keep,
-    );
-    ZcashPersistedWalletState state() => ZcashPersistedWalletState(
-      syncState: walletState(),
-      observedChainHeight: 99,
-    );
-    final first = open();
+    ZcashEncryptedWalletStateStore reopen() =>
+        open(name: 'zcash/wallet-1.db', keys: keep);
+    final first = reopen();
     addTearDown(first.close);
     keep.losing = true;
     await expectLater(
-      first.save(state()),
+      initialize(first),
       throwsA(isA<ZcashStatePersistenceException>()),
     );
     expect(await File(first.path).exists(), isFalse);
     keep.losing = false;
-    await first.save(state());
+    await initialize(first);
     expect((await first.load())!.observedChainHeight, 99);
     await first.close();
 
@@ -292,10 +211,10 @@ void main() {
       final file = File('${first.path}$extension');
       if (await file.exists()) await file.delete();
     }
-    final again = open();
+    final again = reopen();
     addTearDown(again.close);
     expect(await again.load(), isNull);
-    await again.save(state());
+    await initialize(again);
     expect((await again.load())!.observedChainHeight, 99);
     expect(await keep.read(key: key), isNot(old));
   });
@@ -304,33 +223,19 @@ void main() {
     'a database whose making the app was stopped in is made again',
     () async {
       final stopping = _StoppingSecrets('${directory.path}/zcash/wallet-1.db');
-      ZcashEncryptedWalletStateStore open(
-        String root,
-        FakeSecureStorage keep,
-      ) => ZcashEncryptedWalletStateStore(
-        path: '$root/zcash/wallet-1.db',
-        walletId: 'wallet-1',
-        network: 'main',
-        accountFingerprint: 'account-a',
-        secureStorage: keep,
-      );
-      ZcashPersistedWalletState state() => ZcashPersistedWalletState(
-        syncState: walletState(),
-        observedChainHeight: 99,
-      );
-      unawaited(open(directory.path, stopping).save(state()));
+      unawaited(initialize(open(name: 'zcash/wallet-1.db', keys: stopping)));
       await stopping.stopped.future.timeout(const Duration(seconds: 30));
 
       // What the device then holds: a file made whole, or cut short.
       for (final whole in [true, false]) {
-        final root = await directory.createTemp();
-        await Directory('${root.path}/zcash').create();
-        await for (final file in Directory('${directory.path}/zcash').list()) {
-          await (file as File).copy(
-            '${root.path}/zcash/${file.uri.pathSegments.last}',
+        final name = 'whole-$whole/zcash/wallet-1.db';
+        final file = File('${directory.path}/$name');
+        await file.parent.create(recursive: true);
+        await for (final entry in Directory('${directory.path}/zcash').list()) {
+          await (entry as File).copy(
+            '${file.parent.path}/${entry.uri.pathSegments.last}',
           );
         }
-        final file = File('${root.path}/zcash/wallet-1.db');
         expect(await file.exists(), isTrue);
         if (!whole) {
           final bytes = await file.readAsBytes();
@@ -343,171 +248,65 @@ void main() {
             value: await stopping.read(key: key),
           );
         }
-        final store = open(root.path, keep);
+        final store = open(name: name, keys: keep);
         addTearDown(store.close);
-        await store.save(state());
+        await initialize(store);
         await store.close();
-        final reopened = open(root.path, keep);
+        final reopened = open(name: name, keys: keep);
         addTearDown(reopened.close);
         expect((await reopened.load())!.observedChainHeight, 99);
       }
     },
   );
 
-  test('reset keeps the encrypted database and key', () async {
-    final path = '${directory.path}/wallet.db';
-    final store = ZcashEncryptedWalletStateStore(
-      path: path,
-      walletId: 'wallet-1',
-      network: 'main',
-      accountFingerprint: 'account-a',
-      secureStorage: secrets,
-    );
-    await store.save(
-      ZcashPersistedWalletState(
-        syncState: walletState(),
-        observedChainHeight: 99,
-      ),
-    );
-    final keyBefore = await secrets.read(
-      key: zcashWalletDatabaseKey('wallet-1'),
-    );
-
-    await store.reset();
-
-    expect(await File(path).exists(), isTrue);
-    expect(
-      await secrets.read(key: zcashWalletDatabaseKey('wallet-1')),
-      keyBefore,
-    );
-    expect(await store.load(), isNull);
-  });
-
-  test('refuses symlink state paths and foreign account contexts', () async {
+  test('refuses symlink state paths, a foreign account and a foreign '
+      'network', () async {
+    final refused = throwsA(isA<ZcashStatePersistenceException>());
     final target = File('${directory.path}/target');
     await target.writeAsString('do not overwrite');
-    final linkedPath = '${directory.path}/wallet.db';
-    await Link(linkedPath).create(target.path);
-    final linkedStore = ZcashEncryptedWalletStateStore(
-      path: linkedPath,
-      walletId: 'wallet-1',
-      network: 'main',
-      accountFingerprint: 'account-a',
-      secureStorage: secrets,
-    );
-    await expectLater(
-      linkedStore.save(
-        ZcashPersistedWalletState(
-          syncState: walletState(),
-          observedChainHeight: 99,
-        ),
-      ),
-      throwsA(isA<ZcashStatePersistenceException>()),
-    );
+    final path = '${directory.path}/wallet.db';
+    await Link(path).create(target.path);
+    await expectLater(initialize(open()), refused);
     expect(await target.readAsString(), 'do not overwrite');
 
-    await Link(linkedPath).delete();
-    final correctStore = ZcashEncryptedWalletStateStore(
-      path: linkedPath,
-      walletId: 'wallet-1',
-      network: 'main',
-      accountFingerprint: 'account-a',
-      secureStorage: secrets,
-    );
-    await correctStore.save(
-      ZcashPersistedWalletState(
-        syncState: walletState(),
-        observedChainHeight: 99,
-      ),
-    );
-    final foreignStore = ZcashEncryptedWalletStateStore(
-      path: linkedPath,
-      walletId: 'wallet-1',
-      network: 'main',
-      accountFingerprint: 'account-b',
-      secureStorage: secrets,
-    );
+    await Link(path).delete();
+    final store = open();
+    await initialize(store);
+    await store.close();
+    for (final (network, fingerprint) in [
+      ('main', _account(zcash.ZcashNetwork.testnet).fingerprint),
+      ('test', account.fingerprint),
+    ]) {
+      final foreign = ZcashEncryptedWalletStateStore(
+        path: path,
+        walletId: 'wallet-1',
+        network: network,
+        accountFingerprint: fingerprint,
+        secureStorage: secrets,
+      );
+      await expectLater(foreign.load(), refused);
+    }
+    // Nor does it take the account of another network.
     await expectLater(
-      foreignStore.load(),
-      throwsA(isA<ZcashStatePersistenceException>()),
-    );
-  });
-
-  test('refuses state for a foreign consensus network', () async {
-    final store = ZcashEncryptedWalletStateStore(
-      path: '${directory.path}/wallet.db',
-      walletId: 'wallet-1',
-      network: 'main',
-      accountFingerprint: 'account-a',
-      secureStorage: secrets,
-    );
-    final foreign = zcash.ZcashWalletSyncState.atBirthday(
-      nextHeight: 100,
-      network: zcash.ZcashAddressNetwork.testnet,
-      accountFingerprint: 'account-a',
-    );
-
-    await expectLater(
-      store.save(
-        ZcashPersistedWalletState(syncState: foreign, observedChainHeight: 99),
+      open(name: 'other.db').initialize(
+        ufvk: _account(zcash.ZcashNetwork.testnet).ufvk,
+        birthday: {'height': 99, 'hash': '99' * 32},
       ),
-      throwsA(isA<ZcashStatePersistenceException>()),
+      refused,
     );
-  });
-
-  test('a checkpoint cannot inject witnesses or notes into WalletDb', () async {
-    final state = walletState();
-    const scan = zcash.ZcashScanResult(
-      scannedBlocks: 1,
-      discoveredNotes: 1,
-      totalValue: 123,
-      scannedHeightRange: zcash.CompactBlockScanRange(start: 99, end: 99),
-      notes: [
-        zcash.ZcashScannedNote(
-          height: 99,
-          tx:
-              '0123456789abcdef0123456789abcdef'
-              '0123456789abcdef0123456789abcdef',
-          output: 0,
-          value: 123,
-          pool: 'sapling',
-          nullifier:
-              '11111111111111111111111111111111'
-              '11111111111111111111111111111111',
-          recipient: 'secret-sapling-recipient',
-          rseed: 'aabb1122334455667788',
-          witness: 'ccdd1122334455667788',
-        ),
-      ],
-    );
-    state.sapling.apply(scan, accountFingerprint: 'account-a');
-    state.orchard.apply(scan, accountFingerprint: 'account-a');
-    state.ironwood.apply(scan, accountFingerprint: 'account-a');
-    final path = '${directory.path}/wallet.db';
-    final store = ZcashEncryptedWalletStateStore(
-      path: path,
-      walletId: 'wallet-1',
-      network: 'main',
-      accountFingerprint: 'account-a',
-      secureStorage: secrets,
-    );
-
-    await store.save(
-      ZcashPersistedWalletState(syncState: state, observedChainHeight: 99),
-    );
-    final reopened = await store.load();
-    final encrypted = latin1.decode(await File(path).readAsBytes());
-
-    expect(reopened?.syncState.balance().spendableZatoshis, 0);
-    expect(reopened?.syncState.sapling.notes, isEmpty);
-    final checkpoint = await store.readDocument();
-    expect(checkpoint, isNot(contains('sync_state')));
-    expect(checkpoint, isNot(contains('block_times')));
-    expect(encrypted, isNot(contains('secret-sapling-recipient')));
-    expect(encrypted, isNot(contains('aabb1122334455667788')));
-    expect(encrypted, isNot(contains('ccdd1122334455667788')));
   });
 }
+
+zcash.ZcashAccountMetadata _account(zcash.ZcashNetwork network) =>
+    zcash.deriveNativeAccountMetadata(
+      seedHex: zcash
+          .nativeMnemonicToSeed(
+            'abandon abandon abandon abandon abandon abandon abandon abandon '
+            'abandon abandon abandon about',
+          )
+          .seedHex,
+      network: network,
+    );
 
 /// A secure storage that drops what is written while [losing] is set.
 /// Stops, as an app that is killed does, before it stores a key for a
