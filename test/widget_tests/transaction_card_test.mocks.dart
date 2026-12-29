@@ -1269,11 +1269,18 @@ class MockMainDB extends _i1.Mock implements _i3.MainDB {
   ) as _i10.Future<void>);
 
   @override
-  _i10.Future<bool> updateUTXOs(String? walletId, List<_i28.UTXO>? utxos) =>
-      (super.noSuchMethod(
-        Invocation.method(#updateUTXOs, [walletId, utxos]),
-        returnValue: _i10.Future<bool>.value(false),
-      ) as _i10.Future<bool>);
+  _i10.Future<bool> updateUTXOs(
+    String? walletId,
+    List<_i28.UTXO>? utxos, {
+    bool Function(_i28.UTXO)? hideIfUnblocked,
+  }) => (super.noSuchMethod(
+    Invocation.method(
+      #updateUTXOs,
+      [walletId, utxos],
+      {#hideIfUnblocked: hideIfUnblocked},
+    ),
+    returnValue: _i10.Future<bool>.value(false),
+  ) as _i10.Future<bool>);
 
   @override
   _i10.Stream<_i28.UTXO?> watchUTXO({
