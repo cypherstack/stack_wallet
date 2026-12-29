@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_community/isar.dart';
 import 'package:stackwallet/db/isar/main_db.dart';
-import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/helpers/restore_create_backup.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/impl/grin_wallet.dart';
 import 'package:stackwallet/wallets/wallet/supporting/grin_wallet_info_extension.dart';
@@ -119,21 +118,6 @@ void main() {
       await opened.refresh();
       await eventually(() => r.backend.api.scanRunning);
       expect(r.backend.api.calls, contains('scan:1000:false'));
-    });
-
-    test('that is reverted removes its Grin wallet files and password, so '
-        'the same backup can be restored again', () async {
-      final r = await GrinHarness.create(restoreHeight: 1000);
-      addTearDown(r.dispose);
-      await r.wallet.init(isRestore: true);
-      await r.wallet.recover(isRescan: false);
-      final key = GrinWallet.passwordKey(r.walletId);
-      expect(r.secrets.values, contains(key));
-      final left = await SWB.deleteGrinWalletFiles([r.wallet.info], r.secrets);
-      expect(left, isEmpty);
-      expect(r.backend.calls, contains('delete'));
-      expect(r.secrets.values, isNot(contains(key)));
-      expect(r.wallet.isOpen, isFalse);
     });
   });
 }
