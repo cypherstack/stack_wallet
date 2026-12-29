@@ -174,7 +174,9 @@ Trade _trade(String deposit) => Trade(
 
 /// A Zcash wallet that leaving its view closed. It refuses a payment until
 /// it is opened, as the wallet does.
-class _ClosedZcashWallet extends FakeWallet<Zcash> implements ZcashWallet {
+class _ClosedZcashWallet extends FakeWallet<Zcash>
+    with LegacyZcashAccounts
+    implements ZcashWallet {
   _ClosedZcashWallet() : super(Zcash(CryptoCurrencyNetwork.main));
 
   @override

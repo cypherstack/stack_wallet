@@ -30,6 +30,7 @@ import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
+import 'package:stackwallet/wallets/models/account_activity.dart';
 import 'package:stackwallet/wallets/models/tx_data.dart';
 import 'package:stackwallet/wallets/wallet/impl/zcash_wallet.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_account_session.dart';
@@ -136,6 +137,7 @@ Future<ZcashWallet> wallet(
   String name, {
   String? mnemonic,
   int restoreHeight = 0,
+  List<String>? accountBackup,
   ZcashProxy? proxy,
 }) async {
   final restore = mnemonic != null;
@@ -179,7 +181,10 @@ Future<ZcashWallet> wallet(
   }
   if (proxy != null) wallet.configureRoute((_) => proxy);
   await wallet.init(isRestore: restore);
-  if (restore) await wallet.recover(isRescan: false);
+  if (restore) {
+    await wallet.restoreZcashAccounts(accountBackup);
+    await wallet.recover(isRescan: false);
+  }
   return wallet;
 }
 
@@ -362,7 +367,7 @@ TxData payment(String address, Amount amount, {String? memo}) => TxData(
   memo: memo,
 );
 
-void main() {
+void main({bool accountsOnly = false}) {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
@@ -392,6 +397,11 @@ void main() {
   // Not in setUpAll, which the test framework stops after 12 minutes.
   setUp(() async {
     _chain ??= await ZcashRegtestChain.start(
+      // The account case uses only transparent and Ironwood transfers.
+      // Unlike the Sapling suite it needs no ZIP 212 grace-period blocks.
+      nu63ActivationHeight: accountsOnly
+          ? 3
+          : ZcashRegtestChain.earliestNu63ActivationHeight,
       zebradPath: _zebrad,
       lightwalletdPath: _lightwalletd,
     );
@@ -409,6 +419,184 @@ void main() {
       await root.delete(recursive: true);
     } catch (_) {}
   });
+
+  testWidgets(
+    'two ZIP 32 accounts share a scan, shield and reopen',
+    (tester) async {
+      await tester.runAsync(() async {
+        final w = await wallet('two-accounts');
+        await sync(w);
+        final session = w.accountSession;
+        final root = session.selected!.ref;
+        final sibling = await w.createAccount('Savings');
+        expect(session.source, isNull);
+        expect(await w.getCurrentReceivingAddress(), isNull);
+        session.select(sibling);
+        final ua = await address(w);
+        final before = await w.accountAddresses(root);
+        expect(before.any((a) => a.value == ua), isFalse);
+        final deposit = await chain.fund(ua);
+        await chain.mine(zcashAnchorDepth + 2);
+        await sync(w);
+        expect(session.lookup(root).balance.total, zec(0));
+        expect(
+          session.lookup(sibling).balance.spendable,
+          zec(deposit.zatoshis),
+        );
+        expect(w.info.cachedBalance.total, zec(deposit.zatoshis));
+        final funded = await row(w, deposit.txid);
+        expect(funded.activityFor(root), isNull);
+        expect(
+          funded.activityFor(sibling)?.credit,
+          BigInt.from(deposit.zatoshis),
+        );
+
+        final transparent = (await w.accountAddresses(sibling))
+            .singleWhere((a) => a.type == AddressType.p2pkh)
+            .value;
+        final amount = zec(10000000);
+        TxData draft() => payment(
+          transparent,
+          amount,
+        ).copyWith(accountSource: session.source);
+        await expectLater(
+          Future.sync(
+            () => w.prepareSend(txData: payment(transparent, amount)),
+          ),
+          throwsStateError,
+        );
+        await expectLater(w.orchardMigration(), throwsStateError);
+        final stale = draft();
+        session.select(root);
+        await expectLater(
+          Future.sync(() => w.prepareSend(txData: stale)),
+          throwsStateError,
+        );
+        await expectLater(
+          w.prepareSend(txData: draft()),
+          throwsA(isA<zcash.IronwoodSelectionException>()),
+        );
+        session.select(sibling);
+        final old = await w.prepareSend(txData: draft());
+        session.select(root);
+        session.select(sibling);
+        await expectLater(w.confirmSend(txData: old), throwsStateError);
+        await w.cancelSend(txData: old);
+        final toTransparent = await w.prepareSend(txData: draft());
+        final sending = await w.confirmSend(txData: toTransparent);
+        await chain.waitForMempool(sending.txid!);
+        await chain.mine(zcashAnchorDepth + 1);
+        await sync(w);
+        expect((await w.movableFunds())[ZcashMovablePool.transparent], amount);
+        await w.updateUTXOs();
+        final coins = await MainDB.instance.getUTXOs(w.walletId).findAll();
+        expect(coins.single.accountRef, sibling);
+        final afterPayment = zec(deposit.zatoshis) - sending.fee!;
+        expect(
+          session.lookup(sibling).balance.spendable,
+          afterPayment - amount,
+        );
+        final shield = await w.prepareMoveToIronwood(
+          ZcashMovablePool.transparent,
+        );
+        expect(shield.accountSource, same(session.source));
+        expect(shield.recipients!.single.amount + shield.fee!, amount);
+        await w.confirmSend(txData: shield);
+        await chain.waitForMempool(shield.txid!);
+        await chain.mine(zcashAnchorDepth + 1);
+        await sync(w);
+        final finalAmount = afterPayment - shield.fee!;
+        expect(session.lookup(sibling).balance.spendable, finalAmount);
+        expect(session.lookup(root).balance.total, zec(0));
+        await w.exit();
+        expect(session.accounts, isEmpty);
+        await w.init();
+        await sync(w);
+        expect(session.source, isNull);
+        expect(session.lookup(sibling).label, 'Savings');
+        session.select(sibling);
+        expect(await address(w), ua);
+        expect(session.lookup(sibling).balance.spendable, finalAmount);
+        expect(session.lookup(root).balance.total, zec(0));
+        expect(w.info.cachedBalance.total, finalAmount);
+
+        final toPrimary = before.singleWhere(
+          (a) => a.type == AddressType.zcashUnified,
+        );
+        final transfer = await w.prepareSend(
+          txData: payment(
+            toPrimary.value,
+            amount,
+          ).copyWith(accountSource: session.source),
+        );
+        await w.confirmSend(txData: transfer);
+        await chain.waitForMempool(transfer.txid!);
+        await chain.mine(zcashAnchorDepth + 1);
+        await sync(w);
+        final own = await row(w, transfer.txid!);
+        expect(own.type, TransactionType.sentToSelf);
+        expect(own.activityFor(root)?.net, amount.raw);
+        expect(own.activityFor(sibling)?.net, -amount.raw - transfer.fee!.raw);
+        final receivedRow = own.forAccount(root)!;
+        final paidRow = own.forAccount(sibling)!;
+        expect(received(receivedRow), amount);
+        expect(fee(receivedRow), zec(0));
+        expect(sent(paidRow), amount);
+        expect(fee(paidRow), transfer.fee);
+        expect(w.info.cachedBalance.total, finalAmount - transfer.fee!);
+        expect(session.lookup(root).balance.spendable, amount);
+        expect(
+          session.lookup(sibling).balance.spendable,
+          finalAmount - transfer.fee! - amount,
+        );
+
+        // With both accounts funded, Send all may deduct the fee only from
+        // the selected account. Cancelling the proposal leaves both intact.
+        final spendable = session.lookup(sibling).balance.spendable;
+        expect(w.info.cachedBalance.spendable, spendable + amount);
+        final sweep = await w.prepareSend(
+          txData: payment(
+            toPrimary.value,
+            spendable,
+          ).copyWith(accountSource: session.source, zcashSendAll: true),
+        );
+        expect(sweep.accountSource, same(session.source));
+        expect(sweep.recipients!.single.amount + sweep.fee!, spendable);
+        await w.cancelSend(txData: sweep);
+        expect(session.lookup(root).balance.spendable, amount);
+
+        await w.renameAccount(sibling, 'Reserve');
+        final backup = await w.backupZcashAccounts();
+        expect(backup, ['Primary', 'Reserve']);
+        await expectLater(
+          w.restoreZcashAccounts(['Primary', 1]),
+          throwsFormatException,
+        );
+        final recovered = await wallet(
+          'restored-accounts',
+          mnemonic: await w.getMnemonic(),
+          restoreHeight: w.info.restoreHeight,
+          accountBackup: backup,
+        );
+        await sync(recovered);
+        final restored = recovered.accountSession;
+        expect(restored.source, isNull);
+        expect(restored.accounts.length, 2);
+        expect(restored.accounts[1].ref.walletId, isNot(sibling.walletId));
+        expect(restored.accounts[1].label, 'Reserve');
+        expect(restored.accounts[1].receivingAddress, ua);
+        expect(
+          restored.accounts[1].balance.spendable,
+          session.lookup(sibling).balance.spendable,
+        );
+        expect(restored.accounts.first.balance.spendable, amount);
+      });
+    },
+    timeout: _timeout,
+    skip: !accountsOnly,
+  );
+
+  if (accountsOnly) return;
 
   testWidgets('sync through a SOCKS5 proxy on a regtest chain', (tester) async {
     await tester.runAsync(() async {

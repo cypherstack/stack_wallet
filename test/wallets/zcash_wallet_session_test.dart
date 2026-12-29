@@ -1284,9 +1284,13 @@ void main() {
       state.writeAsStringSync('{"version": 1, "ciphertext": "AAAA"}');
 
       final wallet = await open();
-      await wallet.init();
-      // A damaged wallet database may contain a pending transaction.
+      // Opening now authenticates the account list. An unreadable database
+      // can contain an unanswered payment, even with no known account yet.
       final unavailable = throwsA(isA<ZcashStatePersistenceException>());
+      await expectLater(wallet.init(), unavailable);
+      expect(wallet.accountSession.accounts, isEmpty);
+      expect(wallet.accountSession.source, isNull);
+      expect(await wallet.getCurrentReceivingAddress(), isNull);
       await expectLater(wallet.updateChainHeight(), unavailable);
       await expectLater(wallet.recover(isRescan: true), unavailable);
       expect(client.treeStateCalls, 1);

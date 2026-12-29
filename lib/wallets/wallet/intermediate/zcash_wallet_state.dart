@@ -46,7 +46,19 @@ base class ZcashEncryptedWalletStateStore extends ZcashWalletDatabase {
     }
   }
 
-  Future<ZcashPersistedWalletState> _read(DatabaseDocument view) async {
+  Future<ZcashPersistedWalletState> loadAccount(
+    int index,
+    String fingerprint,
+  ) async {
+    final view = await invoke({'op': 'view', 'account_index': index});
+    return _read(view, index: index, fingerprint: fingerprint);
+  }
+
+  Future<ZcashPersistedWalletState> _read(
+    DatabaseDocument view, {
+    int index = 0,
+    String? fingerprint,
+  }) async {
     try {
       final through = view['scanned'] as int?;
       final birthday = view['birthday'] as int;
@@ -55,7 +67,7 @@ base class ZcashEncryptedWalletStateStore extends ZcashWalletDatabase {
       DatabaseDocument pool(String name) => {
         'note_store_version': 2,
         'pool': name,
-        'account_fingerprint': accountFingerprint,
+        'account_fingerprint': fingerprint ?? accountFingerprint,
         if (through != null) ...{
           'covered_from': birthday,
           'covered_through': through,
@@ -66,6 +78,7 @@ base class ZcashEncryptedWalletStateStore extends ZcashWalletDatabase {
       while (true) {
         final page = await invoke({
           'op': 'history',
+          'account_index': index,
           'hash': hash,
           'offset': rows.length,
         });
@@ -77,7 +90,7 @@ base class ZcashEncryptedWalletStateStore extends ZcashWalletDatabase {
           nextHeight: through == null ? birthday : through + 1,
           priorBlockHash: hash,
           network: zcash.ZcashAddressNetwork.fromJson(network),
-          accountFingerprint: accountFingerprint,
+          accountFingerprint: fingerprint ?? accountFingerprint,
           sapling: zcash.SaplingNoteStore.fromJson(pool('sapling')),
           orchard: zcash.OrchardNoteStore.fromJson(pool('orchard')),
           ironwood: zcash.IronwoodNoteStore.fromJson(pool('ironwood')),

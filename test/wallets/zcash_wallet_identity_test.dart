@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:bip39/bip39.dart' as bip39;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:isar_community/isar.dart';
 import 'package:stackwallet/db/isar/main_db.dart';
@@ -132,6 +134,57 @@ void main() {
       expect(reopened.info.cachedReceivingAddress, createdAddress.value);
       expect(await reopened.getMnemonic(), phrase);
       await reopened.exit();
+    },
+  );
+
+  test(
+    'missing account metadata cannot relabel a portfolio as primary',
+    () async {
+      final secrets = MemorySecrets();
+      final prefs = SessionPrefs();
+      final nodes = OfflineNodes();
+      final created = await Wallet.create(
+        walletInfo: WalletInfo(
+          walletId: 'zcash-secondary',
+          name: 'Zcash secondary fixture',
+          mainAddressType: AddressType.zcashUnified,
+          coinName: 'zcash',
+          restoreHeight: 1,
+        ),
+        mainDB: MainDB.instance,
+        secureStorageInterface: secrets,
+        nodeService: nodes,
+        prefs: prefs,
+        mnemonic: bip39.generateMnemonic(strength: 256),
+        mnemonicPassphrase: '',
+      ) as ZcashWallet;
+      await created.init(isRestore: true);
+      // Until a database exists this is the original single account.
+      expect(created.accountOperations, isEmpty);
+      await created.exit();
+      await MainDB.instance.updateOrPutAddresses([
+        Address(
+          walletId: created.walletId,
+          value: 'previously-issued-secondary',
+          publicKey: const [],
+          derivationIndex: 1,
+          derivationPath: null,
+          type: AddressType.zcashUnified,
+          subType: AddressSubType.receiving,
+        ),
+      ]);
+      final loaded = await Wallet.load(
+        walletId: created.walletId,
+        mainDB: MainDB.instance,
+        secureStorageInterface: secrets,
+        nodeService: nodes,
+        prefs: prefs,
+      ) as ZcashWallet;
+      await expectLater(loaded.init(), throwsStateError);
+      expect(loaded.accountOperations, isNotEmpty);
+      expect(loaded.accountSession.source, isNull);
+      expect(await loaded.getCurrentReceivingAddress(), isNull);
+      await loaded.exit();
     },
   );
 

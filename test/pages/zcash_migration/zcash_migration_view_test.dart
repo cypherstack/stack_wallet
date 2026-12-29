@@ -38,6 +38,7 @@ import 'package:stackwallet/widgets/desktop/primary_button.dart';
 import 'package:stackwallet/widgets/desktop/secondary_button.dart';
 
 import '../../sample_data/theme_json.dart';
+import '../send_view/support/fake_wallets.dart' show LegacyZcashAccounts;
 
 final _coin = Zcash(CryptoCurrencyNetwork.main);
 
@@ -1653,7 +1654,10 @@ class _Prefs extends ChangeNotifier implements Prefs {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _Wallet extends Fake implements ZcashWallet {
+class _Wallet extends Fake with LegacyZcashAccounts implements ZcashWallet {
+  @override
+  String get walletId => 'zcash';
+
   final prepared = <ZcashMovablePool>[];
   final cancelled = <TxData>[];
   Exception? refusal;

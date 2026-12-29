@@ -185,7 +185,9 @@ class _FakeRbfBitcoinWallet extends FakeBitcoinWallet {
   }
 }
 
-class _FakeZcashWallet extends FakeWallet<Zcash> implements ZcashWallet {
+class _FakeZcashWallet extends FakeWallet<Zcash>
+    with LegacyZcashAccounts
+    implements ZcashWallet {
   _FakeZcashWallet(this.memo) : super(Zcash(CryptoCurrencyNetwork.main));
 
   final String? memo;

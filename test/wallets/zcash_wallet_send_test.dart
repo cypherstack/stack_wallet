@@ -1820,13 +1820,16 @@ void main() {
       reading--;
       return _sendsWithMemos(memos);
     };
+    // Closing invalidates the source immediately, even when a native
+    // preparation still holds the send lock. Its result must be discarded.
+    final rejected = expectLater(preparing, throwsStateError);
     final closed = wallet.exit();
     final read = Future.wait(memos.keys.map(wallet.memoOf));
     await pumpEventQueue();
     expect(most, 0);
     finish.complete();
     await closed;
-    await preparing;
+    await rejected;
     expect(await read, ['for alice', 'for bob']);
     expect(most, 1);
   });
@@ -5550,6 +5553,54 @@ void main() {
       await wallet.prepareMoveToIronwood(ZcashMovablePool.transparent);
       expect(service.held, isEmpty);
       await wallet.exit();
+    });
+
+    test('a wallet that is only open receives and pays again after the app '
+        'lock, before any sync', () async {
+      final client = RefusingSendClient(chainName: 'test');
+      final wallet = await _wallet(
+        client,
+        TransparentMoveSendService()..coin = (txid: 'b1' * 32, index: 0),
+        'account-after-lock',
+        coin: Zcash.regtest(),
+      );
+      addTearDown(wallet.exit);
+      addTearDown(ZcashWallet.unlockApplication);
+      final address = (await wallet.getCurrentReceivingAddress())!.value;
+      final reviewed = wallet.accountSession.source;
+      await ZcashWallet.lockApplication();
+      ZcashWallet.unlockApplication();
+      expect((await wallet.getCurrentReceivingAddress())?.value, address);
+      expect(
+        () => wallet.accountSession.requireSource(reviewed),
+        throwsStateError,
+      );
+      final prepared = await wallet.prepareMoveToIronwood(
+        ZcashMovablePool.transparent,
+      );
+      expect(prepared.accountSource, same(wallet.accountSession.source));
+    });
+
+    test('a move without an answer, confirmed again after the app lock, may '
+        'still have been sent', () async {
+      final client = RefusingSendClient(chainName: 'test')..lose = true;
+      final wallet = await _wallet(
+        client,
+        TransparentMoveSendService()..coin = (txid: 'b1' * 32, index: 0),
+        'unanswered-before-lock',
+        coin: Zcash.regtest(),
+      );
+      addTearDown(wallet.exit);
+      addTearDown(ZcashWallet.unlockApplication);
+      final prepared = await wallet.prepareMoveToIronwood(
+        ZcashMovablePool.transparent,
+      );
+      final unanswered = throwsA(isA<ZcashSendUnansweredException>());
+      await expectLater(wallet.confirmSend(txData: prepared), unanswered);
+      await ZcashWallet.lockApplication();
+      ZcashWallet.unlockApplication();
+      await expectLater(wallet.confirmSend(txData: prepared), unanswered);
+      expect(client.attempts, 1);
     });
 
     test('a move without an answer that a block holds is sent when it is '
