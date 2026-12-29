@@ -9,6 +9,7 @@ import 'package:stackwallet/models/isar/models/blockchain_data/address.dart';
 import 'package:stackwallet/models/isar/models/blockchain_data/transaction.dart';
 import 'package:stackwallet/utilities/enums/derive_path_type_enum.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
+import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/impl/bitcoin_wallet.dart';
 
 import '../support/isar_test_utils.dart';
@@ -20,6 +21,13 @@ class _Wallet extends BitcoinWallet {
 
   @override
   String get walletId => 'address-index-test';
+
+  @override
+  late final WalletInfo info = WalletInfo.createNew(
+    coin: cryptoCurrency,
+    name: 'Test wallet',
+    walletIdOverride: walletId,
+  );
 
   @override
   bool get isViewOnly => false;

@@ -74,18 +74,18 @@ class _DesktopAttentionDeleteWallet
                 Text("Attention!", style: STextStyles.desktopH2(context)),
                 const SizedBox(height: 16),
                 RoundedContainer(
-                  color: Theme.of(
-                    context,
-                  ).extension<StackColors>()!.snackBarBackError,
+                  color: Theme.of(context)
+                      .extension<StackColors>()!
+                      .snackBarBackError,
                   child: Padding(
                     padding: const EdgeInsets.all(10.0),
                     child: Text(
                       _deleteWarning,
                       style: STextStyles.desktopTextExtraExtraSmall(context)
                           .copyWith(
-                            color: Theme.of(
-                              context,
-                            ).extension<StackColors>()!.snackBarTextError,
+                            color: Theme.of(context)
+                                .extension<StackColors>()!
+                                .snackBarTextError,
                           ),
                     ),
                   ),
@@ -162,10 +162,22 @@ class _DesktopAttentionDeleteWallet
                                 ),
                               );
                             }
-                          } else
-                          // TODO: [prio=med] handle other types wallet deletion
-                          // All wallets currently are mnemonic based
-                          if (wallet is MnemonicInterface) {
+                          } else if (wallet.info.isHardwareWallet) {
+                            if (context.mounted) {
+                              await Navigator.of(context).push(
+                                RouteGenerator.getRoute(
+                                  builder: (context) {
+                                    return ConfirmDelete(
+                                      walletId: widget.walletId,
+                                    );
+                                  },
+                                  settings: const RouteSettings(
+                                    name: "/desktopConfirmDelete",
+                                  ),
+                                ),
+                              );
+                            }
+                          } else if (wallet is MnemonicInterface) {
                             final words = await wallet.getMnemonicAsWords();
 
                             if (context.mounted) {

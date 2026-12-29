@@ -35,6 +35,7 @@ import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/utilities/stack_file_system.dart';
 import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
+import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/isar/providers/eth/current_token_wallet_provider.dart';
 import 'package:stackwallet/wallets/isar/providers/eth/token_balance_provider.dart';
 import 'package:stackwallet/wallets/isar/providers/solana/current_sol_token_wallet_provider.dart';
@@ -426,6 +427,13 @@ class _RealTestEthTokenWallet extends EthTokenWallet {
 
   @override
   String get walletId => 'eth-wallet';
+
+  @override
+  late final WalletInfo info = WalletInfo.createNew(
+    coin: cryptoCurrency,
+    name: 'Test wallet',
+    walletIdOverride: walletId,
+  );
 
   final balanceGates = <Completer<void>>[];
   final transactionGates = <Completer<void>>[];
