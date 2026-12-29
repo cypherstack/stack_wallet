@@ -31,6 +31,7 @@ import '../../../utilities/logger.dart';
 import '../../../utilities/show_loading.dart';
 import '../../../utilities/text_styles.dart';
 import '../../../utilities/util.dart';
+import '../../../utilities/zcash_sapling_parameters_gate.dart';
 import '../../../wallets/crypto_currency/crypto_currency.dart';
 import '../../../wallets/isar/models/wallet_info.dart';
 import '../../../wallets/wallet/impl/zcash_wallet.dart';
@@ -72,6 +73,16 @@ class _NewWalletRecoveryPhraseWarningViewState
   late final bool isDesktop;
 
   Future<void> _initNewWallet() async {
+    // No Zcash wallet is made without the Sapling parameters, so that a
+    // send never stops to ask for them.
+    if (coin is Zcash &&
+        !await ensureZcashSaplingParameters(context: context)) {
+      return;
+    }
+    if (!mounted) return;
+    // The app can lock while the parameters download. The phrase is not
+    // shown over the lock: the user asks for it again once unlocked.
+    if (coin is Zcash && !(ModalRoute.of(context)?.isCurrent ?? false)) return;
     Exception? ex;
     final result = await showLoading(
       whileFuture: _initNewFuture(),

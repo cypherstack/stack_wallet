@@ -1657,6 +1657,7 @@ class _DesktopSendState extends ConsumerState<DesktopSend>
             isToken: false,
             amount: _feeAmount,
             opReturnData: opReturnData,
+            zcashRecipients: zcashRecipients,
             onCustomFeeSliderChanged: (value) => customFeeRate = value,
             onCustomEip1559FeeOptionChanged: (value) {
               _ethFee.value = value;

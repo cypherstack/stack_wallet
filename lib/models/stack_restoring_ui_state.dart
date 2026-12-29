@@ -16,25 +16,41 @@ import '../wallets/wallet/wallet.dart';
 import 'wallet_restore_state.dart';
 
 class StackRestoringUIState extends ChangeNotifier {
+  bool _loaded = false;
+
+  /// Whether the restore has ended and its [wallets] are loaded. Until then it
+  /// can be cancelled, and none of them is restored again.
+  bool get loaded => _loaded;
+  set loaded(bool loaded) {
+    _loaded = loaded;
+    notifyListeners();
+  }
+
   bool _walletsWasSet = false;
   bool get done {
     if (!_walletsWasSet) {
       return false;
     }
 
-    bool _done = (_decryption == StackRestoringStatus.success) ||
+    bool _done =
+        (_decryption == StackRestoringStatus.success) ||
         (_decryption == StackRestoringStatus.failed);
-    _done &= (_addressBook == StackRestoringStatus.success) ||
+    _done &=
+        (_addressBook == StackRestoringStatus.success) ||
         (_addressBook == StackRestoringStatus.failed);
-    _done &= (_preferences == StackRestoringStatus.success) ||
+    _done &=
+        (_preferences == StackRestoringStatus.success) ||
         (_preferences == StackRestoringStatus.failed);
-    _done &= (_trades == StackRestoringStatus.success) ||
+    _done &=
+        (_trades == StackRestoringStatus.success) ||
         (_trades == StackRestoringStatus.failed);
-    _done &= (_nodes == StackRestoringStatus.success) ||
+    _done &=
+        (_nodes == StackRestoringStatus.success) ||
         (_nodes == StackRestoringStatus.failed);
 
     for (final wallet in _walletStates.values) {
-      _done &= (wallet.restoringState == StackRestoringStatus.success) ||
+      _done &=
+          (wallet.restoringState == StackRestoringStatus.success) ||
           (wallet.restoringState == StackRestoringStatus.failed);
     }
 
@@ -117,9 +133,9 @@ class StackRestoringUIState extends ChangeNotifier {
   }
 
   Map<String, ChangeNotifierProvider<WalletRestoreState>>
-      _walletStateProviders = {};
+  _walletStateProviders = {};
   Map<String, ChangeNotifierProvider<WalletRestoreState>>
-      get walletStateProviders => _walletStateProviders;
+  get walletStateProviders => _walletStateProviders;
 
   WalletRestoreState getWalletRestoreState(String walletId) {
     return _walletStates[walletId]!;

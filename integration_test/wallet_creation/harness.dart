@@ -217,6 +217,20 @@ class CreationScenario {
     await ui.tap(find.byType(Checkbox));
     ui.stage = '${coin.identifier}: generate';
     await ui.tapText('View recovery phrase');
+    // A Zcash wallet asks first to download the Sapling parameters, when
+    // they are not on the device.
+    final download = find.byKey(const Key('zcash_sapling_confirm'));
+    await ui.until(
+      () =>
+          find.byType(NewWalletRecoveryPhraseView).evaluate().isNotEmpty ||
+          download.evaluate().isNotEmpty,
+      'generated recovery phrase or the Sapling parameter download',
+      timeout: const Duration(minutes: 10),
+    );
+    if (download.evaluate().isNotEmpty) {
+      ui.stage = '${coin.identifier}: download the Sapling parameters';
+      await ui.tap(download);
+    }
     await ui.waitFor(
       find.byType(NewWalletRecoveryPhraseView),
       description: 'generated recovery phrase',

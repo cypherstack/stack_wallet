@@ -14,6 +14,7 @@ const _walletStages = {
   'select and name',
   'default options',
   'generate',
+  'download the Sapling parameters',
   'confirm recovery phrase',
   'open created wallet',
   'recovery identity',

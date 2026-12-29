@@ -174,6 +174,34 @@ void main() {
       );
     });
 
+    test("follows the recipients of its send form (Zcash)", () async {
+      final wallet = FakeZcashWallet();
+      final (_, container) = feesOf(wallet);
+      List<String>? recipients;
+      final fees = SendFeeRates(
+        container.read,
+        walletId: wallet.walletId,
+        isToken: false,
+        zcashRecipients: () => recipients,
+      );
+      Future<Amount> fee(SendFeeRates fees) => fees.estimate(
+        container.read,
+        FeeRateType.average,
+        amount: _btc(100000),
+      );
+      await fee(fees);
+      recipients = ["t1PKtYdJJHhc3Pxowmznkg7vdTwnhEsCvR4"];
+      await fee(fees);
+      recipients = [...recipients, ""];
+      await fee(fees.refreshed());
+
+      expect(wallet.feeRecipients, [
+        null,
+        ["t1PKtYdJJHhc3Pxowmznkg7vdTwnhEsCvR4"],
+        ["t1PKtYdJJHhc3Pxowmznkg7vdTwnhEsCvR4", ""],
+      ]);
+    });
+
     test("follows the private balance (Spark)", () async {
       final wallet = FakeFiroWallet();
       final (fees, container) = feesOf(wallet);

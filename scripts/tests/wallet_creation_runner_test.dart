@@ -294,6 +294,22 @@ void main() {
     skip: Platform.isWindows ? 'POSIX subprocess signal test' : false,
   );
 
+  test(
+    'a Zcash creation stalled in the parameter download reports that stage',
+    () async {
+      final suite = runner(mode: 'stall', timeout: const Duration(seconds: 3));
+      expect(
+        await suite.run(options(['--device', 'linux', '--coin', 'zcash'])),
+        1,
+      );
+      expect(
+        suite.results.first['last_stage'],
+        'zcash: download the Sapling parameters',
+      );
+    },
+    skip: Platform.isWindows ? 'POSIX subprocess signal test' : false,
+  );
+
   test('interruption stops the case and writes its report '
       'without starting another coin', () async {
     final suite = runner(mode: 'stall', timeout: const Duration(seconds: 10));
@@ -390,6 +406,10 @@ Future<void> main(List<String> arguments) async {
   })}\n', mode: FileMode.append);
   stdout.writeln('FAKE_RECOVERY_DATA_NOT_FOR_REPORT');
   stdout.writeln('WALLET_CREATION_STAGE $coin: generate');
+  if (coin == 'zcash') {
+    stdout.writeln(
+        'WALLET_CREATION_STAGE zcash: download the Sapling parameters');
+  }
   stdout.writeln('WALLET_CREATION_STAGE bitcoin: FAKE_RECOVERY_DATA_NOT_FOR_REPORT');
   if (env['FIXTURE_MODE'] == 'stall') {
     ProcessSignal.sigterm.watch().listen((_) {});

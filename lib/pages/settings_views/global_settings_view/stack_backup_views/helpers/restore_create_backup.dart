@@ -12,6 +12,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bip39/bip39.dart' as bip39;
 import 'package:drift/drift.dart';
 import 'package:flutter/material.dart';
 import 'package:isar_community/isar.dart';
@@ -42,6 +43,7 @@ import '../../../../../services/trade_notes_service.dart';
 import '../../../../../services/trade_sent_from_stack_service.dart';
 import '../../../../../services/trade_service.dart';
 import '../../../../../services/wallets.dart';
+import '../../../../../services/zcash_sapling_parameters.dart';
 import '../../../../../utilities/enums/backup_frequency_type.dart';
 import '../../../../../utilities/enums/stack_restoring_status.dart';
 import '../../../../../utilities/enums/sync_type_enum.dart';
@@ -373,6 +375,34 @@ abstract class SWB {
     return backupJson;
   }
 
+  /// Writes the transaction notes in [walletbackup] for [walletId].
+  static Future<void> _restoreNotes(
+    dynamic walletbackup,
+    String walletId,
+  ) async {
+    final notesMap = Map<String, String>.from(
+      walletbackup["notes"] as Map? ?? {},
+    );
+    final List<TransactionNote> notes = [];
+
+    for (final key in notesMap.keys) {
+      if (notesMap[key] != null && notesMap[key]!.isNotEmpty) {
+        notes.add(
+          TransactionNote(walletId: walletId, txid: key, value: notesMap[key]!),
+        );
+      }
+    }
+
+    if (notes.isNotEmpty) {
+      await MainDB.instance.isar.writeTxn(() async {
+        await MainDB.instance.isar.transactionNotes.putAll(notes);
+      });
+    }
+  }
+
+  @visibleForTesting
+  static const restoreWalletForTesting = _asyncRestore;
+
   static Future<bool> _asyncRestore(
     Tuple2<dynamic, WalletInfo> tuple,
     Prefs prefs,
@@ -462,8 +492,18 @@ abstract class SWB {
         );
 
         await MainDB.instance.isar.writeTxn(() async {
-          await MainDB.instance.isar.frostWalletInfo.put(frostInfo);
+          // One that is restored again has its row already.
+          await MainDB.instance.isar.frostWalletInfo.putByWalletId(frostInfo);
         });
+      }
+
+      // A Zcash wallet that is made is kept, so one that no retry can restore
+      // is not made. Its card shows the phrase.
+      if (info.coin is Zcash &&
+          (info.restoreHeight < 1 || !bip39.validateMnemonic(mnemonic ?? ''))) {
+        throw StateError(
+          'A Zcash wallet is restored from a valid phrase and a block height',
+        );
       }
 
       wallet = await Wallet.create(
@@ -477,6 +517,10 @@ abstract class SWB {
         privateKey: privateKey,
         viewOnlyData: viewOnlyData,
       );
+
+      // Before anything that can fail and is tried again without them: a
+      // rescan does not bring the notes back.
+      await _restoreNotes(walletbackup, info.walletId);
 
       switch (wallet) {
         case EpiccashWallet():
@@ -500,6 +544,30 @@ abstract class SWB {
           break;
 
         case ZcashWallet():
+          // The wallet is kept from here on, also when the rest fails, as a
+          // wallet that is not verified is deleted once the restore ends. If
+          // its card does not try again, it syncs from its birthday when it
+          // is opened.
+          try {
+            await wallet.info.setMnemonicVerified(isar: MainDB.instance.isar);
+          } catch (_) {
+            // Set already.
+          }
+          uiState?.update(
+            walletId: info.walletId,
+            restoringStatus: StackRestoringStatus.restoring,
+            wallet: wallet,
+          );
+          // No Zcash wallet is restored without the Sapling parameters. The
+          // restore view asks for them first. Without them, as when the user
+          // declined the download or the files were deleted since, the
+          // wallet's card says so and retries.
+          if (!await ZcashSaplingParameters.instance.isInstalled()) {
+            throw StateError(
+              'A Zcash wallet is restored once the Sapling parameters are on '
+              'this device',
+            );
+          }
           await wallet.init(isRestore: true);
           break;
 
@@ -535,34 +603,6 @@ abstract class SWB {
         restoringStatus: StackRestoringStatus.restoring,
         wallet: wallet,
       );
-
-      if (_shouldCancelRestore) {
-        return false;
-      }
-
-      // restore notes
-      final notesMap = Map<String, String>.from(
-        walletbackup["notes"] as Map? ?? {},
-      );
-      final List<TransactionNote> notes = [];
-
-      for (final key in notesMap.keys) {
-        if (notesMap[key] != null && notesMap[key]!.isNotEmpty) {
-          notes.add(
-            TransactionNote(
-              walletId: info.walletId,
-              txid: key,
-              value: notesMap[key]!,
-            ),
-          );
-        }
-      }
-
-      if (notes.isNotEmpty) {
-        await MainDB.instance.isar.writeTxn(() async {
-          await MainDB.instance.isar.transactionNotes.putAll(notes);
-        });
-      }
 
       if (_shouldCancelRestore) {
         return false;
@@ -854,6 +894,7 @@ abstract class SWB {
           stackTrace: s,
         );
       }
+      uiState?.loaded = true;
     }
     return restored;
   }
@@ -945,13 +986,29 @@ abstract class SWB {
 
       if (_shouldCancelRestore) return false;
 
-      managers.add(Tuple2(walletbackup, info));
+      final backedUp = Tuple2<dynamic, WalletInfo>(walletbackup, info);
+      managers.add(backedUp);
 
       walletStates[walletId] = WalletRestoreState(
         coin: coin,
         restoringStatus: StackRestoringStatus.waiting,
         walletId: walletId,
         walletName: walletName,
+        restoreAgain: () async {
+          await _asyncRestore(
+            backedUp,
+            _prefs,
+            nodeService,
+            secureStorageInterface,
+            uiState,
+          );
+          final wallet = uiState!.getWalletRestoreState(walletId).wallet;
+          if (wallet != null) {
+            await Wallets.sharedInstance.loadAfterStackRestore(_prefs, [
+              wallet,
+            ], Util.isDesktop);
+          }
+        },
       );
     }
 
