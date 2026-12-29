@@ -52,16 +52,21 @@ class _DesktopHomeViewState extends ConsumerState<DesktopHomeView> {
   IdleMonitor? _idleMonitor;
 
   void _onIdle() async {
-    final context = myStackViewNavKey.currentContext;
-    if (context != null) {
-      await showDialog<void>(
+    if (!mounted) return;
+    // This view can be replaced under the lock screen. The navigator stays.
+    final navigator = Navigator.of(
+      myStackViewNavKey.currentContext ?? context,
+      rootNavigator: true,
+    );
+    await lockWhileIdle(
+      () => showDialog<bool>(
         barrierDismissible: false,
-        context: context,
+        context: navigator.context,
         useSafeArea: false,
         builder: (context) =>
             const Background(child: Center(child: DesktopUnlockAppDialog())),
-      );
-    }
+      ),
+    );
   }
 
   late AutoLockInfo _autoLockInfo;

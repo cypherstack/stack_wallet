@@ -78,11 +78,12 @@ class _HomeViewState extends ConsumerState<HomeView> {
   IdleMonitor? _idleMonitor;
 
   void _onIdle() async {
-    final context = _key.currentContext;
-    if (context != null) {
-      await Navigator.push(
-        context,
-        RouteGenerator.getRoute(
+    if (!mounted) return;
+    // This view can be replaced under the lock screen. The navigator stays.
+    final navigator = Navigator.of(_key.currentContext ?? context);
+    await lockWhileIdle(
+      () => navigator.push<bool>(
+        RouteGenerator.getRoute<bool>(
           shouldUseMaterialRoute: RouteGenerator.useMaterialPageRoute,
           builder: (_) => const LockscreenView(
             showBackButton: false,
@@ -96,8 +97,8 @@ class _HomeViewState extends ConsumerState<HomeView> {
           ),
           settings: const RouteSettings(name: "/unlockTimedOutAppScreen"),
         ),
-      );
-    }
+      ),
+    );
   }
 
   late AutoLockInfo _autoLockInfo;

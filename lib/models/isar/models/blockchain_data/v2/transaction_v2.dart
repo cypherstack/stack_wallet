@@ -91,6 +91,10 @@ class TransactionV2 implements WalletTransaction {
   @ignore
   String? get memo => _getFromOtherData(key: TxV2OdKeys.memo) as String?;
 
+  /// A send that no block holds and none can any more.
+  @ignore
+  bool get isExpired => _getFromOtherData(key: TxV2OdKeys.isExpired) == true;
+
   @ignore
   int? get size => _getFromOtherData(key: TxV2OdKeys.size) as int?;
 
@@ -267,6 +271,10 @@ class TransactionV2 implements WalletTransaction {
         "/"
         "${(isCoinbase() ? minCoinbaseConfirms : minConfirms)}"
         ")";
+
+    if (isExpired) {
+      return "Expired";
+    }
 
     if (subType == TransactionSubType.cashFusion ||
         subType == TransactionSubType.mint ||
@@ -487,4 +495,5 @@ abstract final class TxV2OdKeys {
   static const grinPaymentProofLogId = "grinPaymentProofLogId";
   static const counterpartyAddress = "counterpartyAddress";
   static const isReverted = "isReverted";
+  static const isExpired = "isExpired";
 }
