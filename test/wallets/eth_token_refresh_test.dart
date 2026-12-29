@@ -8,6 +8,7 @@ import 'package:stackwallet/services/event_bus/global_event_bus.dart';
 import 'package:stackwallet/utilities/default_eth_tokens.dart';
 import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
+import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/impl/ethereum_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/sub_wallets/eth_token_wallet.dart';
 
@@ -80,6 +81,13 @@ class _TestEthTokenWallet extends EthTokenWallet {
 
   @override
   String get walletId => 'eth-wallet';
+
+  @override
+  late final WalletInfo info = WalletInfo.createNew(
+    coin: cryptoCurrency,
+    name: 'Test wallet',
+    walletIdOverride: walletId,
+  );
 
   final transactionStarted = <Completer<void>>[];
   final balanceStarted = <Completer<void>>[];

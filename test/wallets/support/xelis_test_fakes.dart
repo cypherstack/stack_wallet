@@ -7,6 +7,7 @@ import 'package:stackwallet/utilities/enums/sync_type_enum.dart';
 import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
 import 'package:stackwallet/utilities/prefs.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
+import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/wallet/impl/xelis_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/wl_gen/interfaces/lib_xelis_interface.dart';
@@ -79,6 +80,14 @@ class TestWallet extends XelisWallet {
     : super(CryptoCurrencyNetwork.test, native: native) {
     wallet = const OpaqueXelisWallet(Object());
   }
+
+  @override
+  late final WalletInfo info = WalletInfo.createNew(
+    coin: cryptoCurrency,
+    name: 'Test wallet',
+    walletIdOverride: 'review-test',
+  );
+
   @override
   Future<void> refresh({int? topoheight}) async {}
 }
