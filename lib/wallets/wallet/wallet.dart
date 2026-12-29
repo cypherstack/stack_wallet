@@ -27,6 +27,7 @@ import '../crypto_currency/crypto_currency.dart';
 import '../isar/models/wallet_info.dart';
 import '../models/tx_data.dart';
 import 'impl/banano_wallet.dart';
+import 'impl/bdlxs_wallet.dart';
 import 'impl/bitcoin_frost_wallet.dart';
 import 'impl/bitcoin_wallet.dart';
 import 'impl/bitcoincash_wallet.dart';
@@ -360,6 +361,9 @@ abstract class Wallet<T extends CryptoCurrency> {
     switch (walletInfo.coin.runtimeType) {
       case const (Banano):
         return BananoWallet(net);
+
+      case const (Bdlxs):
+        return BdlxsWallet(net);
 
       case const (Bitcoin):
         return BitcoinWallet(net);
