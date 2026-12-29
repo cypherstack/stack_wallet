@@ -31,6 +31,8 @@ import '../../../services/transaction_notification_tracker.dart';
 import '../../../services/wallets.dart';
 import '../../../themes/stack_colors.dart';
 import '../../../utilities/address_utils.dart';
+import '../../../utilities/amount/amount.dart';
+import '../../../utilities/amount/amount_formatter.dart';
 import '../../../utilities/assets.dart';
 import '../../../utilities/clipboard_interface.dart';
 import '../../../utilities/constants.dart';
@@ -45,8 +47,10 @@ import '../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../wallets/wallet/impl/grin_wallet.dart';
 import '../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../wallets/wallet/impl/xelis_wallet.dart';
+import '../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../wallets/wallet/intermediate/external_wallet.dart';
+import '../../../wallets/wallet/intermediate/zcash_send.dart';
 import '../../../wallets/wallet/supporting/epiccash_wallet_info_extension.dart';
 import '../../../wallets/wallet/supporting/mimblewimblecoin_wallet_info_extension.dart';
 import '../../../wallets/wallet/wallet.dart';
@@ -210,6 +214,21 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
     );
   }
 
+  /// A Zcash restore saves its scan state as it goes, so it stops before its
+  /// files are deleted. They are deleted even if stopping it fails.
+  Future<void> _stopZcash(Wallet? wallet) async {
+    if (wallet is! ZcashWallet) return;
+    try {
+      await wallet.exit();
+    } catch (e, s) {
+      Logging.instance.e(
+        "Stopping a Zcash restore failed",
+        error: e,
+        stackTrace: s,
+      );
+    }
+  }
+
   Future<void> attemptRestore() async {
     if (_formKey.currentState!.validate()) {
       if (mounted) setState(() => _hideSeedWords = true);
@@ -308,16 +327,30 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
 
                     if (mounted) setState(() => _hideSeedWords = false);
 
-                    await ref
-                        .read(pWallets)
-                        .deleteWallet(info, ref.read(secureStoreProvider));
+                    final wallets = ref.read(pWallets);
+                    final secureStore = ref.read(secureStoreProvider);
+                    final cancelled = restored;
+                    await _stopZcash(cancelled);
+
+                    try {
+                      await wallets.deleteWallet(info, secureStore);
+                    } catch (e, s) {
+                      // The next start finishes it.
+                      Logging.instance.e(
+                        "Deleting a cancelled restore failed",
+                        error: e,
+                        stackTrace: s,
+                      );
+                    }
 
                     // Stop the cancelled restore's network work now: its
-                    // recover() fails and the wallet is never added.
-                    final cancelled = restored;
-                    if (cancelled is ElectrumXInterface) {
-                      await cancelled.electrumXClient.closeAdapter();
+                    // recover() fails and the wallet is never added. The
+                    // wallet may have been made while its files were deleted.
+                    final made = restored;
+                    if (made is ElectrumXInterface) {
+                      await made.electrumXClient.closeAdapter();
                     }
+                    if (!identical(made, cancelled)) await _stopZcash(made);
                   },
                 );
               },
@@ -370,6 +403,10 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
               break;
 
             case GrinWallet():
+              await wallet.init(isRestore: true);
+              break;
+
+            case ZcashWallet():
               await wallet.init(isRestore: true);
               break;
 
@@ -465,6 +502,9 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
             await WakelockPlus.disable();
           }
 
+          // Before the failure dialog's Ok deletes its files.
+          await _stopZcash(restored);
+
           // if (e is HiveError &&
           //     e.message == "Box has already been closed.") {
           //   // restore was cancelled
@@ -484,7 +524,20 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
               barrierDismissible: true,
               builder: (context) {
                 return RestoreFailedDialog(
-                  errorMessage: e.toString(),
+                  errorMessage: widget.coin is Zcash
+                      // In words for the user, its amounts as the wallet's
+                      // are shown.
+                      ? zcashErrorText(
+                          e,
+                          (zatoshis) => ref
+                              .read(pAmountFormatter(widget.coin))
+                              .format(
+                                zatoshis.toAmountAsRaw(
+                                  fractionDigits: widget.coin.fractionDigits,
+                                ),
+                              ),
+                        )
+                      : e.toString(),
                   walletId: info.walletId,
                   walletName: info.name,
                 );
@@ -500,6 +553,10 @@ class _RestoreWalletViewState extends ConsumerState<RestoreWalletView> {
           if (unused is ElectrumXInterface &&
               !Wallets.sharedInstance.wallets.contains(unused)) {
             await unused.electrumXClient.closeAdapter();
+          }
+          // Nor its connection to a Zcash node.
+          if (!Wallets.sharedInstance.wallets.contains(unused)) {
+            await _stopZcash(unused);
           }
         }
 

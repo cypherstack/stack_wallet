@@ -29,6 +29,7 @@ import '../../../../../wallets/wallet/impl/epiccash_wallet.dart';
 import '../../../../../wallets/wallet/impl/grin_wallet.dart';
 import '../../../../../wallets/wallet/impl/mimblewimblecoin_wallet.dart';
 import '../../../../../wallets/wallet/impl/xelis_wallet.dart';
+import '../../../../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../../../../wallets/wallet/intermediate/cryptonote_wallet.dart';
 import '../../../../../widgets/loading_indicator.dart';
 import '../../../../../widgets/rounded_container.dart';
@@ -77,6 +78,10 @@ class _RestoringWalletCardState extends ConsumerState<RestoringWalletCard> {
           break;
 
         case GrinWallet():
+          await wallet.init(isRestore: true);
+          break;
+
+        case ZcashWallet():
           await wallet.init(isRestore: true);
           break;
 

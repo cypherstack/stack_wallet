@@ -928,6 +928,74 @@ void main() {
     expect(tests, 1);
     expect(node().isPrimary, true);
   });
+
+  // A Zcash node whose scheme and SSL setting disagree is refused.
+  testWidgets('a scheme in a Zcash node address sets SSL and locks it', (
+    tester,
+  ) async {
+    coin = Zcash(CryptoCurrencyNetwork.main);
+    // Saved with a scheme that disagrees with its SSL setting.
+    await nodes.save(
+      makeNode('custom-node').copyWith(
+        host: 'https://node.example',
+        useSSL: false,
+        loginName: null,
+        trusted: null,
+      ),
+      null,
+      false,
+    );
+    bool? testedSSL;
+    await pump(
+      tester,
+      AddEditNodeView(
+        viewType: AddEditNodeViewType.edit,
+        coin: coin,
+        nodeId: 'custom-node',
+        routeOnSuccessOrDelete: '/',
+      ),
+      testConnection:
+          ({
+            required context,
+            required nodeFormData,
+            required cryptoCurrency,
+            onSuccess,
+          }) async {
+            testedSSL = nodeFormData.useSSL;
+            return false;
+          },
+    );
+    Checkbox ssl() => tester.widget<Checkbox>(
+      find.descendant(
+        of: find.ancestor(of: find.text('Use SSL'), matching: find.byType(Row)),
+        matching: find.byType(Checkbox),
+      ),
+    );
+    final host = find.byKey(const Key('addCustomNodeNodeAddressFieldKey'));
+
+    expect([ssl().value, ssl().onChanged], [true, isNull]);
+
+    await tester.enterText(host, 'http://node.example');
+    await tester.pumpAndSettle();
+    expect([ssl().value, ssl().onChanged], [false, isNull]);
+    await tester.tap(find.text('Test connection'));
+    await tester.pumpAndSettle();
+    expect(testedSSL, isFalse);
+
+    // As it is typed on a phone, or pasted with a space before it.
+    for (final typed in ['Https://node.example', ' HTTPS://node.example']) {
+      await tester.enterText(host, 'http://node.example');
+      await tester.pumpAndSettle();
+      await tester.enterText(host, typed);
+      await tester.pumpAndSettle();
+      expect([ssl().value, ssl().onChanged], [true, isNull], reason: typed);
+    }
+
+    // Without a scheme, the setting is the user's.
+    await tester.enterText(host, 'node.example');
+    await tester.pumpAndSettle();
+    expect(ssl().onChanged, isNotNull);
+  });
 }
 
 const changedDuringTest = 'The node changed during the test. Please try again.';

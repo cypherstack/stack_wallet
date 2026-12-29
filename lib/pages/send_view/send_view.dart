@@ -48,6 +48,7 @@ import '../../utilities/extensions/extensions.dart';
 import '../../utilities/logger.dart';
 import '../../utilities/prefs.dart';
 import '../../utilities/route_presentation.dart';
+import '../../utilities/send_failure_text.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
@@ -55,7 +56,6 @@ import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
 import '../../wallets/wallet/impl/salvium_wallet.dart';
-import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../wallets/wallet/wallet.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/coin_control_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/mweb_interface.dart';
@@ -85,6 +85,7 @@ import '../slatepack/slatepack_send_flow.dart';
 import 'confirm_transaction_view.dart';
 import 'send_form/address.dart';
 import 'sub_widgets/building_transaction_dialog.dart';
+import 'sub_widgets/building_transaction_route.dart';
 import 'sub_widgets/dual_balance_selection_sheet.dart';
 import 'sub_widgets/multi_recipient.dart';
 import 'sub_widgets/transaction_fee_selection_sheet.dart';
@@ -428,7 +429,9 @@ class _SendViewState extends ConsumerState<SendView>
             coinControlEnabled &&
             selectedUTXOs.isEmpty)) {
       // confirm send all
-      if (recipientIndexes == null && amount == availableBalance) {
+      if (recipientIndexes == null &&
+          amount == availableBalance &&
+          (coin is! Zcash || zcashSendAll)) {
         bool? shouldSendAll;
         if (mounted) {
           shouldSendAll = await showDialog<bool>(
@@ -438,7 +441,9 @@ class _SendViewState extends ConsumerState<SendView>
             builder: (context) {
               return StackDialog(
                 title: "Confirm send all",
-                message: "You are about to send your entire balance. Would you like to continue?",
+                message: coin is Zcash
+                    ? "The network fee will be deducted from the amount the recipient gets. Send your entire balance?"
+                    : "You are about to send your entire balance. Would you like to continue?",
                 leftButton: TextButton(
                   style: Theme.of(context)
                       .extension<StackColors>()!
@@ -477,36 +482,15 @@ class _SendViewState extends ConsumerState<SendView>
       }
     }
 
-    bool wasCancelled = false;
+    if (!mounted) return;
+    final building = BuildingTransactionRoute.show(
+      context,
+      wallet: wallet,
+      isSpark:
+          wallet is FiroWallet &&
+          ref.read(publicPrivateBalanceStateProvider) == BalanceType.private,
+    );
     try {
-      if (mounted) {
-        unawaited(
-          showDialog<void>(
-            context: context,
-            useSafeArea: false,
-            barrierDismissible: false,
-            builder: (context) {
-              return BuildingTransactionDialog(
-                coin: wallet.info.coin,
-                isSpark:
-                    wallet is FiroWallet &&
-                    ref.read(publicPrivateBalanceStateProvider.state).state ==
-                        BalanceType.private,
-                progress: wallet is ZcashWallet
-                    ? wallet.preparationProgress
-                    : null,
-                onCancel: () {
-                  wasCancelled = true;
-                  if (wallet is ZcashWallet) wallet.cancelPreparation();
-
-                  Navigator.of(context).pop();
-                },
-              );
-            },
-          ),
-        );
-      }
-
       final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
 
       Future<TxData> txDataFuture;
@@ -647,6 +631,7 @@ class _SendViewState extends ConsumerState<SendView>
         txDataFuture = wallet.prepareSend(
           txData: TxData(
             xelisSendAll: coin is Xelis && _xelisSendAll,
+            zcashSendAll: zcashSendAll && recipientIndexes == null,
             recipients:
                 multiRecipients?.toTxRecipients(wallet.cryptoCurrency) ??
                 [
@@ -680,12 +665,12 @@ class _SendViewState extends ConsumerState<SendView>
 
       TxData txData = results.first as TxData;
 
-      if (wasCancelled || !mounted) {
+      if (!await building.close()) {
         await wallet.cancelSend(txData: txData);
         return;
       }
 
-      if (!wasCancelled && mounted) {
+      if (mounted) {
         if (isPaynymSend) {
           txData = txData.copyWith(
             paynymAccountLite: widget.accountLite!,
@@ -697,9 +682,6 @@ class _SendViewState extends ConsumerState<SendView>
           txData = txData.copyWith(note: noteController.text);
           txData = txData.copyWith(noteOnChain: onChainNoteController.text);
         }
-
-        // pop building dialog
-        Navigator.of(context, rootNavigator: true).pop();
 
         unawaited(
           Navigator.of(context).push(
@@ -725,10 +707,7 @@ class _SendViewState extends ConsumerState<SendView>
       }
     } catch (e, s) {
       Logging.instance.e("$e\n$s", error: e, stackTrace: s);
-      if (mounted && !wasCancelled) {
-        // pop building dialog
-        Navigator.of(context, rootNavigator: true).pop();
-
+      if (await building.close() && mounted) {
         unawaited(
           showDialog<dynamic>(
             context: context,
@@ -737,7 +716,11 @@ class _SendViewState extends ConsumerState<SendView>
             builder: (context) {
               return StackDialog(
                 title: "Transaction failed",
-                message: e.toString(),
+                message: sendFailureText(
+                  coin,
+                  e,
+                  ref.read(pAmountFormatter(coin)),
+                ),
                 rightButton: TextButton(
                   style: Theme.of(context)
                       .extension<StackColors>()!
@@ -818,6 +801,7 @@ class _SendViewState extends ConsumerState<SendView>
         .formatEditable(amount);
     _cryptoAmountChanged();
     _xelisSendAll = coin is Xelis;
+    zcashSendAll = coin is Zcash;
   }
 
   @override
@@ -1119,6 +1103,10 @@ class _SendViewState extends ConsumerState<SendView>
 
                                         return GestureDetector(
                                           onTap: () {
+                                            if (coin is Zcash) {
+                                              _sendAllTapped(false);
+                                              return;
+                                            }
                                             cryptoAmountController.text = ref
                                                 .read(pAmountFormatter(coin))
                                                 .formatEditable(amount);
@@ -1351,7 +1339,8 @@ class _SendViewState extends ConsumerState<SendView>
                                 ),
                               ),
                             const SizedBox(height: 10),
-                            if (hasOptionalMemo || isValidSparkAddress)
+                            if ((hasOptionalMemo && !hidesMemo) ||
+                                isValidSparkAddress)
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(
                                   Constants.size.circularBorderRadius,
@@ -1446,6 +1435,7 @@ class _SendViewState extends ConsumerState<SendView>
                               ),
                             if (isMemoTooLong)
                               FieldErrorText(memoTooLongMessage),
+                            if (isMemoRefused) FieldErrorText(memoRefusal),
                             if (opReturnData != null &&
                                 sendToAddress != null &&
                                 sendToAddress!.isNotEmpty &&

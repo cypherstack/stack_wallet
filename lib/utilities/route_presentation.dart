@@ -70,6 +70,25 @@ Future<bool> dismissCurrentAwareDialogRoute({
   return true;
 }
 
+/// Shows a dialog that the user cannot close, over work whose result is shown
+/// next. What this returns closes it, as [dismissCurrentAwareDialogRoute] does.
+Future<bool> Function() showCurrentAwareDialog({
+  required BuildContext context,
+  required WidgetBuilder builder,
+}) {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final route = CurrentAwareDialogRoute<void>(
+    context: context,
+    barrierDismissible: false,
+    useSafeArea: false,
+    themes: InheritedTheme.capture(from: context, to: navigator.context),
+    builder: builder,
+  );
+  unawaited(navigator.push(route));
+  return () =>
+      dismissCurrentAwareDialogRoute(navigator: navigator, route: route);
+}
+
 /// Completes with true after [route] has finished appearing, or false if the
 /// route was popped/disposed before finishing its entrance transition.
 ///

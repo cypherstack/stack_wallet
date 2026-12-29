@@ -40,6 +40,9 @@ import '../../utilities/amount/fee_rate_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/enums/slatepack_method.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/route_presentation.dart';
+import '../../utilities/send_failure_text.dart';
+import '../../utilities/send_records.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/crypto_currency/crypto_currency.dart';
@@ -50,6 +53,7 @@ import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/firo_wallet.dart';
 import '../../wallets/wallet/impl/solana_wallet.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../wallets/wallet/supporting/grin/grin_errors.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/ordinals_interface.dart';
 import '../../wallets/wallet/wallet_mixin_interfaces/paynym_interface.dart';
@@ -172,32 +176,12 @@ class _ConfirmTransactionViewState
     final coin = wallet.info.coin;
 
     final sendProgressController = ProgressAndSuccessController();
-    var isSendingDialogOpen = true;
-
-    void closeSendingDialog() {
-      if (!context.mounted || !isSendingDialogOpen) {
-        return;
-      }
-      final navigator = Navigator.of(context, rootNavigator: true);
-      if (navigator.canPop()) {
-        navigator.pop();
-      }
-      isSendingDialogOpen = false;
-    }
-
-    unawaited(
-      showDialog<dynamic>(
-        context: context,
-        useRootNavigator: true,
-        useSafeArea: false,
-        barrierDismissible: false,
-        builder: (context) {
-          return SendingTransactionDialog(
-            coin: coin,
-            controller: sendProgressController,
-          );
-        },
-      ).whenComplete(() => isSendingDialogOpen = false),
+    final closeSendingDialog = showCurrentAwareDialog(
+      context: context,
+      builder: (_) => SendingTransactionDialog(
+        coin: coin,
+        controller: sendProgressController,
+      ),
     );
 
     final time = Future<dynamic>.delayed(const Duration(milliseconds: 2500));
@@ -206,6 +190,14 @@ class _ConfirmTransactionViewState
     Future<TxData> txDataFuture;
 
     final note = noteController.text;
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final db = ref.read(mainDBProvider);
+    Future<bool> saveNotes(Iterable<String> txids) => saveSendRecords([
+      for (final txid in txids)
+        () => db.putTransactionNote(
+          TransactionNote(walletId: walletId, txid: txid, value: note),
+        ),
+    ]);
 
     try {
       if (widget.isTokenTx) {
@@ -273,18 +265,11 @@ class _ConfirmTransactionViewState
       } else {
         txids.addAll(confirmedTx.txids);
       }
-      if (coin is! Ethereum) {
+      if (coin is! Ethereum && mounted) {
         ref.refresh(desktopUseUTXOs);
       }
 
-      // save note
-      for (final txid in txids) {
-        await ref
-            .read(mainDBProvider)
-            .putTransactionNote(
-              TransactionNote(walletId: walletId, txid: txid, value: note),
-            );
-      }
+      final saved = await saveNotes(txids);
 
       if (widget.isTokenTx) {
         if (wallet is SolanaWallet) {
@@ -296,11 +281,11 @@ class _ConfirmTransactionViewState
         unawaited(wallet.refresh());
       }
 
-      closeSendingDialog();
+      final canShowResult = await closeSendingDialog();
 
       widget.onSuccess.call();
 
-      if (context.mounted) {
+      if (canShowResult && context.mounted) {
         if (widget.onSuccessInsteadOfRouteOnSuccess == null) {
           Navigator.of(context)
               .popUntil(ModalRoute.withName(routeOnSuccessName));
@@ -308,10 +293,10 @@ class _ConfirmTransactionViewState
           widget.onSuccessInsteadOfRouteOnSuccess!.call();
         }
       }
+      if (!saved) warnSendRecordsNotSaved(navigator);
     } on BadHttpAddressException catch (_) {
-      if (context.mounted) {
-        // pop building dialog
-        closeSendingDialog();
+      // pop sending dialog
+      if (await closeSendingDialog() && context.mounted) {
         unawaited(
           showFloatingFlushBar(
             type: FlushBarType.warning,
@@ -345,12 +330,12 @@ class _ConfirmTransactionViewState
             // The finalized transaction remains available in wallet history.
           }
         }
-        closeSendingDialog();
-        if (context.mounted) {
+        final canShowResult = await closeSendingDialog();
+        if (canShowResult && context.mounted) {
           await SlatepackImportFlow.notPosted(context, wallet, slateId);
         }
         widget.onSuccess.call();
-        if (context.mounted) {
+        if (canShowResult && context.mounted) {
           if (widget.onSuccessInsteadOfRouteOnSuccess == null) {
             Navigator.of(context)
                 .popUntil(ModalRoute.withName(routeOnSuccessName));
@@ -361,12 +346,21 @@ class _ConfirmTransactionViewState
         return;
       }
 
-      const message = "Broadcast transaction failed";
+      // The node did not answer: the send may have left, and the wallet
+      // sends it again as it syncs. It keeps its note, as a send does.
+      final unanswered = e is ZcashSendUnansweredException;
+      final message = unanswered
+          ? "Transaction may have been sent"
+          : "Broadcast transaction failed";
       Logging.instance.e(message, error: e, stackTrace: s);
+      final saved = !unanswered || await saveNotes(widget.txData.txids);
+      if (unanswered) unawaited(wallet.refresh());
       // pop sending dialog
-      if (context.mounted) {
-        closeSendingDialog();
-
+      if (await closeSendingDialog() && context.mounted) {
+        final text = [
+          sendFailureText(coin, e, ref.read(pAmountFormatter(coin))),
+          if (!saved) sendRecordsNotSaved,
+        ].join("\n\n");
         await showDialog<void>(
           context: context,
           useSafeArea: false,
@@ -386,7 +380,7 @@ class _ConfirmTransactionViewState
                       Flexible(
                         child: SingleChildScrollView(
                           child: SelectableText(
-                            e.toString(),
+                            text,
                             style: STextStyles.smallMed14(context),
                           ),
                         ),
@@ -411,7 +405,7 @@ class _ConfirmTransactionViewState
             } else {
               return StackDialog(
                 title: message,
-                message: e.toString(),
+                message: text,
                 rightButton: TextButton(
                   style: Theme.of(context)
                       .extension<StackColors>()!
@@ -436,6 +430,20 @@ class _ConfirmTransactionViewState
         // be, so it goes back to the send form to be reviewed again.
         if (e is GrinWalletException && e.termsChanged && context.mounted) {
           Navigator.of(context).pop();
+        }
+        // A send that may have left is not one to make again. The form it
+        // came from is cleared and this view closes, as after one that was
+        // sent: the wallet submits it again itself.
+        if (unanswered) {
+          widget.onSuccess.call();
+          if (context.mounted) {
+            if (widget.onSuccessInsteadOfRouteOnSuccess == null) {
+              Navigator.of(context)
+                  .popUntil(ModalRoute.withName(routeOnSuccessName));
+            } else {
+              widget.onSuccessInsteadOfRouteOnSuccess!.call();
+            }
+          }
         }
       }
     }
@@ -578,6 +586,9 @@ class _ConfirmTransactionViewState
       clearnetAck: _clearnetAck,
       plaintextAck: _plaintextAck,
     );
+
+    // What the recipient reads with a Zcash payment, where the send has one.
+    final memo = coin is Zcash ? widget.txData.memo ?? "" : "";
 
     return ConditionalParent(
       condition: !isDesktop,
@@ -793,6 +804,22 @@ class _ConfirmTransactionViewState
                           const SizedBox(height: 4),
                           SelectableText(
                             feeRate,
+                            style: STextStyles.itemSubtitle12(context),
+                          ),
+                        ],
+                      ),
+                    ),
+                  if (memo.isNotEmpty) const SizedBox(height: 12),
+                  if (memo.isNotEmpty)
+                    RoundedWhiteContainer(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text("Memo", style: STextStyles.smallMed12(context)),
+                          const SizedBox(height: 4),
+                          SelectableText(
+                            memo,
+                            key: const Key("confirmTransactionMemo"),
                             style: STextStyles.itemSubtitle12(context),
                           ),
                         ],
@@ -1127,6 +1154,42 @@ class _ConfirmTransactionViewState
                           ],
                         ),
                       ),
+                      if (memo.isNotEmpty) ...[
+                        Container(
+                          height: 1,
+                          color: Theme.of(context)
+                              .extension<StackColors>()!
+                              .background,
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                "Memo",
+                                style: STextStyles.desktopTextExtraExtraSmall(
+                                  context,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              SelectableText(
+                                memo,
+                                key: const Key("confirmTransactionMemo"),
+                                style:
+                                    STextStyles.desktopTextExtraExtraSmall(
+                                      context,
+                                    ).copyWith(
+                                      color: Theme.of(context)
+                                          .extension<StackColors>()!
+                                          .textDark,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       if (widget.isPaynymTransaction)
                         Container(
                           height: 1,

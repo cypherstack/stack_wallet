@@ -14,11 +14,15 @@ import '../../utilities/amount/amount.dart';
 import '../../utilities/amount/amount_formatter.dart';
 import '../../utilities/constants.dart';
 import '../../utilities/logger.dart';
+import '../../utilities/route_presentation.dart';
+import '../../utilities/send_failure_text.dart';
+import '../../utilities/send_records.dart';
 import '../../utilities/text_styles.dart';
 import '../../utilities/util.dart';
 import '../../wallets/isar/providers/wallet_info_provider.dart';
 import '../../wallets/models/tx_data.dart';
 import '../../wallets/wallet/impl/ethereum_wallet.dart';
+import '../../wallets/wallet/impl/zcash_wallet.dart';
 import '../../wallets/wallet/wallet.dart';
 import '../../widgets/background.dart';
 import '../../widgets/conditional_parent.dart';
@@ -64,6 +68,9 @@ class _ShopInBitConfirmSendViewState
     extends ConsumerState<ShopInBitConfirmSendView> {
   late final String walletId;
   late final String routeOnSuccessName;
+
+  /// Releases a payment this view was closed without sending.
+  late final VoidCallback _release;
   late final int apiTicketId;
 
   final isDesktop = Util.isDesktop;
@@ -73,18 +80,11 @@ class _ShopInBitConfirmSendViewState
     final coin = parentWallet.info.coin;
 
     final sendProgressController = ProgressAndSuccessController();
-
-    unawaited(
-      showDialog<void>(
-        context: context,
-        useSafeArea: false,
-        barrierDismissible: false,
-        builder: (context) {
-          return SendingTransactionDialog(
-            coin: coin,
-            controller: sendProgressController,
-          );
-        },
+    final closeSendingDialog = showCurrentAwareDialog(
+      context: context,
+      builder: (_) => SendingTransactionDialog(
+        coin: coin,
+        controller: sendProgressController,
       ),
     );
 
@@ -93,6 +93,14 @@ class _ShopInBitConfirmSendViewState
     Future<TxData> txidFuture;
 
     final String note = widget.txData.note ?? "";
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final db = ref.read(mainDBProvider);
+    Future<bool> saveRecords(Iterable<String> txids) => saveSendRecords([
+      for (final txid in txids)
+        () => db.putTransactionNote(
+          TransactionNote(walletId: walletId, txid: txid, value: note),
+        ),
+    ]);
 
     try {
       final wallet = widget.tokenContract != null
@@ -112,13 +120,7 @@ class _ShopInBitConfirmSendViewState
       await Future<void>.delayed(const Duration(seconds: 5));
 
       final confirmedTx = results.first as TxData;
-      for (final txid in confirmedTx.txids) {
-        await ref
-            .read(mainDBProvider)
-            .putTransactionNote(
-              TransactionNote(walletId: walletId, txid: txid, value: note),
-            );
-      }
+      final saved = await saveRecords(confirmedTx.txids);
 
       // The server (and the BTCPay webhook) own ticket + payment state from
       // here, so there's nothing to persist locally; just nudge a refresh so
@@ -128,16 +130,13 @@ class _ShopInBitConfirmSendViewState
       }
 
       // pop back to wallet
-      if (context.mounted) {
+      if (await closeSendingDialog() && context.mounted) {
         final popThroughRouteName = widget.popThroughRouteName;
         if (popThroughRouteName != null) {
           final navigator = Navigator.of(context, rootNavigator: true);
           navigator.popUntil(ModalRoute.withName(popThroughRouteName));
           navigator.pop();
         } else {
-          // pop sending dialog (pushed via showDialog which uses root navigator)
-          Navigator.of(context, rootNavigator: true).pop();
-
           if (Util.isDesktop) {
             // pop the confirm send desktop dialog
             Navigator.of(context, rootNavigator: true).pop();
@@ -147,25 +146,32 @@ class _ShopInBitConfirmSendViewState
               .popUntil(ModalRoute.withName(routeOnSuccessName));
         }
       }
+      if (!saved) warnSendRecordsNotSaved(navigator);
     } catch (e, s) {
       Logging.instance.e(
         "Broadcast transaction failed: ",
         error: e,
         stackTrace: s,
       );
+      // The node did not answer: the send may have left, and the wallet
+      // sends it again as it syncs. It keeps its note, as a send does.
+      final unanswered = e is ZcashSendUnansweredException;
+      final saved = !unanswered || await saveRecords(widget.txData.txids);
 
-      if (context.mounted) {
-        // pop sending dialog (pushed via showDialog which uses root navigator)
-        Navigator.of(context, rootNavigator: true).pop();
-
+      if (await closeSendingDialog() && context.mounted) {
         await showDialog<dynamic>(
           context: context,
           useSafeArea: false,
           barrierDismissible: true,
           builder: (context) {
             return StackDialog(
-              title: "Broadcast transaction failed",
-              message: e.toString(),
+              title: unanswered
+                  ? "Transaction may have been sent"
+                  : "Broadcast transaction failed",
+              message: [
+                sendFailureText(coin, e, ref.read(pAmountFormatter(coin))),
+                if (!saved) sendRecordsNotSaved,
+              ].join("\n\n"),
               rightButton: TextButton(
                 style: Theme.of(context)
                     .extension<StackColors>()!
@@ -258,6 +264,14 @@ class _ShopInBitConfirmSendViewState
     routeOnSuccessName = widget.routeOnSuccessName;
     apiTicketId = widget.apiTicketId;
     super.initState();
+    final wallet = ref.read(pWallets).getWallet(walletId);
+    _release = () => releasePreparedSend(wallet, widget.txData);
+  }
+
+  @override
+  void dispose() {
+    _release();
+    super.dispose();
   }
 
   @override

@@ -8,6 +8,7 @@ import 'package:on_chain/ada/ada.dart';
 import 'package:socks5_proxy/socks.dart';
 
 import '../app_config.dart';
+import '../models/node_model.dart';
 import '../networking/http.dart';
 import '../pages/settings_views/global_settings_view/manage_nodes_views/add_edit_node_view.dart';
 import '../providers/global/prefs_provider.dart';
@@ -20,6 +21,8 @@ import '../wallets/crypto_currency/interfaces/electrumx_currency_interface.dart'
 import '../wallets/crypto_currency/intermediate/cryptonote_currency.dart';
 import '../wallets/crypto_currency/intermediate/nano_currency.dart';
 import '../wallets/wallet/impl/solana_wallet.dart';
+import '../wallets/wallet/impl/zcash_wallet.dart';
+import '../wallets/wallet/intermediate/zcash_account_session.dart';
 import '../wl_gen/interfaces/lib_xelis_interface.dart';
 import '../widgets/tls_certificate_dialog.dart' as electrum_tls;
 import 'connection_check/electrum_connection_check.dart';
@@ -380,6 +383,41 @@ Future<bool> testNodeConnection({
         );
       } catch (_) {
         testPassed = false;
+      }
+      break;
+
+    case Zcash():
+      try {
+        final node = NodeModel(
+          host: formData.host!,
+          port: formData.port!,
+          name: "",
+          id: "",
+          useSSL: formData.useSSL ?? false,
+          enabled: true,
+          coinName: cryptoCurrency.identifier,
+          isFailover: false,
+          isDown: false,
+          torEnabled: formData.netOption!.allowsTor(),
+          clearnetEnabled: formData.netOption!.allowsClear(),
+          isPrimary: false,
+        );
+        final prefs = read(prefsChangeNotifierProvider);
+        final tor = read(pTorService);
+        testPassed = await ZcashAccountSession.answers(
+          node,
+          cryptoCurrency.nativeNetwork,
+          // The way the wallet would take to it.
+          proxy: ZcashWallet.torRoute(
+            node: node,
+            useTor: AppConfig.hasFeature(AppFeature.tor) && prefs.useTor,
+            killSwitch: prefs.torKillSwitch,
+            status: tor.status,
+            proxy: tor.getProxyInfo,
+          ),
+        );
+      } catch (_) {
+        // The wallet would not connect to it.
       }
       break;
   }
