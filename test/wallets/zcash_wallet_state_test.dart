@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stackwallet/utilities/flutter_secure_storage_interface.dart';
+import 'package:stackwallet/wallets/wallet/intermediate/zcash_pending_send_store.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_persistence.dart';
 import 'package:stackwallet/wallets/wallet/intermediate/zcash_wallet_state.dart';
 import 'package:zcash_flutter/zcash_flutter.dart' as zcash;
@@ -28,6 +29,50 @@ void main() {
         network: zcash.ZcashAddressNetwork.mainnet,
         accountFingerprint: fingerprint,
       );
+
+  test(
+    'one database keeps reservations intact across checkpoint reset',
+    () async {
+      final path = '${directory.path}/wallet.db';
+      final store = ZcashEncryptedWalletStateStore(
+        path: path,
+        walletId: 'wallet-1',
+        network: 'main',
+        accountFingerprint: 'account-a',
+        secureStorage: secrets,
+      );
+      final sends = ZcashEncryptedPendingSendStore(
+        path: path,
+        walletId: 'wallet-1',
+        network: 'main',
+        accountFingerprint: 'account-a',
+        secureStorage: secrets,
+      );
+      final txid = '77' * 32;
+      final held = '${'51' * 32}:1';
+      await sends.updateMoves(
+        (moves) => moves[txid] = ZcashMoveRecord(
+          feeZatoshis: 15000,
+          expiryHeight: 120,
+          outpoints: {held},
+          awaitingReply: true,
+        ),
+      );
+      await store.save(
+        ZcashPersistedWalletState(
+          syncState: walletState(),
+          observedChainHeight: 99,
+        ),
+      );
+      expect((await store.load())!.observedChainHeight, 99);
+      await store.reset();
+      expect(await store.load(), isNull);
+      final stillHeld = (await sends.loadMoves())[txid]!;
+      expect(stillHeld.outpoints, {held});
+      expect(stillHeld.awaitingReply, isTrue);
+      expect(await secrets.keys, hasLength(1));
+    },
+  );
 
   test('encrypted state reopens at the persisted birthday', () async {
     final path = '${directory.path}/wallet.db';
