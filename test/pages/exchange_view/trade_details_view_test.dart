@@ -62,6 +62,7 @@ import 'package:stackwallet/utilities/util.dart';
 import 'package:stackwallet/wallets/crypto_currency/crypto_currency.dart';
 import 'package:stackwallet/wallets/isar/providers/wallet_info_provider.dart';
 import 'package:stackwallet/wallets/models/tx_data.dart';
+import 'package:stackwallet/wallets/wallet/impl/zcash_wallet.dart';
 import 'package:stackwallet/wallets/wallet/wallet.dart';
 import 'package:stackwallet/widgets/custom_pin_put/pin_keyboard.dart';
 import 'package:stackwallet/widgets/desktop/desktop_dialog.dart';
@@ -181,6 +182,19 @@ class _FakeRbfBitcoinWallet extends FakeBitcoinWallet {
   @override
   Future<void> refresh() async {
     refreshCalls++;
+  }
+}
+
+class _FakeZcashWallet extends FakeWallet<Zcash> implements ZcashWallet {
+  _FakeZcashWallet(this.memo) : super(Zcash(CryptoCurrencyNetwork.main));
+
+  final String? memo;
+  final memosAsked = <(String, int?)>[];
+
+  @override
+  Future<String?> memoOf(String txid, {int? minedHeight}) async {
+    memosAsked.add((txid, minedHeight));
+    return memo;
   }
 }
 
@@ -1183,4 +1197,71 @@ void main() {
 
     expect(find.text("-0.02000000 FOO"), findsOneWidget);
   });
+
+  for (final desktop in [false, true]) {
+    for (final memo in ['thanks for lunch', null]) {
+      testWidgets('transaction details show the memo of a Zcash transaction '
+          '(desktop=$desktop, memo=$memo)', (tester) async {
+        _setLayoutPlatform(isDesktop: desktop);
+        _useSampleThemesDir();
+
+        final wallet = _FakeZcashWallet(memo);
+        final tx = TransactionV2(
+          walletId: wallet.walletId,
+          blockHash: null,
+          hash: 'hash',
+          txid: 'received',
+          timestamp: 1,
+          height: 5,
+          inputs: [],
+          outputs: [
+            OutputV2.isarCantDoRequiredInDefaultConstructor(
+              scriptPubKeyHex: '',
+              valueStringSats: '1000',
+              addresses: ['u1address'],
+              walletOwns: true,
+            ),
+          ],
+          version: -1,
+          type: TransactionType.incoming,
+          subType: TransactionSubType.none,
+          otherData: jsonEncode({
+            TxV2OdKeys.overrideFee: Amount(
+              rawValue: BigInt.from(10000),
+              fractionDigits: 8,
+            ).toJsonString(),
+          }),
+        );
+
+        await _pump(
+          tester,
+          _trade(payInCurrency: 'ZEC'),
+          home: Scaffold(
+            body: TransactionV2DetailsView(
+              transaction: tx,
+              walletId: wallet.walletId,
+              coin: wallet.cryptoCurrency,
+            ),
+          ),
+          wallets: _Wallets(wallet),
+          overrides: [
+            mainDBProvider.overrideWithValue(_FakeMainDB()),
+            pWalletName(tx.walletId).overrideWithValue('Receiving wallet'),
+            pWalletCoin(tx.walletId).overrideWithValue(wallet.cryptoCurrency),
+            pWalletChainHeight(tx.walletId).overrideWithValue(100),
+            pTransactionNote((walletId: tx.walletId, txid: tx.txid))
+                .overrideWithValue(null),
+          ],
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        // Asked once, when the details are opened, with the height the
+        // transaction was mined at.
+        expect(wallet.memosAsked, [('received', 5)]);
+        expect(find.text('Memo'), memo == null ? findsNothing : findsOneWidget);
+        if (memo != null) expect(find.text(memo), findsOneWidget);
+      });
+    }
+  }
 }
