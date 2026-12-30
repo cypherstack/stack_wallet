@@ -531,9 +531,10 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
     }
 
     loadingCompleter = Completer();
-    // Added before MaterialApp builds, so that didPopRoute below is asked
-    // before the Navigator: the system's back closes the amount keypad
-    // before the screen's own back handling runs.
+    // Added before MaterialApp builds, so that didPopRoute and
+    // didPushRouteInformation below are asked before the Navigator. The
+    // system's back then closes the amount keypad before the screen's own back
+    // handling runs.
     WidgetsBinding.instance.addObserver(this);
     // load locale and prefs
     ref.read(localeServiceChangeNotifierProvider.notifier)
@@ -606,6 +607,10 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
 
   @override
   Future<bool> didPopRoute() async => AmountKeypadHost.dismiss();
+
+  // Android also sends the path of an opened backup file as the name of a page.
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation _) async => true;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) async {

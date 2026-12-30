@@ -272,6 +272,17 @@ void main() {
     expect(nextView, findsOneWidget);
   });
 
+  test("the app handles the path of an opened backup file itself", () async {
+    final app = const MaterialAppWithTheme().createState();
+
+    final isHandled = await (app as WidgetsBindingObserver)
+        .didPushRouteInformation(
+          RouteInformation(uri: Uri.parse("content://files/backup.swb")),
+        );
+
+    expect(isHandled, isTrue);
+  });
+
   for (final (layout, done) in [("mobile", "OK"), ("desktop", "Done")]) {
     testWidgets("a complete restore shows its result ($layout)", (
       tester,
