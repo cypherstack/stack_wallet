@@ -21,6 +21,7 @@ import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/biometrics.dart';
 import '../../utilities/flutter_secure_storage_interface.dart';
+import '../../utilities/route_presentation.dart';
 import '../../utilities/text_styles.dart';
 import '../../widgets/background.dart';
 import '../../widgets/custom_buttons/app_bar_icon_button.dart';
@@ -106,7 +107,8 @@ class _CreatePinViewState extends ConsumerState<CreatePinView> {
                 FocusScope.of(context).unfocus();
                 await Future<void>.delayed(const Duration(milliseconds: 70));
               }
-              if (mounted) {
+              if (context.mounted &&
+                  modalRouteOfUnwatched(context)?.isActive == true) {
                 Navigator.of(context).pop(widget.popOnSuccess);
               }
             },
@@ -276,7 +278,8 @@ class _CreatePinViewState extends ConsumerState<CreatePinView> {
                                 (route) => false,
                               ),
                             );
-                          } else {
+                          } else if (modalRouteOfUnwatched(context)?.isActive ==
+                              true) {
                             Navigator.of(context).pop();
                           }
                         }

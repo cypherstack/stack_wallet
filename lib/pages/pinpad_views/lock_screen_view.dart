@@ -22,6 +22,7 @@ import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/biometrics.dart';
 import '../../utilities/flutter_secure_storage_interface.dart';
+import '../../utilities/route_presentation.dart';
 import '../../utilities/show_loading.dart';
 import '../../utilities/show_node_tor_settings_mismatch.dart';
 import '../../utilities/text_styles.dart';
@@ -132,6 +133,9 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
   }
 
   Future<void> _onUnlock() async {
+    // The back button can close this screen while a PIN is checked.
+    if (!mounted || modalRouteOfUnwatched(context)?.isActive != true) return;
+
     final now = DateTime.now().toUtc();
     ref.read(prefsChangeNotifierProvider).lastUnlocked =
         now.millisecondsSinceEpoch ~/ 1000;
@@ -432,7 +436,8 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
                         const Duration(milliseconds: 70),
                       );
                     }
-                      if (mounted) {
+                    if (mounted &&
+                        modalRouteOfUnwatched(context)?.isActive == true) {
                       Navigator.of(context).pop();
                     }
                   },
