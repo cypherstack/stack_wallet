@@ -62,12 +62,16 @@ class _ForgottenPassphraseRestoreFromSWBState
   bool hidePassword = true;
 
   bool _enableButton = false;
+  bool _isDecrypting = false;
 
   Future<void> restore() async {
+    if (_isDecrypting) return;
+    _isDecrypting = true;
     final String fileToRestore = fileLocationController.text;
     final String passphrase = passwordController.text;
 
     if (!(await File(fileToRestore).exists())) {
+      _isDecrypting = false;
       await showFloatingFlushBar(
         type: FlushBarType.warning,
         message: "Backup file does not exist",
@@ -123,6 +127,7 @@ class _ForgottenPassphraseRestoreFromSWBState
       shouldPop = true;
       Navigator.of(context).pop();
 
+      _isDecrypting = false;
       passwordController.text = "";
 
       if (jsonString == null) {
