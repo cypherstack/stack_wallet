@@ -33,7 +33,8 @@ abstract class PaymentUriFormat {
         "particl" ||
         "namecoin" ||
         "peercoin" ||
-        "fact0rn" => const Bip21UriFormat(),
+        "fact0rn" ||
+        "bdlxs" => const Bip21UriFormat(),
         "firo" => const FiroUriFormat(),
         "bitcoincash" ||
         "bchtest" ||

@@ -69,8 +69,9 @@ void main() {
           .map((line) => jsonDecode(line) as Map<String, dynamic>)
           .toList();
 
-  test('the shared matrix covers the 25 base wallets and excludes FROST', () {
-    expect(defaultWordCounts, hasLength(25));
+  test('the shared matrix covers the 26 base wallets and excludes FROST', () {
+    expect(defaultWordCounts, hasLength(26));
+    expect(defaultWordCounts['bdlxs'], 24);
     expect(
       defaultWordCounts.keys,
       containsAll(['eCash', 'epicCash', 'grin', 'monero', 'solana']),
@@ -269,7 +270,10 @@ void main() {
       final suite = runner(omitCoin: 'xelis');
       expect(await suite.run(options(['--device', 'linux', '--all-coins'])), 1);
       expect(suite.results.first['failure'], 'incomplete_results');
-      expect(suite.results.first['completed_coins'], hasLength(24));
+      expect(
+        suite.results.first['completed_coins'],
+        hasLength(defaultWordCounts.length - 1),
+      );
       expect(await events(), hasLength(1));
     },
   );

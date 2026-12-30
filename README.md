@@ -10,11 +10,12 @@ Stack Wallet is a fully open source cryptocurrency wallet. With an easy to use u
 ## Feature List
 
 Highlights include:
-- 23 Different cryptocurrencies:
+- 27 Different cryptocurrencies:
     - [Bitcoin](https://bitcoin.org/en/)
     - Bitcoin Frost
     - [Bitcoin Cash](https://bch.info/en/)
     - [Banano](https://banano.cc/)
+    - BDLXS (BXL)
     - [Cardano](https://cardano.org/)
     - [Dash](https://www.dash.org/)
     - [Dogecoin](https://dogecoin.com/)
