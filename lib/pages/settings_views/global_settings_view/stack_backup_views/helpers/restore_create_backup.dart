@@ -50,7 +50,6 @@ import '../../../../../utilities/format.dart';
 import '../../../../../utilities/logger.dart';
 import '../../../../../utilities/prefs.dart';
 import '../../../../../utilities/util.dart';
-import '../../../../../wallets/crypto_currency/coins/grin.dart';
 import '../../../../../wallets/crypto_currency/intermediate/frost_currency.dart';
 import '../../../../../wallets/isar/models/frost_wallet_info.dart';
 import '../../../../../wallets/isar/models/wallet_info.dart';
@@ -67,10 +66,25 @@ import '../../../../../wallets/wallet/wallet_mixin_interfaces/view_only_option_i
 import '../../../../../wl_gen/interfaces/frost_interface.dart';
 
 class PreRestoreState {
-  final Set<String> walletIds;
+  final Set<String> restoredWalletIds;
   final Map<String, dynamic> validJSON;
 
-  PreRestoreState(this.walletIds, this.validJSON);
+  PreRestoreState(this.restoredWalletIds, this.validJSON);
+}
+
+/// Identifies a restore for [SWB.cancelRestore].
+class StackRestore {
+  StackRestore({@visibleForTesting this._createWallet = Wallet.create});
+
+  final CreateWallet _createWallet;
+
+  Future<bool?>? _end;
+  Future<bool>? _cancellation;
+
+  /// Null while there is nothing to revert.
+  Future<void> Function()? _revert;
+
+  bool get _isCancelled => _cancellation != null;
 }
 
 String getErrorMessageFromSWBException(Exception e) {
@@ -127,43 +141,32 @@ bool validateFail(
 }
 
 abstract class SWB {
-  static Completer<void>? _cancelCompleter;
-
-  static Future<void> cancelRestore() async {
-    if (!_shouldCancelRestore) {
-      _cancelCompleter = null;
-      _cancelCompleter = Completer<void>();
-      _shouldCancelRestore = true;
-      Logging.instance.d("SWB cancel restore requested");
-    } else {
+  /// Waits for [restore] to end, then undoes it. Returns false when it was
+  /// complete: a complete restore is kept.
+  static Future<bool> cancelRestore(StackRestore restore) {
+    if (restore._isCancelled) {
       Logging.instance.d(
         "SWB cancel restore requested while a cancellation request is currently in progress",
       );
+    } else {
+      Logging.instance.d("SWB cancel restore requested");
     }
 
-    // return completer that will complete on SWBRestoreCancelEventType.completed event
-    return _cancelCompleter!.future;
+    return restore._cancellation ??= _cancelRestore(restore)
+        .whenComplete(() => restore._cancellation = null);
   }
 
-  static bool _shouldCancelRestore = false;
-
-  static bool _checkShouldCancel(
-    PreRestoreState? revertToState,
-    SecureStorageInterface secureStorageInterface,
-    ShopInBitService shopinbitService,
-  ) {
-    if (_shouldCancelRestore) {
-      if (revertToState != null) {
-        _revert(revertToState, secureStorageInterface, shopinbitService);
-      } else {
-        _cancelCompleter!.complete();
-        _shouldCancelRestore = false;
-      }
-
-      return true;
-    } else {
-      return false;
+  static Future<bool> _cancelRestore(StackRestore restore) async {
+    bool? isComplete;
+    try {
+      isComplete = await restore._end;
+    } catch (_) {
+      // Reported by the caller of restoreStackWalletJSON().
     }
+
+    await restore._revert?.call();
+    restore._revert = null;
+    return isComplete != true;
   }
 
   static Future<String> encryptStackWalletWithPassphrase(
@@ -389,12 +392,13 @@ abstract class SWB {
     return backupJson;
   }
 
-  static Future<bool> _asyncRestore(
+  static Future<void> _asyncRestore(
     Tuple2<dynamic, WalletInfo> tuple,
     Prefs prefs,
     NodeService nodeService,
     SecureStorageInterface secureStorageInterface,
     StackRestoringUIState? uiState,
+    StackRestore restore,
   ) async {
     final info = tuple.item2;
     final walletbackup = tuple.item1;
@@ -469,7 +473,7 @@ abstract class SWB {
         });
       }
 
-      wallet = await Wallet.create(
+      wallet = await restore._createWallet(
         walletInfo: info,
         mainDB: MainDB.instance,
         secureStorageInterface: secureStorageInterface,
@@ -518,25 +522,14 @@ abstract class SWB {
         }
       }
 
-      final Future<void>? restoringFuture;
-      if (wallet is BitcoinFrostWallet) {
-        restoringFuture = wallet.recover(
-          isRescan: false,
-          multisigConfig: multisigConfig!,
-          serializedKeys: serializedKeys!,
-        );
-      } else {
-        restoringFuture = wallet.recover(isRescan: false);
-      }
-
       uiState?.update(
         walletId: info.walletId,
         restoringStatus: StackRestoringStatus.restoring,
         wallet: wallet,
       );
 
-      if (_shouldCancelRestore) {
-        return false;
+      if (restore._isCancelled) {
+        return;
       }
 
       // restore notes
@@ -563,8 +556,8 @@ abstract class SWB {
         });
       }
 
-      if (_shouldCancelRestore) {
-        return false;
+      if (restore._isCancelled) {
+        return;
       }
 
       try {
@@ -574,15 +567,23 @@ abstract class SWB {
         // Do not interrupt/cancel/fail restore from swb if setMnemonicVerified was already set
       }
 
-      if (_shouldCancelRestore) {
-        return false;
+      if (restore._isCancelled) {
+        return;
       }
 
-      // A Grin wallet's recover() creates the wallet and starts its scan.
-      // Exiting it below stops the scan and keeps the height to scan from,
-      // so the scan carries on when the wallet is next opened or synced,
-      // as with the Monero-type wallets.
-      await restoringFuture;
+      if (wallet is BitcoinFrostWallet) {
+        await wallet.recover(
+          isRescan: false,
+          multisigConfig: multisigConfig!,
+          serializedKeys: serializedKeys!,
+        );
+      } else {
+        // A Grin wallet's recover() creates the wallet and starts its scan.
+        // Exiting it below stops the scan and keeps the height to scan from,
+        // so the scan carries on when the wallet is next opened or synced,
+        // as with the Monero-type wallets.
+        await wallet.recover(isRescan: false);
+      }
 
       final currentAddress = await wallet.getCurrentReceivingAddress();
 
@@ -613,13 +614,11 @@ abstract class SWB {
         mnemonic: mnemonic,
         mnemonicPassphrase: mnemonicPassphrase,
       );
-      return false;
     } finally {
       if (!didExit) {
         await wallet?.exit();
       }
     }
-    return true;
   }
 
   static Future<void> _restoreEverythingButWallets(
@@ -706,33 +705,16 @@ abstract class SWB {
     // uiState?.notifications = RestoringState.done;
   }
 
-  /// Deletes the directory and password of each Grin wallet in [infos].
-  /// Returns the ids whose files are still there, for the next start.
-  @visibleForTesting
-  static Future<List<String>> deleteGrinWalletFiles(
-    Iterable<WalletInfo> infos,
-    SecureStorageInterface secureStorageInterface,
-  ) async {
-    final remaining = <String>[];
-    for (final info in infos.where((e) => e.coin is Grin)) {
-      var deleted = false;
-      try {
-        deleted = await GrinWallet.deleteWalletFiles(
-          walletId: info.walletId,
-          secureStore: secureStorageInterface,
-        );
-      } catch (e) {
-        Logging.instance.w("SWB revert: Grin files of ${info.walletId}: $e");
-      }
-      if (!deleted) remaining.add(info.walletId);
-    }
-    return remaining;
-  }
+  /// The wallet ids of the restores that can still be reverted.
+  static final _restoringWalletIds = <String>{};
 
-  /// The id each wallet in a backup is restored under: its own, unless a
-  /// wallet uses it or it waits to be deleted at the next start. The
-  /// startup cleanup removes whatever is stored under a queued id, so a
-  /// wallet restored under one would be deleted too.
+  /// The id each wallet in a backup is restored under: its own, except when
+  /// - a wallet uses it;
+  /// - another restore uses it, or can still delete what is stored under it;
+  /// - it waits to be deleted at the next start: the startup cleanup removes
+  ///   whatever is stored under it;
+  /// - it is not a lower-case UUID: some coins use the id as a folder name, and
+  ///   some systems ignore the case of folder names.
   @visibleForTesting
   static Map<String, String> restoredWalletIds(
     Iterable<String> backupIds, {
@@ -740,11 +722,17 @@ abstract class SWB {
   }) {
     final taken = {
       ...currentWalletIds,
+      ..._restoringWalletIds,
       ...DB.instance.values<String>(boxName: DB.boxNameWalletsToDeleteOnStart),
     };
     return {
       for (final id in backupIds)
-        id: taken.contains(id) ? const Uuid().v1() : id,
+        id:
+            taken.contains(id) ||
+                !Uuid.isValidUUID(fromString: id) ||
+                id != id.toLowerCase()
+            ? const Uuid().v1()
+            : id,
     };
   }
 
@@ -752,7 +740,25 @@ abstract class SWB {
     String jsonBackup,
     StackRestoringUIState? uiState,
     SecureStorageInterface secureStorageInterface,
+    ShopInBitService shopinbitService, {
+    StackRestore? restore,
+  }) {
+    restore ??= StackRestore();
+    return restore._end = _restoreStackWalletJSON(
+      jsonBackup,
+      uiState,
+      secureStorageInterface,
+      shopinbitService,
+      restore,
+    );
+  }
+
+  static Future<bool?> _restoreStackWalletJSON(
+    String jsonBackup,
+    StackRestoringUIState? uiState,
+    SecureStorageInterface secureStorageInterface,
     ShopInBitService shopinbitService,
+    StackRestore restore,
   ) async {
     if (!Platform.isLinux) await WakelockPlus.enable();
 
@@ -766,11 +772,6 @@ abstract class SWB {
         .where()
         .walletIdProperty()
         .findAll();
-
-    final preRestoreState = PreRestoreState(
-      _currentWalletIds.toSet(),
-      preRestoreJSON,
-    );
 
     final Map<String, String> oldToNewWalletIdMap = {};
 
@@ -786,14 +787,18 @@ abstract class SWB {
       ),
     );
 
+    final preRestoreState = PreRestoreState(
+      oldToNewWalletIdMap.values.toSet(),
+      preRestoreJSON,
+    );
+
     uiState?.decryption = StackRestoringStatus.success;
 
-    // basic cancel check here
-    // no reverting required yet as nothing has been written to store
-    if (_checkShouldCancel(null, secureStorageInterface, shopinbitService)) {
-      return false;
-    }
+    if (restore._isCancelled) return false;
 
+    _restoringWalletIds.addAll(preRestoreState.restoredWalletIds);
+    restore._revert = () =>
+        _revert(preRestoreState, secureStorageInterface, shopinbitService);
     await _restoreEverythingButWallets(
       validJSON,
       uiState,
@@ -802,14 +807,7 @@ abstract class SWB {
       shopinbitService,
     );
 
-    // check if cancel was requested and restore previous state
-    if (_checkShouldCancel(
-      preRestoreState,
-      secureStorageInterface,
-      shopinbitService,
-    )) {
-      return false;
-    }
+    if (restore._isCancelled) return false;
 
     final nodeService = NodeService(
       secureStorageInterface: secureStorageInterface,
@@ -823,15 +821,6 @@ abstract class SWB {
     final Map<String, WalletRestoreState> walletStates = {};
 
     for (final walletbackup in wallets) {
-      // check if cancel was requested and restore previous state
-      if (_checkShouldCancel(
-        preRestoreState,
-        secureStorageInterface,
-        shopinbitService,
-      )) {
-        return false;
-      }
-
       final coin = AppConfig.getCryptoCurrencyFor(
         walletbackup['coinName'] as String,
       );
@@ -883,24 +872,7 @@ abstract class SWB {
       //
       // final failovers = nodeService.failoverNodesFor(coin: coin);
 
-      // check if cancel was requested and restore previous state
-      if (_checkShouldCancel(
-        preRestoreState,
-        secureStorageInterface,
-        shopinbitService,
-      )) {
-        return false;
-      }
-
       managers.add(Tuple2(walletbackup, info));
-      // check if cancel was requested and restore previous state
-      if (_checkShouldCancel(
-        preRestoreState,
-        secureStorageInterface,
-        shopinbitService,
-      )) {
-        return false;
-      }
 
       walletStates[walletId] = WalletRestoreState(
         coin: coin,
@@ -910,77 +882,44 @@ abstract class SWB {
       );
     }
 
-    // check if cancel was requested and restore previous state
-    if (_checkShouldCancel(
-      preRestoreState,
-      secureStorageInterface,
-      shopinbitService,
-    )) {
-      return false;
-    }
+    if (restore._isCancelled) return false;
 
     // set the states so the ui can display each status as they update during restores
     uiState?.walletStates = walletStates;
 
-    final List<Future<bool>> restoreStatuses = [];
     // start restoring wallets
     for (final tuple in managers) {
-      // check if cancel was requested and restore previous state
-      if (_checkShouldCancel(
-        preRestoreState,
-        secureStorageInterface,
-        shopinbitService,
-      )) {
-        return false;
-      }
-      final bools = await _asyncRestore(
+      if (restore._isCancelled) return false;
+      await _asyncRestore(
         tuple,
         _prefs,
         nodeService,
         secureStorageInterface,
         uiState,
+        restore,
       );
-      restoreStatuses.add(Future(() => bools));
-    }
-
-    // check if cancel was requested and restore previous state
-    if (_checkShouldCancel(
-      preRestoreState,
-      secureStorageInterface,
-      shopinbitService,
-    )) {
-      return false;
-    }
-
-    for (final Future<bool> status in restoreStatuses) {
-      // check if cancel was requested and restore previous state
-      if (_checkShouldCancel(
-        preRestoreState,
-        secureStorageInterface,
-        shopinbitService,
-      )) {
-        return false;
-      }
-      await status;
     }
 
     if (!Platform.isLinux) await WakelockPlus.disable();
-    // check if cancel was requested and restore previous state
-    if (_checkShouldCancel(
-      preRestoreState,
-      secureStorageInterface,
-      shopinbitService,
-    )) {
-      return false;
-    }
+    if (restore._isCancelled) return false;
+    restore._revert = null;
+    _restoringWalletIds.removeAll(preRestoreState.restoredWalletIds);
 
     Logging.instance.d("done with SWB restore");
 
-    await Wallets.sharedInstance.loadAfterStackRestore(
-      _prefs,
-      uiState?.wallets ?? [],
-      Util.isDesktop,
-    );
+    try {
+      await Wallets.sharedInstance.loadAfterStackRestore(
+        _prefs,
+        uiState?.wallets ?? [],
+        Util.isDesktop,
+      );
+    } catch (e, s) {
+      Logging.instance.e(
+        "Failed to load the restored wallets",
+        error: e,
+        stackTrace: s,
+      );
+    }
 
     return true;
   }
@@ -1080,24 +1019,23 @@ abstract class SWB {
         }
       }
     } else {
-      final Map<String, Map<String, dynamic>> preNodeMap = {};
-      for (final nodeData in nodes) {
-        preNodeMap[nodeData['id'] as String] = nodeData as Map<String, dynamic>;
-      }
-      // delete only newly added during attempted restore
+      final earlierIds = nodes.map((e) => e["id"]).toSet();
       for (final node in currentNodes) {
-        final nodeData = preNodeMap[node.id];
-        if (nodeData != null) {
-          // node existed before restore attempt
-          // revert to pre restore node
-          await nodeService.save(
-            NodeModel.fromStackBackup({...nodeData, 'id': node.id}),
-            nodeData['password'] as String?,
-            true,
-          );
-        } else {
-          await nodeService.delete(node.id, true);
-        }
+        if (earlierIds.contains(node.id)) continue;
+        // NodeService.delete() keeps the last node of a coin. If deleting the
+        // password fails, the node is still there for the next cancellation.
+        await secureStorageInterface.delete(key: "${node.id}_nodePW");
+        await DB.instance.delete<NodeModel>(
+          boxName: DB.boxNameNodeModels,
+          key: node.id,
+        );
+      }
+      for (final nodeData in nodes) {
+        await nodeService.save(
+          NodeModel.fromStackBackup(nodeData as Map<String, dynamic>),
+          nodeData["password"] as String?,
+          true,
+        );
       }
     }
 
@@ -1168,6 +1106,8 @@ abstract class SWB {
     for (final item in allItems) {
       await tradeTxidLookupDataService.delete(tradeWalletLookup: item);
     }
+    // The lookups come before the wallets: deleting a wallet takes its id out
+    // of them.
     if (tradeTxidLookupData != null) {
       for (int i = 0; i < tradeTxidLookupData.length; i++) {
         final json = Map<String, dynamic>.from(tradeTxidLookupData[i] as Map);
@@ -1177,37 +1117,28 @@ abstract class SWB {
     }
 
     // finally remove any added wallets
-    final allWalletIds =
-        (await MainDB.instance.isar.walletInfo
-                .where()
-                .walletIdProperty()
-                .findAll())
-            .toSet();
-    final walletIdsToDelete = allWalletIds.difference(revertToState.walletIds);
-    // A Grin wallet also has a directory and a password outside its record.
-    // Left behind, they would refuse the same backup's next restore, which
-    // reuses the id. A busy directory is deleted at the next start.
+    final walletIdsToDelete = revertToState.restoredWalletIds;
     final added = await MainDB.instance.isar.walletInfo.getAllByWalletId(
       walletIdsToDelete.toList(),
     );
-    final busy = await deleteGrinWalletFiles(
-      added.nonNulls,
-      secureStorageInterface,
-    );
-    for (final walletId in busy) {
-      await DB.instance.add<String>(
-        boxName: DB.boxNameWalletsToDeleteOnStart,
-        value: walletId,
-      );
+    (Object, StackTrace)? failure;
+    for (final info in added.nonNulls) {
+      try {
+        await Wallets.sharedInstance.deleteWallet(info, secureStorageInterface);
+      } catch (e, s) {
+        final isDeferred = Wallets.pendingDeletionIds.contains(info.walletId);
+        Logging.instance.w(
+          "SWB revert: deletion of ${info.walletId} "
+          "${isDeferred ? "deferred" : "failed"}",
+          error: e,
+          stackTrace: s,
+        );
+        if (!isDeferred) failure ??= (e, s);
+      }
     }
-    await MainDB.instance.isar.writeTxn(() async {
-      await MainDB.instance.isar.walletInfo.deleteAllByWalletId(
-        walletIdsToDelete.toList(),
-      );
-    });
+    if (failure != null) Error.throwWithStackTrace(failure.$1, failure.$2);
+    _restoringWalletIds.removeAll(revertToState.restoredWalletIds);
 
-    _cancelCompleter!.complete();
-    _shouldCancelRestore = false;
     Logging.instance.d("Revert SWB complete");
   }
 
@@ -1324,6 +1255,8 @@ abstract class SWB {
 
       for (final node in nodes) {
         final nodeData = Map<String, dynamic>.from(node as Map);
+        final coinName = nodeData["coinName"] as String;
+        if (AppConfig.getCryptoCurrencyFor(coinName) == null) continue;
         await nodeService.save(
           NodeModel.fromStackBackup(nodeData, legacyPrimaryNodeIds: primaryIds),
           nodeData["password"] as String?,

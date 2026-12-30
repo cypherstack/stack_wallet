@@ -47,6 +47,7 @@ import 'pages/loading_view.dart';
 import 'pages/pinpad_views/create_pin_view.dart';
 import 'pages/pinpad_views/lock_screen_view.dart';
 import 'pages/settings_views/global_settings_view/stack_backup_views/restore_from_encrypted_string_view.dart';
+import 'pages/settings_views/global_settings_view/stack_backup_views/sub_views/stack_restore_progress_view.dart';
 import 'pages_desktop_specific/password/desktop_login_view.dart';
 import 'providers/desktop/storage_crypto_handler_provider.dart';
 import 'providers/global/auto_swb_service_provider.dart';
@@ -530,9 +531,10 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
     }
 
     loadingCompleter = Completer();
-    // Added before MaterialApp builds, so that didPopRoute below is asked
-    // before the Navigator: the system's back closes the amount keypad
-    // before the screen's own back handling runs.
+    // Added before MaterialApp builds, so that didPopRoute and
+    // didPushRouteInformation below are asked before the Navigator. The
+    // system's back then closes the amount keypad before the screen's own back
+    // handling runs.
     WidgetsBinding.instance.addObserver(this);
     // load locale and prefs
     ref.read(localeServiceChangeNotifierProvider.notifier)
@@ -561,6 +563,7 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
           await loadingCompleter.future;
 
           await goToRestoreSWB(
+            ref,
             ref.read(openedFromSWBFileStringStateProvider.state).state!,
           );
           ref.read(openedFromSWBFileStringStateProvider.state).state = null;
@@ -605,6 +608,10 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
   @override
   Future<bool> didPopRoute() async => AmountKeypadHost.dismiss();
 
+  // Android also sends the path of an opened backup file as the name of a page.
+  @override
+  Future<bool> didPushRouteInformation(RouteInformation _) async => true;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) async {
     debugPrint("didChangeAppLifecycleState: ${state.name}");
@@ -633,6 +640,7 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
           if (ref.read(openedFromSWBFileStringStateProvider.state).state !=
               null) {
             await goToRestoreSWB(
+              ref,
               ref.read(openedFromSWBFileStringStateProvider.state).state!,
             );
             ref.read(openedFromSWBFileStringStateProvider.state).state = null;
@@ -707,41 +715,6 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
   /// should only be called on android currently
   Future<void> resetOpenPath() async {
     await platform.invokeMethod("resetOpenPath");
-  }
-
-  Future<void> goToRestoreSWB(String encrypted) async {
-    if (!ref.read(prefsChangeNotifierProvider).hasPin) {
-      await Navigator.of(ref.read(pNavKey).currentContext!)
-          .pushNamed(CreatePinView.routeName, arguments: true)
-          .then((value) {
-            if (value is! bool || value == false) {
-              Navigator.of(ref.read(pNavKey).currentContext!).pushNamed(
-                RestoreFromEncryptedStringView.routeName,
-                arguments: encrypted,
-              );
-            }
-          });
-    } else {
-      unawaited(
-        Navigator.push(
-          ref.read(pNavKey).currentContext!,
-          RouteGenerator.getRoute(
-            shouldUseMaterialRoute: RouteGenerator.useMaterialPageRoute,
-            builder: (_) => LockscreenView(
-              showBackButton: true,
-              routeOnSuccess: RestoreFromEncryptedStringView.routeName,
-              routeOnSuccessArguments: encrypted,
-              biometricsCancelButtonString: "CANCEL",
-              biometricsLocalizedReason:
-                  "Authenticate to restore ${AppConfig.appName} backup",
-              biometricsAuthenticationTitle:
-                  "Restore ${AppConfig.prefix} backup",
-            ),
-            settings: const RouteSettings(name: "/swbrestorelockscreen"),
-          ),
-        ),
-      );
-    }
   }
 
   @override
@@ -850,6 +823,47 @@ class _MaterialAppWithThemeState extends ConsumerState<MaterialAppWithTheme>
                   }
                 },
               ),
+      ),
+    );
+  }
+}
+
+@visibleForTesting
+Future<void> goToRestoreSWB(WidgetRef ref, String encrypted) async {
+  if (await StackRestoreProgressView.refuseAnother(
+    ref.read(pNavKey).currentContext!,
+  )) {
+    return;
+  }
+
+  if (!ref.read(prefsChangeNotifierProvider).hasPin) {
+    await Navigator.of(ref.read(pNavKey).currentContext!)
+        .pushNamed(CreatePinView.routeName, arguments: true)
+        .then((value) {
+          if (value is! bool || value == false) {
+            Navigator.of(ref.read(pNavKey).currentContext!).pushNamed(
+              RestoreFromEncryptedStringView.routeName,
+              arguments: encrypted,
+            );
+          }
+        });
+  } else {
+    unawaited(
+      Navigator.push(
+        ref.read(pNavKey).currentContext!,
+        RouteGenerator.getRoute(
+          shouldUseMaterialRoute: RouteGenerator.useMaterialPageRoute,
+          builder: (_) => LockscreenView(
+            showBackButton: true,
+            routeOnSuccess: RestoreFromEncryptedStringView.routeName,
+            routeOnSuccessArguments: encrypted,
+            biometricsCancelButtonString: "CANCEL",
+            biometricsLocalizedReason:
+                "Authenticate to restore ${AppConfig.appName} backup",
+            biometricsAuthenticationTitle: "Restore ${AppConfig.prefix} backup",
+          ),
+          settings: const RouteSettings(name: "/swbrestorelockscreen"),
+        ),
       ),
     );
   }

@@ -24,7 +24,6 @@ import '../../pages/settings_views/global_settings_view/stack_backup_views/helpe
 import '../../pages/settings_views/global_settings_view/stack_backup_views/sub_views/stack_restore_progress_view.dart';
 import '../../providers/desktop/storage_crypto_handler_provider.dart';
 import '../../providers/global/secure_store_provider.dart';
-import '../../providers/global/wallets_provider.dart';
 import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/constants.dart';
@@ -63,12 +62,16 @@ class _ForgottenPassphraseRestoreFromSWBState
   bool hidePassword = true;
 
   bool _enableButton = false;
+  bool _isDecrypting = false;
 
   Future<void> restore() async {
+    if (_isDecrypting) return;
+    _isDecrypting = true;
     final String fileToRestore = fileLocationController.text;
     final String passphrase = passwordController.text;
 
     if (!(await File(fileToRestore).exists())) {
+      _isDecrypting = false;
       await showFloatingFlushBar(
         type: FlushBarType.warning,
         message: "Backup file does not exist",
@@ -124,6 +127,7 @@ class _ForgottenPassphraseRestoreFromSWBState
       shouldPop = true;
       Navigator.of(context).pop();
 
+      _isDecrypting = false;
       passwordController.text = "";
 
       if (jsonString == null) {
@@ -134,8 +138,6 @@ class _ForgottenPassphraseRestoreFromSWBState
         );
         return;
       }
-
-      ref.read(pWallets);
 
       await showDialog<void>(
         context: context,

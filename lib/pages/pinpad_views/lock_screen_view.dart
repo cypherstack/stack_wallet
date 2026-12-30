@@ -22,6 +22,7 @@ import '../../themes/stack_colors.dart';
 import '../../utilities/assets.dart';
 import '../../utilities/biometrics.dart';
 import '../../utilities/flutter_secure_storage_interface.dart';
+import '../../utilities/route_presentation.dart';
 import '../../utilities/show_loading.dart';
 import '../../utilities/show_node_tor_settings_mismatch.dart';
 import '../../utilities/text_styles.dart';
@@ -132,6 +133,9 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
   }
 
   Future<void> _onUnlock() async {
+    // The back button can close this screen while a PIN is checked.
+    if (!mounted || modalRouteOfUnwatched(context)?.isActive != true) return;
+
     final now = DateTime.now().toUtc();
     ref.read(prefsChangeNotifierProvider).lastUnlocked =
         now.millisecondsSinceEpoch ~/ 1000;
@@ -177,9 +181,8 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
           final walletId = widget.routeOnSuccessArguments as String;
 
           unawaited(
-            Navigator.of(
-              context,
-            ).pushNamed(WalletView.routeName, arguments: walletId),
+            Navigator.of(context)
+                .pushNamed(WalletView.routeName, arguments: walletId),
           );
         }
       }
@@ -191,8 +194,9 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
       await ref.read(prefsChangeNotifierProvider).init();
     }
 
-    final bool useBiometrics =
-        ref.read(prefsChangeNotifierProvider).useBiometrics;
+    final bool useBiometrics = ref
+        .read(prefsChangeNotifierProvider)
+        .useBiometrics;
 
     final title = widget.biometricsAuthenticationTitle;
     final localizedReason = widget.biometricsLocalizedReason;
@@ -423,22 +427,22 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
         extendBodyBehindAppBar: true,
         backgroundColor: Theme.of(context).extension<StackColors>()!.background,
         appBar: AppBar(
-          leading:
-              widget.showBackButton
-                  ? AppBarBackButton(
-                    onPressed: () async {
-                      if (FocusScope.of(context).hasFocus) {
-                        FocusScope.of(context).unfocus();
-                        await Future<void>.delayed(
-                          const Duration(milliseconds: 70),
-                        );
-                      }
-                      if (mounted) {
-                        Navigator.of(context).pop();
-                      }
-                    },
-                  )
-                  : Container(),
+          leading: widget.showBackButton
+              ? AppBarBackButton(
+                  onPressed: () async {
+                    if (FocusScope.of(context).hasFocus) {
+                      FocusScope.of(context).unfocus();
+                      await Future<void>.delayed(
+                        const Duration(milliseconds: 70),
+                      );
+                    }
+                    if (mounted &&
+                        modalRouteOfUnwatched(context)?.isActive == true) {
+                      Navigator.of(context).pop();
+                    }
+                  },
+                )
+              : Container(),
           actions: [
             // check prefs and hide if user has biometrics toggle off?
             Column(
@@ -486,9 +490,8 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
                       fieldsCount: pinCount,
                       eachFieldHeight: 12,
                       eachFieldWidth: 12,
-                      textStyle: STextStyles.label(
-                        context,
-                      ).copyWith(fontSize: 1),
+                      textStyle: STextStyles.label(context)
+                          .copyWith(fontSize: 1),
                       focusNode: _pinFocusNode,
                       controller: _pinTextController,
                       useNativeKeyboard: false,
@@ -500,15 +503,15 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
                         disabledBorder: InputBorder.none,
                         errorBorder: InputBorder.none,
                         focusedErrorBorder: InputBorder.none,
-                        fillColor:
-                            Theme.of(
-                              context,
-                            ).extension<StackColors>()!.background,
+                        fillColor: Theme.of(context)
+                            .extension<StackColors>()!
+                            .background,
                         counterText: "",
                       ),
                       submittedFieldDecoration: _pinPutDecoration,
-                      isRandom:
-                          ref.read(prefsChangeNotifierProvider).randomizePIN,
+                      isRandom: ref
+                          .read(prefsChangeNotifierProvider)
+                          .randomizePIN,
                       onSubmit: (pin) {
                         if (!_autoPinCheckLock.isLocked) {
                           _onSubmitPin(pin);
@@ -529,10 +532,10 @@ class _LockscreenViewState extends ConsumerState<LockscreenView> {
     return widget.showBackButton
         ? _body
         : WillPopScope(
-          onWillPop: () async {
-            return widget.showBackButton;
-          },
-          child: _body,
-        );
+            onWillPop: () async {
+              return widget.showBackButton;
+            },
+            child: _body,
+          );
   }
 }

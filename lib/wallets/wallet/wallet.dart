@@ -63,6 +63,18 @@ import 'wallet_mixin_interfaces/private_key_interface.dart';
 import 'wallet_mixin_interfaces/spark_interface.dart';
 import 'wallet_mixin_interfaces/view_only_option_interface.dart';
 
+typedef CreateWallet = Future<Wallet> Function({
+  required WalletInfo walletInfo,
+  required MainDB mainDB,
+  required SecureStorageInterface secureStorageInterface,
+  required NodeService nodeService,
+  required Prefs prefs,
+  String? mnemonic,
+  String? mnemonicPassphrase,
+  String? privateKey,
+  ViewOnlyWalletData? viewOnlyData,
+});
+
 abstract class Wallet<T extends CryptoCurrency> {
   // default to Transaction class. For TransactionV2 set to 2
   int get isarTransactionVersion => 1;

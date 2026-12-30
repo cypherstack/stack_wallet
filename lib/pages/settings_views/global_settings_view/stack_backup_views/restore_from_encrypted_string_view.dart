@@ -46,6 +46,7 @@ class _RestoreFromEncryptedStringViewState
   late final FocusNode passwordFocusNode;
 
   bool hidePassword = true;
+  bool _isDecrypting = false;
 
   Future<bool> _onWillPop() async {
     Navigator.of(context).pushReplacementNamed(HomeView.routeName);
@@ -72,9 +73,9 @@ class _RestoreFromEncryptedStringViewState
       onWillPop: _onWillPop,
       child: Background(
         child: Scaffold(
-          backgroundColor: Theme.of(
-            context,
-          ).extension<StackColors>()!.background,
+          backgroundColor: Theme.of(context)
+              .extension<StackColors>()!
+              .background,
           appBar: AppBar(
             leading: AppBarBackButton(
               onPressed: () async {
@@ -173,6 +174,8 @@ class _RestoreFromEncryptedStringViewState
                               onPressed: passwordController.text.isEmpty
                                   ? null
                                   : () async {
+                                      if (_isDecrypting) return;
+                                      _isDecrypting = true;
                                       final String passphrase =
                                           passwordController.text;
 
@@ -242,6 +245,7 @@ class _RestoreFromEncryptedStringViewState
                                         shouldPop = true;
                                         Navigator.of(context).pop();
 
+                                        _isDecrypting = false;
                                         passwordController.text = "";
 
                                         if (jsonString == null) {

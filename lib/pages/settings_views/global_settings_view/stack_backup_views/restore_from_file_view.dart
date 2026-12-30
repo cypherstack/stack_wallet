@@ -57,6 +57,7 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
   late final SWBFileSystem stackFileSystem;
 
   bool hidePassword = true;
+  bool _isDecrypting = false;
 
   @override
   void initState() {
@@ -88,9 +89,9 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
       builder: (child) {
         return Background(
           child: Scaffold(
-            backgroundColor: Theme.of(
-              context,
-            ).extension<StackColors>()!.background,
+            backgroundColor: Theme.of(context)
+                .extension<StackColors>()!
+                .background,
             appBar: AppBar(
               leading: AppBarBackButton(
                 onPressed: () async {
@@ -142,9 +143,9 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
                   "Choose file location",
                   style: STextStyles.desktopTextExtraExtraSmall(context)
                       .copyWith(
-                        color: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.textDark3,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .textDark3,
                       ),
                   textAlign: TextAlign.left,
                 ),
@@ -186,9 +187,9 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
                       const SizedBox(width: 16),
                       SvgPicture.asset(
                         Assets.svg.folder,
-                        color: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.textDark3,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .textDark3,
                         width: 16,
                         height: 16,
                       ),
@@ -215,9 +216,9 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
                   "Enter passphrase",
                   style: STextStyles.desktopTextExtraExtraSmall(context)
                       .copyWith(
-                        color: Theme.of(
-                          context,
-                        ).extension<StackColors>()!.textDark3,
+                        color: Theme.of(context)
+                            .extension<StackColors>()!
+                            .textDark3,
                       ),
                   textAlign: TextAlign.left,
                 ),
@@ -260,9 +261,9 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
                                 hidePassword
                                     ? Assets.svg.eye
                                     : Assets.svg.eyeSlash,
-                                color: Theme.of(
-                                  context,
-                                ).extension<StackColors>()!.textDark3,
+                                color: Theme.of(context)
+                                    .extension<StackColors>()!
+                                    .textDark3,
                                 width: 16,
                                 height: 16,
                               ),
@@ -295,6 +296,8 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
                             fileLocationController.text.isEmpty
                         ? null
                         : () async {
+                            if (_isDecrypting) return;
+                            _isDecrypting = true;
                             final String fileToRestore =
                                 fileLocationController.text;
                             final String passphrase = passwordController.text;
@@ -307,6 +310,7 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
                             }
 
                             if (!(await File(fileToRestore).exists())) {
+                              _isDecrypting = false;
                               await showFloatingFlushBar(
                                 type: FlushBarType.warning,
                                 message: "Backup file does not exist",
@@ -355,9 +359,8 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
                               ),
                             );
 
-                            final encryptedText = await File(
-                              fileToRestore,
-                            ).readAsString();
+                            final encryptedText = await File(fileToRestore)
+                                .readAsString();
 
                             final String? jsonString = await compute(
                               SWB.decryptStackWalletStringWithPassphrase,
@@ -373,6 +376,7 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
                               shouldPop = true;
                               Navigator.of(context).pop();
 
+                              _isDecrypting = false;
                               passwordController.text = "";
 
                               if (jsonString == null) {
@@ -410,6 +414,8 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
                                 fileLocationController.text.isEmpty
                             ? null
                             : () async {
+                                if (_isDecrypting) return;
+                                _isDecrypting = true;
                                 final String fileToRestore =
                                     fileLocationController.text;
                                 final String passphrase =
@@ -423,6 +429,7 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
                                 }
 
                                 if (!(await File(fileToRestore).exists())) {
+                                  _isDecrypting = false;
                                   await showFloatingFlushBar(
                                     type: FlushBarType.warning,
                                     message: "Backup file does not exist",
@@ -474,9 +481,8 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
                                   ),
                                 );
 
-                                final encryptedText = await File(
-                                  fileToRestore,
-                                ).readAsString();
+                                final encryptedText = await File(fileToRestore)
+                                    .readAsString();
 
                                 final String? jsonString = await compute(
                                   SWB.decryptStackWalletStringWithPassphrase,
@@ -495,6 +501,7 @@ class _RestoreFromFileViewState extends ConsumerState<RestoreFromFileView> {
                                     rootNavigator: true,
                                   ).pop();
 
+                                  _isDecrypting = false;
                                   passwordController.text = "";
 
                                   if (jsonString == null) {

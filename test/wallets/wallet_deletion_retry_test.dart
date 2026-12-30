@@ -34,7 +34,7 @@ import 'support/xelis_test_fakes.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const queue = DB.boxNameWalletsToDeleteOnStart;
-  const id = 'delete-me';
+  const id = '00000000-0000-1000-8000-000000000001';
   final bitcoin = Bitcoin(CryptoCurrencyNetwork.main);
   final epic = Epiccash(CryptoCurrencyNetwork.main);
   final mwc = Mimblewimblecoin(CryptoCurrencyNetwork.main);
