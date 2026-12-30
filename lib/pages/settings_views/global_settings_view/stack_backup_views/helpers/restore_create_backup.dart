@@ -1043,24 +1043,23 @@ abstract class SWB {
         }
       }
     } else {
-      final Map<String, Map<String, dynamic>> preNodeMap = {};
-      for (final nodeData in nodes) {
-        preNodeMap[nodeData['id'] as String] = nodeData as Map<String, dynamic>;
-      }
-      // delete only newly added during attempted restore
+      final earlierIds = nodes.map((e) => e["id"]).toSet();
       for (final node in currentNodes) {
-        final nodeData = preNodeMap[node.id];
-        if (nodeData != null) {
-          // node existed before restore attempt
-          // revert to pre restore node
-          await nodeService.save(
-            NodeModel.fromStackBackup({...nodeData, 'id': node.id}),
-            nodeData['password'] as String?,
-            true,
-          );
-        } else {
-          await nodeService.delete(node.id, true);
-        }
+        if (earlierIds.contains(node.id)) continue;
+        // NodeService.delete() keeps the last node of a coin. If deleting the
+        // password fails, the node is still there for the next cancellation.
+        await secureStorageInterface.delete(key: "${node.id}_nodePW");
+        await DB.instance.delete<NodeModel>(
+          boxName: DB.boxNameNodeModels,
+          key: node.id,
+        );
+      }
+      for (final nodeData in nodes) {
+        await nodeService.save(
+          NodeModel.fromStackBackup(nodeData as Map<String, dynamic>),
+          nodeData["password"] as String?,
+          true,
+        );
       }
     }
 

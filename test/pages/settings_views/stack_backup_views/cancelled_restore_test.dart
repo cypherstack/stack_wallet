@@ -25,6 +25,7 @@ import 'package:stackwallet/wallets/wallet/wallet.dart';
 
 import '../../../support/app_databases.dart';
 import '../../../support/create_wallet.dart';
+import '../../../wallets/support/xelis_test_fakes.dart' show MemorySecrets;
 import '../../send_view/support/fake_wallets.dart';
 
 class _ShopInBit extends Fake implements ShopInBitService {}
@@ -184,6 +185,8 @@ const _nodeId = "restored node";
 final _node = Bitcoin(CryptoCurrencyNetwork.main)
     .defaultNode(isPrimary: false)
     .toMap();
+
+final _defaultId = _node["id"] as String;
 
 final _nodes = DB.instance.hive.box<NodeModel>(DB.boxNameNodeModels);
 
@@ -579,6 +582,65 @@ void main() {
     expect(_hasData("restored"), everyElement(isFalse));
     expect(_hasData("own"), everyElement(isTrue));
   }, skip: skip);
+
+  test("a cancelled restore deletes its node even if the coin has no "
+      "other", () async {
+    await _nodes.clear();
+    final secrets = MemorySecrets();
+    final restore = await _failedRestore(
+      await _backup(wallets: [_nameless], nodes: {"5": true}),
+      secrets: secrets,
+    );
+    expect(_nodes.keys, contains("5"));
+
+    expect(await _cancel(restore), isTrue);
+
+    expect(_nodes.keys, isNot(contains("5")));
+    expect(secrets.values.keys, isNot(contains("5_nodePW")));
+  }, skip: skip);
+
+  for (final (ownNodes, restoredNodes, failingKey, failingDeleteKey) in [
+    ({"1": true, _defaultId: false}, {"5": true}, null, null),
+    ({"5": true, _defaultId: false}, {"1": true, "5": false}, null, null),
+    ({"1": true}, {"1": false, _defaultId: true}, null, null),
+    ({"1": false}, {"5": false}, null, null),
+    ({"1": true}, {"1": false, "5": true}, "5_nodePW", null),
+    ({"1": true}, {"1": false, "3": false, "5": true}, null, "5_nodePW"),
+  ]) {
+    test("a cancelled restore of the nodes $restoredNodes puts $ownNodes back, "
+        "with the failing write $failingKey and the failing deletion "
+        "$failingDeleteKey", () async {
+      final secrets = MemorySecrets();
+      await _nodes.delete(_defaultId);
+      for (final MapEntry(:key, :value) in ownNodes.entries) {
+        final node = {..._node, "id": key, "isPrimary": value};
+        await _nodes.put(key, NodeModel.fromStackBackup(node));
+        secrets.values["${key}_nodePW"] = "own";
+      }
+      Map<String, Object?> state() => {
+        ...secrets.values,
+        for (final node in _nodes.values) node.id: node.toMap(),
+      };
+      final before = state();
+      secrets.failingKey = failingKey;
+      final restore = await _failedRestore(
+        await _backup(wallets: [_nameless], nodes: restoredNodes),
+        secrets: secrets,
+      );
+      expect(state(), isNot(before));
+      secrets.failingKey = null;
+      if (failingDeleteKey != null) {
+        secrets.failingDeleteKey = failingDeleteKey;
+        await expectLater(_cancel(restore), throwsStateError);
+        expect(_nodes.keys, containsAll(ownNodes.keys));
+        secrets.failingDeleteKey = null;
+      }
+
+      expect(await _cancel(restore), isTrue);
+
+      expect(state(), before);
+    }, skip: skip);
+  }
 
   test("a restore is complete before its wallets start", () async {
     final started = Completer<void>();
