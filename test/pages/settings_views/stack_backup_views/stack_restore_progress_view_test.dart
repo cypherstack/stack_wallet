@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stackwallet/main.dart';
+import 'package:stackwallet/pages/pinpad_views/create_pin_view.dart';
 import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/helpers/restore_create_backup.dart';
 import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/stack_backup_view.dart';
 import 'package:stackwallet/pages/settings_views/global_settings_view/stack_backup_views/sub_views/stack_restore_progress_view.dart';
@@ -18,6 +20,20 @@ import '../../send_view/support/fake_wallets.dart';
 import '../../send_view/support/send_view_harness.dart';
 
 class _ShopInBit extends Fake implements ShopInBitService {}
+
+class _NoPin extends HarnessPrefs {
+  @override
+  bool get hasPin => false;
+}
+
+class _NavKey extends LabeledGlobalKey<NavigatorState> {
+  _NavKey(this._context) : super(null);
+
+  final BuildContext Function() _context;
+
+  @override
+  BuildContext? get currentContext => _context();
+}
 
 /// Opens the view of a restore over one that shows "File", which is over one
 /// that shows "Backups".
@@ -43,7 +59,13 @@ Future<NavigatorState> _openRestore(
       ),
       secureStoreProvider.overrideWithValue(FakeSecureStorage()),
       pShopinBitService.overrideWithValue(_ShopInBit()),
+      pNavKey.overrideWithValue(_NavKey(() => navigator.context)),
     ],
+    prefs: _NoPin(),
+    onGenerateRoute: (settings) => MaterialPageRoute<void>(
+      settings: settings,
+      builder: (_) => Text(settings.name!),
+    ),
     view: Consumer(
       builder: (context, _, _) {
         navigator = Navigator.of(context);
@@ -190,6 +212,65 @@ void main() {
       expect(find.text("Cancel restore process"), findsWidgets);
     });
   }
+
+  testWidgets("a backup file is refused while a restore is open", (
+    tester,
+  ) async {
+    final navigator = await _openRestore(
+      tester,
+      desktop: false,
+      end: () async => throw StateError("damaged"),
+      cancel: () async => true,
+    );
+    final firstView = find.byType(Consumer, skipOffstage: false).first;
+    final ref = tester.element(firstView) as WidgetRef;
+    final message = find.text("Another restore is open");
+    final nextView = find.text(CreatePinView.routeName);
+
+    for (var i = 0; i < 2; i++) {
+      unawaited(goToRestoreSWB(ref, "backup"));
+      await tester.pumpAndSettle();
+    }
+    expect(message, findsOneWidget);
+    await tester.tap(find.text("OK"));
+    await tester.pumpAndSettle();
+    expect(message, findsNothing);
+    expect(nextView, findsNothing);
+
+    // The view is closed but still mounted.
+    navigator.pop();
+    unawaited(goToRestoreSWB(ref, "backup"));
+    await tester.pumpAndSettle();
+    expect(message, findsNothing);
+    expect(nextView, findsOneWidget);
+
+    // The view is open but not built yet.
+    unawaited(
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => StackRestoreProgressView(
+            jsonString: "{}",
+            restore: (_, _, _, _, {restore}) => Completer<bool>().future,
+          ),
+        ),
+      ),
+    );
+    unawaited(goToRestoreSWB(ref, "backup"));
+    await tester.pumpAndSettle();
+    expect(message, findsOneWidget);
+    await tester.tap(find.text("OK"));
+    await tester.pumpAndSettle();
+
+    navigator
+      ..pop()
+      ..pop();
+    await tester.pumpAndSettle();
+    expect(nextView, findsNothing);
+    unawaited(goToRestoreSWB(ref, "backup"));
+    await tester.pumpAndSettle();
+    expect(message, findsNothing);
+    expect(nextView, findsOneWidget);
+  });
 
   for (final (layout, done) in [("mobile", "OK"), ("desktop", "Done")]) {
     testWidgets("a complete restore shows its result ($layout)", (

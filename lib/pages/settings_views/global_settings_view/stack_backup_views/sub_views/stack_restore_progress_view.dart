@@ -73,6 +73,28 @@ class StackRestoreProgressView extends ConsumerStatefulWidget {
 
   final Future<bool> Function(StackRestore restore) cancelRestore;
 
+  static _StackRestoreProgressViewState? _latest;
+  static Future<void>? _refusal;
+
+  static Future<bool> refuseAnother(BuildContext context) async {
+    // A view opened in the background is built with the next frame.
+    await WidgetsBinding.instance.endOfFrame;
+    final latest = _latest;
+    // A closed view stays mounted until its animation ends.
+    if (latest == null ||
+        modalRouteOfUnwatched(latest.context)?.isActive != true) {
+      return false;
+    }
+    await (_refusal ??= showDialog<void>(
+      context: context,
+      builder: (_) => const StackOkDialog(
+        title: "Another restore is open",
+        message: "Finish or cancel it, then open the backup file again.",
+      ),
+    ).whenComplete(() => _refusal = null));
+    return true;
+  }
+
   @override
   ConsumerState<StackRestoreProgressView> createState() =>
       _StackRestoreProgressViewState();
@@ -271,10 +293,19 @@ class _StackRestoreProgressViewState
 
   @override
   void initState() {
+    StackRestoreProgressView._latest = this;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       unawaited(_restore());
     });
     super.initState();
+  }
+
+  @override
+  void dispose() {
+    if (StackRestoreProgressView._latest == this) {
+      StackRestoreProgressView._latest = null;
+    }
+    super.dispose();
   }
 
   @override
