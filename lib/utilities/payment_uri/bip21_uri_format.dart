@@ -86,6 +86,32 @@ class Bip21UriFormat extends GenericUriFormat {
   }
 }
 
+/// BIP 21 with the `bitcoin` scheme, which Bitcoin and Bitcoin SV share. A
+/// Bitcoin SV request has an `sv` parameter, as in the examples of BIP 272:
+/// https://github.com/moneybutton/bips/blob/master/bip-0272.mediawiki
+///
+/// It is read as a request of the scheme `bitcoinsv`, that of the coin.
+class BitcoinUriFormat extends Bip21UriFormat {
+  const BitcoinUriFormat();
+
+  @override
+  String _schemeOf(Uri uri) =>
+      uri.queryParametersAll.keys.any((e) => e.toLowerCase() == "sv")
+      ? "bitcoinsv"
+      : super._schemeOf(uri);
+
+  /// A Bitcoin SV address alone is written bare, which any Bitcoin SV wallet
+  /// reads.
+  @override
+  String build(String scheme, String address, Map<String, String> params) {
+    if (scheme != "bitcoinsv") {
+      return super.build(scheme, address, params);
+    }
+    final query = _query(_filterParams(params));
+    return query.isEmpty ? address : "bitcoin:$address?sv&$query";
+  }
+}
+
 /// BIP 21 with the `firo` scheme. Firo-QT sends the message of a request to a
 /// Spark address as its memo.
 class FiroUriFormat extends Bip21UriFormat {

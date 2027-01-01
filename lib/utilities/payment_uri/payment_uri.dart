@@ -26,7 +26,7 @@ abstract class PaymentUriFormat {
   /// swap views read requests for coins the app does not hold.
   static PaymentUriFormat forScheme(String scheme) =>
       switch (scheme.toLowerCase()) {
-        "bitcoin" ||
+        "bitcoin" || "bitcoinsv" => const BitcoinUriFormat(),
         "litecoin" ||
         "dogecoin" ||
         "dash" ||
@@ -200,7 +200,7 @@ class GenericUriFormat extends PaymentUriFormat {
   @override
   PaymentUriData parse(String uri, {required bool allowMultipleRecipients}) {
     final parsed = Uri.parse(uri);
-    final scheme = parsed.scheme.toLowerCase();
+    final scheme = _schemeOf(parsed);
     final parts = _readParts(uri, parsed);
     final query = _parseQueryParameters(parts.values);
 
@@ -227,6 +227,9 @@ class GenericUriFormat extends PaymentUriFormat {
       additionalParams: filteredParams,
     );
   }
+
+  /// The scheme of the coin [uri] is a request for.
+  String _schemeOf(Uri uri) => uri.scheme.toLowerCase();
 
   /// Older names of the parameters read, which are one parameter with them.
   static const _aliases = {

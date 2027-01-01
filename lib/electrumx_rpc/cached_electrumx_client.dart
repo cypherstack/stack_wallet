@@ -76,6 +76,9 @@ class CachedElectrumXClient {
         result.remove("hex");
         result.remove("lelantusData");
         result.remove("sparkData");
+        if (cryptoCurrency is Bitcoinsv) {
+          _shortenScripts(result);
+        }
 
         if (result["confirmations"] != null &&
             result["confirmations"] as int > minCacheConfirms) {
@@ -144,6 +147,24 @@ class CachedElectrumXClient {
         stackTrace: s,
       );
       rethrow;
+    }
+  }
+
+  /// Keeps only the start of long scripts in a decoded transaction. BSV scripts
+  /// can hold megabytes of data.
+  static void _shortenScripts(Map<String, dynamic> tx) {
+    const maxLength = 1000;
+    final scripts = [
+      for (final input in tx["vin"] as List? ?? []) input["scriptSig"],
+      for (final output in tx["vout"] as List? ?? []) output["scriptPubKey"],
+    ];
+    for (final script in scripts.whereType<Map<dynamic, dynamic>>()) {
+      for (final key in ["hex", "asm"]) {
+        final value = script[key];
+        if (value is String && value.length > maxLength) {
+          script[key] = value.substring(0, maxLength);
+        }
+      }
     }
   }
 
