@@ -300,6 +300,38 @@ void main() {
     },
   );
 
+  for (final verbose in [false, true]) {
+    test('a Bitcoin SV transaction uses the transaction-batch policy '
+        '(verbose: $verbose)', () async {
+      final server = await start();
+      final coin = Bitcoinsv(CryptoCurrencyNetwork.main);
+      final patient = clientFor(
+        server,
+        coin: coin,
+        policy: const ElectrumRequestTimeouts(
+          standard: _short,
+          transactionBatch: _long,
+        ),
+      );
+      expect(
+        await patient.getTransaction(txHash: 'tx', verbose: verbose),
+        verbose ? {'txid': 'tx'} : {'rawtx': 'raw-transaction'},
+      );
+      final hasty = clientFor(
+        server,
+        coin: coin,
+        policy: const ElectrumRequestTimeouts(
+          standard: _long,
+          transactionBatch: _short,
+        ),
+      );
+      await expectLater(
+        hasty.getTransaction(txHash: 'tx', verbose: verbose),
+        _deadline(_short),
+      );
+    });
+  }
+
   test('transaction-batch policy must be positive', () async {
     final server = await start();
     for (final invalid in [Duration.zero, const Duration(milliseconds: -1)]) {

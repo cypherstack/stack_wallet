@@ -15,6 +15,7 @@ import 'package:stackwallet/wallets/crypto_currency/intermediate/cryptonote_curr
 import 'package:stackwallet/wallets/isar/models/wallet_info.dart';
 import 'package:stackwallet/wallets/models/tx_data.dart';
 import 'package:stackwallet/wallets/wallet/impl/bitcoin_wallet.dart';
+import 'package:stackwallet/wallets/wallet/impl/bitcoinsv_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/cardano_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/epiccash_wallet.dart';
 import 'package:stackwallet/wallets/wallet/impl/ethereum_wallet.dart';
@@ -196,6 +197,12 @@ class FakeBitcoinWallet extends FakeWallet<Bitcoin>
   @override
   BigInt rawFee(Amount amount, BigInt feeRate) =>
       feeRate * BigInt.from(100) ~/ BigInt.from(1000);
+}
+
+class FakeBitcoinsvWallet extends FakeWallet<Bitcoinsv>
+    implements BitcoinsvWallet<Bitcoinsv> {
+  FakeBitcoinsvWallet()
+    : super(Bitcoinsv(CryptoCurrencyNetwork.main), testFees);
 }
 
 final testEthFees = EthFeeObject(

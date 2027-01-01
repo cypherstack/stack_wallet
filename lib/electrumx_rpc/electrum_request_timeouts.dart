@@ -11,7 +11,8 @@ class ElectrumRequestTimeouts {
   final Duration standard;
   final Duration history;
 
-  /// Deadline for the combined response to a verbose transaction batch.
+  /// Deadline for the combined response to a verbose transaction batch, and for
+  /// a single Bitcoin SV transaction.
   final Duration transactionBatch;
 
   /// Deadline for a Firo set download. The full Spark used-tag set alone is

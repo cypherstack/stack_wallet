@@ -3,6 +3,7 @@ const defaultWordCounts = <String, int>{
   'bitcoin': 12,
   'banano': 24,
   'bitcoincash': 12,
+  'bitcoinsv': 12,
   'cardano': 15,
   'dash': 12,
   'dogecoin': 12,

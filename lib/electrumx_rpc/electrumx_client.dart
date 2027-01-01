@@ -947,7 +947,10 @@ class ElectrumXClient {
     final dynamic response = await _adapter!.requestWithTimeout(
       'blockchain.transaction.get',
       parameters: [txHash, verbose],
-      timeout: requestTimeouts.forMethod('blockchain.transaction.get'),
+      // A single BSV transaction can be a response of many megabytes.
+      timeout: cryptoCurrency is Bitcoinsv
+          ? requestTimeouts.transactionBatch
+          : requestTimeouts.forMethod('blockchain.transaction.get'),
     );
     Logging.instance.d("Fetching blockchain.transaction.get finished");
 

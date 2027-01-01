@@ -1125,7 +1125,12 @@ class _TransactionV2DetailsViewState
                                       : const EdgeInsets.all(12),
                                   child: Builder(
                                     builder: (context) {
-                                      final String feeString = showFeePending
+                                      // The fee can be negative when the value
+                                      // of an input is missing.
+                                      final String feeString =
+                                          fee.raw < BigInt.zero
+                                          ? "Unknown"
+                                          : showFeePending
                                           ? _transaction.isConfirmed(
                                                   currentHeight,
                                                   minConfirms,
@@ -1194,6 +1199,7 @@ class _TransactionV2DetailsViewState
                                       .getConfirmations(currentHeight);
 
                                   if (widget.coin is Bitcoincash ||
+                                      widget.coin is Bitcoinsv ||
                                       widget.coin is Ecash) {
                                     height =
                                         _transaction.height != null &&
